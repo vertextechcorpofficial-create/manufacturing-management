@@ -160,7 +160,7 @@ function FinanceDecisionControls({
     };
 
     return (
-        <div className="space-y-3 border-y py-4">
+        <div className="shrink-0 space-y-3 border-t bg-background px-5 py-3">
             <label className="block">
                 <span className="mb-1.5 block text-[10px] font-semibold uppercase text-muted-foreground">Decision remarks</span>
                 <textarea
@@ -179,7 +179,7 @@ function FinanceDecisionControls({
                     <p className="mt-1.5 text-[11px] font-semibold text-destructive" role="alert">{remarksError}</p>
                 )}
             </label>
-            <div className="flex flex-col justify-end gap-2 sm:flex-row sm:flex-wrap">
+            <div className="flex flex-wrap justify-end gap-2">
                 <button type="button" onClick={openCancelDialog} disabled={submitting !== null} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md bg-zinc-700 px-3 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50">
                     {submitting === "cancel" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />} Cancel PO
                 </button>
@@ -386,6 +386,53 @@ export default function FinanceApprovalDetailModal({
                                 <div><div className="text-[10px] uppercase text-muted-foreground">Sent for revision</div><div className="mt-1 text-sm font-bold">{formatPhtDateTime(approvalDetail.order.for_revision_at)}</div></div>
                             </div>
 
+                            <div>
+                                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold"><FileCheck2 className="h-4 w-4 text-primary" /> Purchase-order lines</h3>
+                                <div className="overflow-x-auto rounded-md border">
+                                    <table className="w-full min-w-[680px] text-xs">
+                                        <thead className="border-b bg-muted/50 text-left text-[10px] uppercase text-muted-foreground">
+                                            <tr><th className="p-2.5">Product Name</th><th className="p-2.5 text-right">Qty</th><th className="p-2.5 text-right">{approvalDetail.order.currency_code === "PHP" ? "Unit Price (PHP)" : `Invoice Unit Price (${approvalDetail.order.currency_code || "foreign currency"})`}</th><th className="p-2.5">Discount Type</th><th className="p-2.5 text-right">Net ({approvalDetail.order.currency_code || "PHP"})</th></tr>
+                                        </thead>
+                                        <tbody className="divide-y">
+                                            {shipmentLines.map((line, index) => {
+                                                const currency = approvalDetail.order.currency_code || "PHP";
+                                                const product = typeof line.product_id === "object" ? line.product_id : null;
+                                                const productName = product?.product_name || `Product ${line.product_id}`;
+                                                const productCode = product?.product_code ? ` [${product.product_code}]` : "";
+                                                const quantity = Number(line.quantity_ordered || 0);
+                                                const unitPrice = Number(currency === "PHP" ? line.base_unit_cost_php : line.unit_price_foreign);
+                                                const hasUnitPrice = Number.isFinite(unitPrice) && unitPrice >= 0;
+                                                const gross = hasUnitPrice ? quantity * unitPrice : 0;
+                                                const discountMode = line.discount_mode || "Percentage";
+                                                let discountPercent = Number(line.discount_percent || 0);
+                                                let discountLabel = "No Discount";
+                                                if (line.discount_type && typeof line.discount_type === "object") {
+                                                    const discountType = line.discount_type as { discount_type: string; total_percent: number };
+                                                    discountPercent = Number(discountType.total_percent || discountPercent);
+                                                    discountLabel = `${discountType.discount_type} (${discountPercent.toFixed(1)}%)`;
+                                                } else if (discountPercent > 0) {
+                                                    discountLabel = `${discountPercent.toFixed(1)}%`;
+                                                }
+                                                const discountAmount = discountMode === "Fixed Amount"
+                                                    ? Number(line.discount_amount_foreign || 0)
+                                                    : Number(calculatePercentageDiscount(quantity, hasUnitPrice ? unitPrice : 0, discountPercent).discountAmount);
+                                                if (discountMode === "Fixed Amount") discountLabel = `Fixed Amount (${money(discountAmount, currency)})`;
+                                                const net = gross - discountAmount;
+                                                return (
+                                                    <tr key={line.line_id || index} className="hover:bg-muted/20">
+                                                        <td className="break-words p-2.5 font-semibold text-foreground">{productName}{productCode}</td>
+                                                        <td className="p-2.5 text-right font-mono font-medium">{quantity.toLocaleString()}</td>
+                                                        <td className="p-2.5 text-right font-mono font-medium">{hasUnitPrice ? money(unitPrice, currency) : "Unavailable"}</td>
+                                                        <td className="p-2.5 text-xs"><span className="inline-flex max-w-full whitespace-normal rounded border bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">{discountLabel}</span></td>
+                                                        <td className="p-2.5 text-right font-mono font-black text-primary">{money(net, currency)}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
                             {statusForApprovalStage(shipment.status) === "Cancelled" && (shipment.cancelled_at || shipment.cancelled_by) && (
                                 <div className="rounded-md border border-zinc-300 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-900/40">
                                     <div className="text-[10px] font-semibold uppercase text-zinc-600 dark:text-zinc-300">Cancellation audit</div>
@@ -445,72 +492,27 @@ export default function FinanceApprovalDetailModal({
                                 </div>
                             )}
 
-                            <FinanceDecisionControls
-                                key={`${shipment.shipment_id}-${approvalDetail.order.workflow_revision || 0}-${approvalDetail.stage}`}
-                                stage={stage}
-                                shipment={shipment}
-                                supplierName={supplierName}
-                                detail={approvalDetail}
-                                approve={approve}
-                                requestRevision={requestRevision}
-                                cancel={cancel}
-                                onReload={async () => {
-                                    await onRetry();
-                                }}
-                                onClose={onClose}
-                            />
-
-                            <div>
-                                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold"><FileCheck2 className="h-4 w-4 text-primary" /> Purchase-order lines</h3>
-                                <div className="overflow-x-auto rounded-md border">
-                                    <table className="w-full min-w-[680px] text-xs">
-                                        <thead className="border-b bg-muted/50 text-left text-[10px] uppercase text-muted-foreground">
-                                            <tr><th className="p-2.5">Product Name</th><th className="p-2.5 text-right">Qty</th><th className="p-2.5 text-right">{approvalDetail.order.currency_code === "PHP" ? "Unit Price (PHP)" : `Invoice Unit Price (${approvalDetail.order.currency_code || "foreign currency"})`}</th><th className="p-2.5">Discount Type</th><th className="p-2.5 text-right">Net ({approvalDetail.order.currency_code || "PHP"})</th></tr>
-                                        </thead>
-                                        <tbody className="divide-y">
-                                            {shipmentLines.map((line, index) => {
-                                                const currency = approvalDetail.order.currency_code || "PHP";
-                                                const product = typeof line.product_id === "object" ? line.product_id : null;
-                                                const productName = product?.product_name || `Product ${line.product_id}`;
-                                                const productCode = product?.product_code ? ` [${product.product_code}]` : "";
-                                                const quantity = Number(line.quantity_ordered || 0);
-                                                const unitPrice = Number(currency === "PHP" ? line.base_unit_cost_php : line.unit_price_foreign);
-                                                const hasUnitPrice = Number.isFinite(unitPrice) && unitPrice >= 0;
-                                                const gross = hasUnitPrice ? quantity * unitPrice : 0;
-                                                const discountMode = line.discount_mode || "Percentage";
-                                                let discountPercent = Number(line.discount_percent || 0);
-                                                let discountLabel = "No Discount";
-                                                if (line.discount_type && typeof line.discount_type === "object") {
-                                                    const discountType = line.discount_type as { discount_type: string; total_percent: number };
-                                                    discountPercent = Number(discountType.total_percent || discountPercent);
-                                                    discountLabel = `${discountType.discount_type} (${discountPercent.toFixed(1)}%)`;
-                                                } else if (discountPercent > 0) {
-                                                    discountLabel = `${discountPercent.toFixed(1)}%`;
-                                                }
-                                                const discountAmount = discountMode === "Fixed Amount"
-                                                    ? Number(line.discount_amount_foreign || 0)
-                                                    : Number(calculatePercentageDiscount(quantity, hasUnitPrice ? unitPrice : 0, discountPercent).discountAmount);
-                                                if (discountMode === "Fixed Amount") discountLabel = `Fixed Amount (${money(discountAmount, currency)})`;
-                                                const net = gross - discountAmount;
-                                                return (
-                                                    <tr key={line.line_id || index} className="hover:bg-muted/20">
-                                                        <td className="break-words p-2.5 font-semibold text-foreground">{productName}{productCode}</td>
-                                                        <td className="p-2.5 text-right font-mono font-medium">{quantity.toLocaleString()}</td>
-                                                        <td className="p-2.5 text-right font-mono font-medium">{hasUnitPrice ? money(unitPrice, currency) : "Unavailable"}</td>
-                                                        <td className="p-2.5 text-xs"><span className="inline-flex max-w-full whitespace-normal rounded border bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">{discountLabel}</span></td>
-                                                        <td className="p-2.5 text-right font-mono font-black text-primary">{money(net, currency)}</td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-
                             {stage === "Finance" && <RevisionSnapshotComparison detail={approvalDetail} selectedShipment={shipment} currentLines={shipmentLines} />}
                         </div>
                     )}
                 </div>
+
+                {!loading && !error && shipment && approvalDetail && (
+                    <FinanceDecisionControls
+                        key={`${shipment.shipment_id}-${approvalDetail.order.workflow_revision || 0}-${approvalDetail.stage}`}
+                        stage={stage}
+                        shipment={shipment}
+                        supplierName={supplierName}
+                        detail={approvalDetail}
+                        approve={approve}
+                        requestRevision={requestRevision}
+                        cancel={cancel}
+                        onReload={async () => {
+                            await onRetry();
+                        }}
+                        onClose={onClose}
+                    />
+                )}
             </div>
         </div>
     );

@@ -118,13 +118,9 @@ export function usePurchaseOrderApproval(
         return () => listController.current?.abort();
     }, [isDetailMode]);
 
-    const refreshAfterAction = async (id: number) => {
-        if (isDetailMode && purchaseOrderId === id) {
-            await loadDetail();
-            return;
-        }
-        setSelectedShipment(null);
-        await load();
+    const refreshQueueAfterAction = () => {
+        if (isDetailMode) return;
+        void load();
     };
 
     const approve = async (id: number) => {
@@ -134,7 +130,7 @@ export function usePurchaseOrderApproval(
             workflowRevision: Number(approvalDetail.order.workflow_revision || 0),
             expectedRuleId: approvalDetail.matchedRule.ruleId,
         }, stage);
-        await refreshAfterAction(id);
+        refreshQueueAfterAction();
     };
 
     const requestRevision = async (id: number, remarks: string) => {
@@ -145,7 +141,7 @@ export function usePurchaseOrderApproval(
             expectedRuleId: approvalDetail.matchedRule.ruleId,
             remarks
         }, stage);
-        await refreshAfterAction(id);
+        refreshQueueAfterAction();
     };
 
     const cancel = async (id: number, remarks: string) => {
@@ -156,7 +152,7 @@ export function usePurchaseOrderApproval(
             expectedRuleId: approvalDetail.matchedRule.ruleId,
             remarks
         }, stage);
-        await refreshAfterAction(id);
+        refreshQueueAfterAction();
     };
 
     return {
