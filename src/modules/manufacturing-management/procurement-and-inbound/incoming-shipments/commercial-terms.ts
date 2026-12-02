@@ -100,3 +100,117 @@ export function defaultPurchaseOrderPaymentModeId(paymentModes: PurchaseOrderPay
         });
     return activeModes[0]?.id ?? null;
 }
+
+export type PurchaseOrderPaymentTermKind = "advance" | "advance-split" | "cod" | "credit" | "unknown";
+export type PurchaseOrderPaymentArrangementKind = "advance" | "partial" | "full" | "installment" | "refund" | "unknown";
+
+export interface PurchaseOrderPaymentTermLike {
+    payment_name?: string | null;
+    payment_days?: number | null;
+}
+
+export interface PurchaseOrderPaymentArrangementLike {
+    id: number;
+    payment_type_name?: string | null;
+    payment_name?: string | null;
+    name?: string | null;
+}
+
+const PAYMENT_ARRANGEMENTS_BY_TERM: Record<
+    Exclude<PurchaseOrderPaymentTermKind, "unknown">,
+    PurchaseOrderPaymentArrangementKind[]
+> = {
+    cod: ["full", "partial"],
+    credit: ["full", "partial", "installment"],
+    advance: ["advance"],
+    "advance-split": ["advance", "partial"]
+};
+
+function normalizeCommercialLabel(value: string | null | undefined): string {
+    return String(value || "").trim().toLowerCase();
+}
+
+function paymentTermKindFromDays(term: PurchaseOrderPaymentTermLike | null | undefined): PurchaseOrderPaymentTermKind {
+    const rawDays = term?.payment_days;
+    if (rawDays === null || rawDays === undefined || String(rawDays).trim() === "") return "unknown";
+    const days = Number(rawDays);
+    if (!Number.isFinite(days)) return "unknown";
+    if (days === 0) return "cod";
+    return days > 0 ? "credit" : "unknown";
+}
+
+export function classifyPurchaseOrderPaymentTerm(
+    term: PurchaseOrderPaymentTermLike | null | undefined
+): PurchaseOrderPaymentTermKind {
+    const name = normalizeCommercialLabel(term?.payment_name);
+    if (!name) return paymentTermKindFromDays(term);
+
+    if (/(?:cash\s*with\s*order|\bcwo\b|advance|prepay|pre-pay|deposit|down\s*payment|\bdp\b)/.test(name)) {
+        return /(?:down\s*payment|\bdp\b|balance)/.test(name) ? "advance-split" : "advance";
+    }
+    if (/(?:cash\s*on\s*delivery|\bcod\b|upon\s*delivery|on\s*delivery|due\s*on\s*receipt|upon\s*receipt|on\s*receipt|^cash$)/.test(name)) {
+        return "cod";
+    }
+    if (/(?:\bnet\b|letter\s*of\s*credit|\bcredit\b|\bdays?\b)/.test(name)) {
+        return "credit";
+    }
+    return paymentTermKindFromDays(term);
+}
+
+export function classifyPurchaseOrderPaymentArrangement(
+    arrangement: PurchaseOrderPaymentArrangementLike | null | undefined
+): PurchaseOrderPaymentArrangementKind {
+    const name = normalizeCommercialLabel(
+        arrangement?.payment_type_name ?? arrangement?.payment_name ?? arrangement?.name
+    );
+    if (/(?:advance|prepay|pre-pay|deposit|down\s*payment)/.test(name)) return "advance";
+    if (/(?:refund|reimburse|return)/.test(name)) return "refund";
+    if (/(?:installment|instalment|milestone|scheduled)/.test(name)) return "installment";
+    if (/(?:partial|split|balance)/.test(name)) return "partial";
+    if (/(?:full|upon\s*delivery|on\s*delivery|due\s*date|cash)/.test(name)) return "full";
+
+    switch (Number(arrangement?.id)) {
+        case 1: return "advance";
+        case 2: return "partial";
+        case 3: return "full";
+        case 4: return "refund";
+        case 5: return "installment";
+        default: return "unknown";
+    }
+}
+
+export function filterPurchaseOrderPaymentArrangements<T extends PurchaseOrderPaymentArrangementLike>(
+    term: PurchaseOrderPaymentTermLike | null | undefined,
+    arrangements: readonly T[]
+): T[] {
+    const termKind = classifyPurchaseOrderPaymentTerm(term);
+    if (termKind === "unknown") return [...arrangements];
+
+    const allowed = PAYMENT_ARRANGEMENTS_BY_TERM[termKind];
+    const filtered = arrangements
+        .filter(arrangement => allowed.includes(classifyPurchaseOrderPaymentArrangement(arrangement)))
+        .sort((left, right) =>
+            allowed.indexOf(classifyPurchaseOrderPaymentArrangement(left))
+            - allowed.indexOf(classifyPurchaseOrderPaymentArrangement(right))
+        );
+    return filtered.length > 0 ? filtered : [...arrangements];
+}
+
+export function defaultPurchaseOrderPaymentArrangementId(
+    term: PurchaseOrderPaymentTermLike | null | undefined,
+    arrangements: readonly PurchaseOrderPaymentArrangementLike[]
+): number | null {
+    const termKind = classifyPurchaseOrderPaymentTerm(term);
+    if (termKind === "unknown") return null;
+
+    const options = filterPurchaseOrderPaymentArrangements(term, arrangements);
+    if (options.length === 0) return null;
+
+    const preferredKind: PurchaseOrderPaymentArrangementKind = termKind === "advance-split"
+        ? "partial"
+        : termKind === "advance"
+            ? "advance"
+            : "full";
+    const preferred = options.find(option => classifyPurchaseOrderPaymentArrangement(option) === preferredKind);
+    return Number((preferred || options[0]).id);
+}

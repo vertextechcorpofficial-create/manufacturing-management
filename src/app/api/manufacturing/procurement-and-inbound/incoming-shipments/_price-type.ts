@@ -210,7 +210,7 @@ export function assertEnteredPricesForMissingPriceControl(
     if (invalidProductIds.length === 0) return;
 
     throw new PurchaseOrderPriceTypeError(
-        "A configured Price Control value is missing for one or more selected product UOMs. Configure the matrix value or enter a positive manual unit price.",
+        "A configured price is missing for one or more selected product UOMs. Set the product/UOM price in the Product or Price List master before creating the purchase order.",
         "PRICE_MATRIX_NOT_CONFIGURED",
         400,
         {

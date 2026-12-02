@@ -28,7 +28,9 @@ import type {
     PurchaseOrderMissingPriceDetail
 } from "@/modules/manufacturing-management/procurement-and-inbound/incoming-shipments/types";
 import {
+    defaultPurchaseOrderPaymentArrangementId,
     defaultPurchaseOrderPaymentModeId,
+    filterPurchaseOrderPaymentArrangements,
     resolveSupplierPaymentTermId
 } from "@/modules/manufacturing-management/procurement-and-inbound/incoming-shipments/commercial-terms";
 
@@ -54,6 +56,7 @@ export interface UseIncomingShipmentsFormProps {
         payment_days?: number | null;
         payment_description?: string | null;
     }>;
+    paymentTypes: Array<{ id: number; payment_type_name?: string; payment_name?: string; name?: string }>;
     paymentModes?: PurchaseOrderPaymentMode[];
 }
 
@@ -79,6 +82,7 @@ export function useIncomingShipmentsForm({
     canonicalDrafting = false,
     branches = [],
     paymentTerms = [],
+    paymentTypes,
     paymentModes = []
 }: UseIncomingShipmentsFormProps) {
     const [editingShipmentId, setEditingShipmentId] = useState<number | null>(null);
@@ -191,6 +195,44 @@ export function useIncomingShipmentsForm({
             ? { ...previous, payment_mode: defaultPaymentModeId }
             : previous);
     }, [editingShipmentId, isModalOpen, paymentModes, setShipmentForm, shipmentForm.payment_mode]);
+
+    useEffect(() => {
+        if (!isModalOpen || !canonicalDrafting || editingShipmentId) return;
+        const selectedTerm = paymentTerms.find(term => Number(term.id) === Number(shipmentForm.payment_terms));
+        if (!selectedTerm) return;
+
+        const arrangementOptions = filterPurchaseOrderPaymentArrangements(selectedTerm, paymentTypes);
+        if (arrangementOptions.length === 0) return;
+        if (
+            shipmentForm.payment_type !== null
+            && arrangementOptions.some(option => Number(option.id) === Number(shipmentForm.payment_type))
+        ) {
+            return;
+        }
+
+        const defaultArrangementId = defaultPurchaseOrderPaymentArrangementId(selectedTerm, arrangementOptions);
+        if (defaultArrangementId === null) return;
+
+        setShipmentForm(previous => {
+            if (Number(previous.payment_terms) !== Number(shipmentForm.payment_terms)) return previous;
+            if (
+                previous.payment_type !== null
+                && arrangementOptions.some(option => Number(option.id) === Number(previous.payment_type))
+            ) {
+                return previous;
+            }
+            return { ...previous, payment_type: defaultArrangementId };
+        });
+    }, [
+        canonicalDrafting,
+        editingShipmentId,
+        isModalOpen,
+        paymentTerms,
+        paymentTypes,
+        setShipmentForm,
+        shipmentForm.payment_terms,
+        shipmentForm.payment_type
+    ]);
 
     useEffect(() => {
         if (!isModalOpen || !shipmentForm.supplier_id) return;
@@ -413,7 +455,7 @@ export function useIncomingShipmentsForm({
             if (canonicalDrafting && priceControlMissingProductIds.includes(Number(line.product_id))) {
                 const missingPrice = commercialResolution?.missingPriceDetails.find((detail: PurchaseOrderMissingPriceDetail) => detail.productId === Number(line.product_id));
                 const unitLabel = missingPrice?.unitLabel || line.selected_uom || "the selected UOM";
-                errors.push(`Price Control is not configured for ${unitLabel}; configure the matrix or enter a positive manual unit price`);
+                errors.push(`Price is not configured for ${unitLabel}; set the product/UOM price in the Product or Price List master`);
             } else {
                 errors.push("Unit Price must be a valid non-negative decimal");
             }
@@ -426,7 +468,7 @@ export function useIncomingShipmentsForm({
         ) {
             const missingPrice = commercialResolution?.missingPriceDetails.find((detail: PurchaseOrderMissingPriceDetail) => detail.productId === Number(line.product_id));
             const unitLabel = missingPrice?.unitLabel || line.selected_uom || "the selected UOM";
-            errors.push(`Price Control is not configured for ${unitLabel}; configure the matrix or enter a positive manual unit price`);
+            errors.push(`Price is not configured for ${unitLabel}; set the product/UOM price in the Product or Price List master`);
         }
         if (discountMode === "Fixed Amount") {
             errors.push("Legacy fixed discounts must be converted to Percentage before saving");

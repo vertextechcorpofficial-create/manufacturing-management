@@ -86,7 +86,6 @@ export default function IncomingShipments(props: IncomingShipmentsProps) {
         modalRef,
         isSupplierForeign,
         handleSupplierSelect,
-        handleCurrencyChange,
         handleStartEdit,
         handleCloseModal,
         handleSubmit,
@@ -122,6 +121,7 @@ export default function IncomingShipments(props: IncomingShipmentsProps) {
         branches,
         priceTypeRules,
         paymentTerms,
+        paymentTypes,
         paymentModes
     });
 
@@ -393,7 +393,6 @@ export default function IncomingShipments(props: IncomingShipmentsProps) {
                 setShipmentForm={setShipmentForm}
                 supplierSelectOptions={supplierSelectOptions}
                 handleSupplierSelect={handleSupplierSelect}
-                handleCurrencyChange={handleCurrencyChange}
                 isFinanceManager={isFinanceManager}
                 isOverridden={isOverridden}
                 setIsOverridden={setIsOverridden}

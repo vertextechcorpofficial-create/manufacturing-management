@@ -14,7 +14,10 @@ import { RawProductSelector, ProductSearchableSelect } from "./RawProductSelecto
 import { formatMoney } from "./ShipmentBadges";
 import { CreatableSelect } from "@/modules/manufacturing-management/finished-goods-master/components/CreatableSelect";
 import { normalizeProductRelationId } from "../../product-relation";
-import { PURCHASE_ORDER_DELIVERY_TERMS } from "@/modules/manufacturing-management/procurement-and-inbound/incoming-shipments/commercial-terms";
+import {
+    PURCHASE_ORDER_DELIVERY_TERMS,
+    filterPurchaseOrderPaymentArrangements
+} from "@/modules/manufacturing-management/procurement-and-inbound/incoming-shipments/commercial-terms";
 import { calculatePercentageDiscount } from "../../discount-calculation";
 import {
     DecimalValue,
@@ -50,7 +53,6 @@ export interface ShipmentFormModalProps {
     setShipmentForm: React.Dispatch<React.SetStateAction<ShipmentFormState>>;
     supplierSelectOptions: Array<{ value: string; label: string; labelNode?: React.ReactNode }>;
     handleSupplierSelect: (val: string) => void;
-    handleCurrencyChange: (currencyCode: "PHP" | "USD") => void;
     isFinanceManager: boolean;
     isOverridden: boolean;
     setIsOverridden: (val: boolean) => void;
@@ -136,7 +138,6 @@ export function ShipmentFormModal({
     setShipmentForm,
     supplierSelectOptions,
     handleSupplierSelect,
-    handleCurrencyChange,
     isFinanceManager,
     isOverridden,
     setIsOverridden,
@@ -178,6 +179,12 @@ export function ShipmentFormModal({
         }
         return options;
     }, [shipmentForm.delivery_terms]);
+
+    const paymentArrangementOptions = React.useMemo(() => {
+        if (!canonicalDrafting || editingShipmentId) return paymentTypes;
+        const selectedTerm = paymentTerms.find(term => Number(term.id) === Number(shipmentForm.payment_terms));
+        return filterPurchaseOrderPaymentArrangements(selectedTerm, paymentTypes);
+    }, [canonicalDrafting, editingShipmentId, paymentTerms, paymentTypes, shipmentForm.payment_terms]);
 
     React.useEffect(() => {
         setActiveCategoryTab("all");
@@ -376,11 +383,11 @@ export function ShipmentFormModal({
                                     <input
                                         type="text"
                                         required={!canonicalDrafting}
-                                        readOnly={canonicalDrafting}
+                                        disabled={canonicalDrafting}
                                         placeholder={canonicalDrafting ? "Assigned on submit" : "e.g. BL-2026-004"}
                                         value={canonicalDrafting ? (editingShipmentId ? activeShipment?.purchase_order_no || "" : "") : shipmentForm.reference_number}
                                         onChange={e => setShipmentForm({ ...shipmentForm, reference_number: e.target.value })}
-                                        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none focus:ring-1 focus:ring-primary ${canonicalDrafting ? "bg-muted text-muted-foreground" : "bg-background"}`}
+                                        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-100 ${canonicalDrafting ? "bg-muted text-muted-foreground" : "bg-background"}`}
                                     />
                                 </div>
 
@@ -414,16 +421,16 @@ export function ShipmentFormModal({
                                         <label className="text-[10px] font-bold text-muted-foreground uppercase">Currency *</label>
                                         <select
                                             value={shipmentForm.currency_code || "PHP"}
-                                            disabled={Boolean(editingShipmentId)}
-                                            onChange={event => {
-                                                const currency = event.target.value as "PHP" | "USD";
-                                                handleCurrencyChange(currency);
-                                            }}
-                                            className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8 disabled:bg-muted"
+                                            disabled
+                                            aria-readonly="true"
+                                            className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-100"
                                         >
                                             <option value="PHP">PHP - Peso</option>
                                             <option value="USD">USD - Dollar</option>
                                         </select>
+                                        <p className="text-[10px] font-medium text-muted-foreground">
+                                            Auto-set from the selected supplier.
+                                        </p>
                                     </div>
                                 )}
 
@@ -498,16 +505,19 @@ export function ShipmentFormModal({
                                     <select
                                         value={shipmentForm.payment_type !== null ? String(shipmentForm.payment_type) : ""}
                                         onChange={e => setShipmentForm({ ...shipmentForm, payment_type: e.target.value ? parseInt(e.target.value) : null })}
-                                        disabled={paymentTypes.length === 0}
+                                        disabled={paymentArrangementOptions.length === 0}
                                         className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8 disabled:bg-muted"
                                     >
                                         <option value="">Select Arrangement...</option>
-                                        {paymentTypes.map(pt => (
+                                        {paymentArrangementOptions.map(pt => (
                                             <option key={pt.id} value={pt.id}>{pt.payment_type_name || pt.payment_name || pt.name}</option>
                                         ))}
                                     </select>
                                     {paymentTypes.length === 0 && (
                                         <p className="text-[10px] font-medium text-destructive" role="alert">Payment arrangements are unavailable.</p>
+                                    )}
+                                    {canonicalDrafting && !editingShipmentId && paymentArrangementOptions.length > 0 && paymentArrangementOptions.length < paymentTypes.length && (
+                                        <p className="text-[10px] font-medium text-muted-foreground">Limited by the selected supplier payment terms.</p>
                                     )}
                                 </div>
 
@@ -536,14 +546,11 @@ export function ShipmentFormModal({
                                         <label className="text-[10px] font-bold text-muted-foreground uppercase">Payment Terms *</label>
                                         <select
                                             value={shipmentForm.payment_terms != null ? String(shipmentForm.payment_terms) : ""}
-                                            onChange={e => setShipmentForm({
-                                                ...shipmentForm,
-                                                payment_terms: e.target.value ? parseInt(e.target.value, 10) : null
-                                            })}
-                                            disabled={paymentTerms.length === 0}
-                                            className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8 disabled:bg-muted"
+                                            disabled
+                                            aria-readonly="true"
+                                            className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-100"
                                         >
-                                            <option value="">Select Payment Terms...</option>
+                                            <option value="">{paymentTerms.length === 0 ? "Payment terms unavailable" : "Not configured by supplier"}</option>
                                             {paymentTerms.map(term => (
                                                 <option key={term.id} value={term.id}>{term.payment_name}</option>
                                             ))}
@@ -551,6 +558,12 @@ export function ShipmentFormModal({
                                         {paymentTerms.length === 0 && (
                                             <p className="text-[10px] font-medium text-destructive" role="alert">Payment terms are unavailable.</p>
                                         )}
+                                        {paymentTerms.length > 0 && !shipmentForm.payment_terms && (
+                                            <p className="text-[10px] font-medium text-destructive" role="alert">The selected supplier has no matching payment terms.</p>
+                                        )}
+                                        <p className="text-[10px] font-medium text-muted-foreground">
+                                            Auto-set from the selected supplier.
+                                        </p>
                                     </div>
                                 )}
 
@@ -559,17 +572,27 @@ export function ShipmentFormModal({
                                     <select
                                         required={canonicalDrafting}
                                         value={shipmentForm.delivery_terms || ""}
-                                        onChange={e => setShipmentForm({
+                                        disabled={canonicalDrafting}
+                                        aria-readonly={canonicalDrafting || undefined}
+                                        onChange={canonicalDrafting ? undefined : e => setShipmentForm({
                                             ...shipmentForm,
                                             delivery_terms: e.target.value
                                         })}
-                                        className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8"
+                                        className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold h-8 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-100"
                                     >
-                                        <option value="" disabled hidden>Select Delivery Terms...</option>
+                                        <option value="" disabled hidden={!canonicalDrafting}>
+                                            {canonicalDrafting ? "Not configured by supplier" : "Select Delivery Terms..."}
+                                        </option>
                                         {deliveryTermsOptions.map(option => (
                                             <option key={option.value} value={option.value}>{option.label}</option>
                                         ))}
                                     </select>
+                                    {canonicalDrafting && !shipmentForm.delivery_terms?.trim() && (
+                                        <p className="text-[10px] font-medium text-destructive" role="alert">The selected supplier has no delivery terms configured.</p>
+                                    )}
+                                    {canonicalDrafting && shipmentForm.delivery_terms?.trim() && (
+                                        <p className="text-[10px] font-medium text-muted-foreground">Auto-set from the selected supplier.</p>
+                                    )}
                                 </div>
 
                                 {!canonicalDrafting && (
@@ -608,8 +631,8 @@ export function ShipmentFormModal({
                             {canonicalDrafting && priceControlStatus === "warning" && (
                                 <p className="text-[10px] font-medium text-amber-700" role="alert">
                                     {missingPriceLabels.length > 0
-                                        ? `Price Control is not configured for ${missingPriceLabels.join(", ")}. Configure the exact matrix value or enter a positive manual price per line.`
-                                        : priceTypeResolution?.message || "One or more products require a manually entered price because no matrix value is configured."}
+                                        ? `Price is not configured for ${missingPriceLabels.join(", ")}. Set the product/UOM price in the Product or Price List master.`
+                                        : priceTypeResolution?.message || "One or more products have no configured price. Set the product price before creating the order."}
                                 </p>
                             )}
                             {canonicalDrafting && priceControlStatus === "error" && (
@@ -919,6 +942,14 @@ export function ShipmentFormModal({
                                                                 onKeyDown={(e) => {
                                                                     if (e.key === "Enter") {
                                                                         e.preventDefault();
+                                                                        if (canonicalDrafting) {
+                                                                            if (idx === linesForm.length - 1) {
+                                                                                handleAddRow();
+                                                                            } else {
+                                                                                document.getElementById(`search-input-${idx + 1}`)?.focus();
+                                                                            }
+                                                                            return;
+                                                                        }
                                                                         const costInput = document.getElementById(`cost-input-${idx}`);
                                                                         if (costInput) {
                                                                             costInput.focus();
@@ -942,7 +973,7 @@ export function ShipmentFormModal({
                                                                 step="0.0001"
                                                                 placeholder="0.0000"
                                                                 value={line.base_unit_cost_php}
-                                                                onChange={e => {
+                                                                onChange={canonicalDrafting ? undefined : e => {
                                                                     handleLineFormChange(idx, {
                                                                         base_unit_cost_php: e.target.value,
                                                                         price_source: "manual"
@@ -959,10 +990,11 @@ export function ShipmentFormModal({
                                                                         }
                                                                     }
                                                                 }}
-                                                                disabled={!isRowEditing}
+                                                                disabled={canonicalDrafting || !isRowEditing}
+                                                                aria-readonly={canonicalDrafting || undefined}
                                                                 aria-label={`Price for purchase order line ${idx + 1}`}
                                                                 min="0"
-                                                                onBlur={event => {
+                                                                onBlur={canonicalDrafting ? undefined : event => {
                                                                     const normalized = tryNormalizePurchaseOrderUnitPrice(event.currentTarget.value);
                                                                     if (normalized !== null && normalized !== line.base_unit_cost_php) {
                                                                         handleLineFormChange(idx, {
@@ -971,9 +1003,9 @@ export function ShipmentFormModal({
                                                                         });
                                                                     }
                                                                 }}
-                                                                className="w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border px-1.5 py-1 text-right text-[10px] font-mono font-bold outline-none focus:ring-1 focus:ring-primary bg-background"
+                                                                className="w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap rounded-md border px-1.5 py-1 text-right text-[10px] font-mono font-bold outline-none focus:ring-1 focus:ring-primary bg-background disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-100"
                                                             />
-                                                            {hasSubmitted && lineErrors.filter(error => error.includes("Unit Price") || error.includes("Price Control")).map(error => (
+                                                            {hasSubmitted && lineErrors.filter(error => error.toLowerCase().includes("price")).map(error => (
                                                                 <p key={error} className="mt-1 text-left text-[9px] font-semibold leading-tight text-red-600">{error}</p>
                                                             ))}
                                                         </td>
@@ -1000,8 +1032,9 @@ export function ShipmentFormModal({
                                                                 <select
                                                                     aria-label={`Discount Preset for purchase order line ${idx + 1}`}
                                                                     value={line.discount_type_id !== undefined && line.discount_type_id !== null ? String(line.discount_type_id) : ""}
-                                                                    disabled={!isRowEditing}
-                                                                    onChange={event => {
+                                                                    disabled={canonicalDrafting || !isRowEditing}
+                                                                    aria-readonly={canonicalDrafting || undefined}
+                                                                    onChange={canonicalDrafting ? undefined : event => {
                                                                         const dtId = event.target.value;
                                                                         const selectedDt = discountTypes?.find(dt => String(dt.id) === String(dtId));
                                                                         handleLineFormChange(idx, {
@@ -1012,7 +1045,7 @@ export function ShipmentFormModal({
                                                                             discount_percent: selectedDt ? String(selectedDt.total_percent) : (dtId === "" ? "0" : line.discount_percent || "0")
                                                                         });
                                                                     }}
-                                                                    className="w-full min-w-0 rounded-md border bg-background px-1.5 py-1 text-[10px] font-medium outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
+                                                                    className="w-full min-w-0 rounded-md border bg-background px-1.5 py-1 text-[10px] font-medium outline-none focus:ring-1 focus:ring-primary disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-100"
                                                                 >
                                                                     <option value="">No Discount (0%)</option>
                                                                     {discountTypes?.map(dt => {
