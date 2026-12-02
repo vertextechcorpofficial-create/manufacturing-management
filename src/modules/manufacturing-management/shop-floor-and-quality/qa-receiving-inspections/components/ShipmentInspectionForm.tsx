@@ -863,7 +863,7 @@ export default function ShipmentInspectionForm({
                         const currentReceiptPhysicalVal = hasCurrentReceipt ? receivedVal : null;
                         const currentReceiptAcceptedVal = hasCurrentReceipt ? acceptedVal : null;
                         const lineInputDisabled = readOnly || (!isReplacement && !hasCurrentReceipt);
-                        const overDeliveryQuantity = Math.max(0, receivedVal - remainingVal);
+                        const overDeliveryQuantity = line.is_unlisted ? 0 : Math.max(0, receivedVal - remainingVal);
                         const totalInspectedVal = acceptedVal + rejectedVal;
                         const isExceeded = totalInspectedVal > receivedVal;
                         const quantitiesReconcile = !isExceeded;
@@ -898,6 +898,11 @@ export default function ShipmentInspectionForm({
                                     <div className="flex-1 min-w-0">
                                         <span className="font-bold text-sm sm:text-base text-foreground block truncate">{prod.product_name}</span>
                                         <span className="text-xs text-muted-foreground font-mono">SKU: {prod.product_code || `ID-${prod.product_id}`}</span>
+                                        {line.is_unlisted && (
+                                            <span className="mt-1 inline-flex w-fit rounded border border-violet-300 bg-violet-50 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-700">
+                                                Unlisted / Added Item
+                                            </span>
+                                        )}
                                         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-semibold text-muted-foreground">
                                             {selectedShipment.status === "Partially Received" && line.latest_receipt?.receipt_number && (
                                                 <span>Previous receipt: <strong className="text-foreground">{line.latest_receipt.receipt_number}</strong></span>

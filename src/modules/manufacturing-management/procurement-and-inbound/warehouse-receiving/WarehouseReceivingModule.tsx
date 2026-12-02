@@ -79,6 +79,12 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
         selectedOrder,
         selectedLines,
         quantities,
+        unlistedLines,
+        productOptions,
+        productsLoading,
+        addUnlistedLine,
+        updateUnlistedLine,
+        removeUnlistedLine,
         receiptNumber,
         supplierDocumentTypeId,
         receiptDate,
@@ -577,6 +583,12 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
                     selectedOrder={selectedOrder}
                     selectedLines={selectedLines}
                     quantities={quantities}
+                    unlistedLines={unlistedLines}
+                    productOptions={productOptions}
+                    productsLoading={productsLoading}
+                    addUnlistedLine={addUnlistedLine}
+                    updateUnlistedLine={updateUnlistedLine}
+                    removeUnlistedLine={removeUnlistedLine}
                     receiptNumber={receiptNumber}
                     supplierDocumentTypeId={supplierDocumentTypeId}
                     receiptDate={receiptDate}
