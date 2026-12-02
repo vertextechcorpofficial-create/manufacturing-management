@@ -11,6 +11,7 @@ import { InvoicingService, INVOICING_API_BASE } from "../services/InvoicingServi
 import { generateInvoicingPDF, ReceiptData } from "../utils/generateInvoicingPDF";
 import { format } from "date-fns";
 import { formatToPHT } from "../utils/dateUtils";
+import { buildTotalsFieldValues, computeInvoiceTotals } from "../utils/invoiceTotals";
 import { nowUtcSql } from "@/lib/datetime";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { ReceiptTemplateEditor, MARIKINA_TEMPLATE, DEFAULT_TEMPLATE } from "./ReceiptTemplateEditor";
@@ -1785,23 +1786,12 @@ export const ConvertToInvoiceModal: React.FC<ConvertToInvoiceModalProps> = ({
                                     {(() => {
                                         const fullName = conversionData?.customer?.customer_name || 'N/A';
                                         const storeName = conversionData?.customer?.store_name || fullName;
-                                        const rawIsVat = conversionData?.customer?.isVAT;
-                                        const isCustomerVat = rawIsVat === 1 || rawIsVat === true;
-                                        const rawIsEwt = conversionData?.customer?.isEWT;
-                                        const isCustomerEwt = rawIsEwt === 1 || rawIsEwt === true;
-
-                                        const grossTotal = currentReceipt.items.reduce((s, i) => s + (i.unit_price * i.qty), 0) || 0;
-                                        const discountTotal = currentReceipt.items.reduce((s, i) => s + i.discount_amount, 0) || 0;
-                                        const netTotal = grossTotal - discountTotal;
-
-                                        // VAT calculation based on customer.isVAT
-                                        const vatableSales = isCustomerVat ? netTotal / 1.12 : 0;
-                                        const vatAmount = isCustomerVat ? netTotal - vatableSales : 0;
-
-                                        // EWT calculation: EWT Base = Sales - Discount - VAT payable; EWT amount = EWT Base * 1%
-                                        const ewtBase = isCustomerVat ? vatableSales : netTotal;
-                                        const withholdingTax = isCustomerEwt ? ewtBase * 0.01 : 0;
-                                        const totalAmountDue = netTotal - withholdingTax;
+                                        // Same totals as the printed PDF (utils/invoiceTotals)
+                                        const totals = computeInvoiceTotals({
+                                            items: currentReceipt.items,
+                                            isVAT: conversionData?.customer?.isVAT,
+                                            isEWT: conversionData?.customer?.isEWT
+                                        });
 
                                         const fieldValues: Record<string, string> = {
                                             customer_name: fullName.toUpperCase(),
@@ -1810,18 +1800,9 @@ export const ConvertToInvoiceModal: React.FC<ConvertToInvoiceModalProps> = ({
                                             payment_name: (conversionData?.payment_name || "N/A").toUpperCase(),
                                             customer_tin: conversionData?.customer?.customer_tin || 'N/A',
                                             address: `${conversionData?.customer?.province || 'N/A'}, ${conversionData?.customer?.city || 'N/A'}, ${conversionData?.customer?.brgy || 'N/A'}`.toUpperCase(),
-                                            vatable_sales: formatCurrency(vatableSales),
-                                            vat_amount: formatCurrency(vatAmount),
-                                            gross_total: formatCurrency(grossTotal),
-                                            discount_total: formatCurrency(discountTotal),
-                                            net_total: formatCurrency(netTotal),
                                             po_no: `PO NO. : ${order.po_no || ""}`,
                                             salesman: `SALESMAN : ${order.salesman_id?.salesman_name || "N/A"}`,
-                                            total_amount_due: formatCurrency(totalAmountDue),
-                                            net_total_footer: formatCurrency(netTotal),
-                                            zero_rated: "0.00",
-                                            exempt: isCustomerVat ? "0.00" : formatCurrency(netTotal),
-                                            withholding_tax: formatCurrency(withholdingTax)
+                                            ...buildTotalsFieldValues(totals, formatCurrency)
                                         };
 
                                         return (
