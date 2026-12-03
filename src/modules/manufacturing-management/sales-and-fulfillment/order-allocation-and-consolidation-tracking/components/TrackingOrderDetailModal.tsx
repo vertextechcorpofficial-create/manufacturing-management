@@ -19,6 +19,7 @@ import {
     Calendar,
 } from "lucide-react";
 import { OrderTrackingItem } from "../types";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { TrackingLineGrid } from "./TrackingLineGrid";
 
 interface TrackingOrderDetailModalProps {
@@ -36,6 +37,7 @@ export const TrackingOrderDetailModal: React.FC<TrackingOrderDetailModalProps> =
     isLoading,
     onRefresh,
 }) => {
+    const { formatDateTime } = useTimeZone();
     if (!order) return null;
 
     const hasAnyException =
@@ -95,7 +97,7 @@ export const TrackingOrderDetailModal: React.FC<TrackingOrderDetailModalProps> =
                                 <span>•</span>
                                 <span className="flex items-center gap-1">
                                     <Calendar className="w-3.5 h-3.5" />
-                                    {order.order_date ? new Date(order.order_date).toLocaleDateString() : "-"}
+                                    {order.order_date ? formatDateTime(order.order_date) : "-"}
                                 </span>
                             </DialogDescription>
                         </div>
