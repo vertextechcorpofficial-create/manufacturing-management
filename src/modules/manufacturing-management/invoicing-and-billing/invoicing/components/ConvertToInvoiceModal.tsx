@@ -9,8 +9,6 @@ import { Input } from "@/components/ui/input";
 import { SalesOrder, LogisticsData, ConversionData, DiscountType, ReceiptType, ORTemplate } from "../types";
 import { InvoicingService, INVOICING_API_BASE } from "../services/InvoicingService";
 import { generateInvoicingPDF, ReceiptData } from "../utils/generateInvoicingPDF";
-import { format } from "date-fns";
-import { formatToPHT } from "../utils/dateUtils";
 import { nowUtcSql } from "@/lib/datetime";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { ReceiptTemplateEditor, MARIKINA_TEMPLATE, DEFAULT_TEMPLATE } from "./ReceiptTemplateEditor";
@@ -866,11 +864,7 @@ export const ConvertToInvoiceModal: React.FC<ConvertToInvoiceModalProps> = ({
 
 
     const formatDate = (dateStr: string) => {
-        try {
-            return format(new Date(dateStr), "MMM dd, yyyy");
-        } catch {
-            return dateStr;
-        }
+        return formatDateTime(dateStr);
     };
 
     const formatCurrency = (amount: number) => {
@@ -1805,7 +1799,7 @@ export const ConvertToInvoiceModal: React.FC<ConvertToInvoiceModalProps> = ({
 
                                         const fieldValues: Record<string, string> = {
                                             customer_name: fullName.toUpperCase(),
-                                            date: formatToPHT(new Date(), "MMM dd, yyyy").toUpperCase(),
+                                            date: formatDateTime(new Date()),
                                             store_name: storeName.toUpperCase(),
                                             payment_name: (conversionData?.payment_name || "N/A").toUpperCase(),
                                             customer_tin: conversionData?.customer?.customer_tin || 'N/A',

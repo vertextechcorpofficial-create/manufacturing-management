@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { SalesInvoiceHeader, SalesInvoiceDetail, FMInvoiceMetrics, SalesmanOption, PaginationMeta, SalesInvoicePdf } from "../types";
 import { fetchSalesInvoices, fetchSalesInvoiceDetails } from "../services/sales-invoices-api";
 
 export function useSalesInvoices() {
+    const { formatDateTime } = useTimeZone();
     const [invoices, setInvoices] = useState<SalesInvoiceHeader[]>([]);
     const [salesmen, setSalesmen] = useState<SalesmanOption[]>([]);
     const [detailsMap, setDetailsMap] = useState<Record<number, SalesInvoiceDetail[]>>({});
@@ -132,8 +134,8 @@ export function useSalesInvoices() {
             `"${inv.customer_name.replace(/"/g, '""')}"`,
             `"${(inv.salesman_name || "Unassigned").replace(/"/g, '""')}"`,
             `"${inv.customer_tin || "N/A"}"`,
-            `"${new Date(inv.invoice_date).toLocaleDateString()}"`,
-            `"${inv.due_date ? new Date(inv.due_date).toLocaleDateString() : "N/A"}"`,
+            `"${formatDateTime(inv.invoice_date)}"`,
+            `"${inv.due_date ? formatDateTime(inv.due_date) : "-"}"`,
             `"${inv.sales_order_no || "Manual"}"`,
             inv.gross_amount.toFixed(2),
             inv.vat_amount.toFixed(2),
@@ -147,12 +149,14 @@ export function useSalesInvoices() {
         const encodedUri = encodeURI(csvContent);
         const link = document.createElement("a");
         link.setAttribute("href", encodedUri);
-        link.setAttribute("download", `FM_Sales_Invoice_Report_${new Date().toISOString().slice(0, 10)}.csv`);
+        const todayFmt = formatDateTime(new Date());
+        const fileDate = todayFmt !== "-" ? todayFmt.slice(0, 10) : "report";
+        link.setAttribute("download", `FM_Sales_Invoice_Report_${fileDate}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         toast.success("FM Sales Invoice Report exported to CSV successfully.");
-    }, []);
+    }, [formatDateTime]);
 
     return {
         invoices,

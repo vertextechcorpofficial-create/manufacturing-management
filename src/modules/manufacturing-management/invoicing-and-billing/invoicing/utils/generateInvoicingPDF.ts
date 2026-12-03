@@ -1,6 +1,5 @@
 import jsPDF from 'jspdf';
 
-import { formatToPHT } from './dateUtils';
 import { formatInZone } from '@/lib/datetime';
 import { loadConfiguredTimeZone } from '@/providers/TimeZoneProvider';
 import { ORTemplate, ORFieldConfig } from '../types';
@@ -313,9 +312,10 @@ const generateOfficialReceipt = async (data: ReceiptData, existingDoc?: jsPDF): 
     const withholdingTax = isCustomerEwt ? ewtBase * 0.01 : 0;
     const totalAmountDue = netTotal - withholdingTax;
 
+    const configuredTz = await loadConfiguredTimeZone();
     const fieldValues: Record<string, string> = {
         customer_name: data.customer_name.toUpperCase(),
-        date: formatToPHT(new Date(), "MMM dd, yyyy").toUpperCase(),
+        date: formatInZone(new Date(), configuredTz),
         store_name: data.store_name.toUpperCase(),
         payment_name: data.payment_name.toUpperCase(),
         customer_tin: data.customer_tin || "N/A",

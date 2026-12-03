@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parseUtc } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -244,7 +245,7 @@ export async function GET(
         logisticsResults.sort((a, b) => {
             if (!a.dispatch_date) return -1;
             if (!b.dispatch_date) return 1;
-            return new Date(a.dispatch_date).getTime() - new Date(b.dispatch_date).getTime();
+            return (parseUtc(a.dispatch_date)?.getTime() ?? 0) - (parseUtc(b.dispatch_date)?.getTime() ?? 0);
         });
 
         return NextResponse.json(logisticsResults);

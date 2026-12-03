@@ -2,13 +2,38 @@ import { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { InvoiceReportRow } from "../../types";
 import { DataTableColumnHeader } from "./table-column-header";
-import { formatDate, formatTime } from "../../lib/utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { formatInZone } from "@/lib/datetime";
 import { formatCurrency } from "@/lib/utils";
 import { STATUS_CONFIG } from "../constant";
 import { CheckCircle2, XCircle, Clock, User } from "lucide-react";
-import { isWithinInterval, startOfDay, endOfDay, parseISO } from "date-fns";
 
-export const columns: ColumnDef<InvoiceReportRow>[] = [
+function toCalendarDay(date: Date): string {
+  const y = String(date.getFullYear()).padStart(4, "0");
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function DateRequestedCell({ date }: { date?: string | null }) {
+  const { formatDateTime } = useTimeZone();
+  if (!date) {
+    return <span className="text-muted-foreground">-</span>;
+  }
+  const formatted = formatDateTime(date);
+  const [datePart, timePart] = formatted.split(" ");
+  return (
+    <div className="flex flex-col">
+      <span className="text-xs font-medium">{datePart || formatted}</span>
+      {timePart && (
+        <span className="text-[10px] text-muted-foreground">{timePart}</span>
+      )}
+    </div>
+  );
+}
+
+export function createColumns(timeZone?: string | null): ColumnDef<InvoiceReportRow>[] {
+  return [
   {
     accessorKey: "date_time",
     id: "date_time",
@@ -20,12 +45,13 @@ export const columns: ColumnDef<InvoiceReportRow>[] = [
       const dateStr = row.getValue(id) as string;
       if (!dateStr) return false;
 
-      const rowDate = parseISO(dateStr);
+      const formatted = formatInZone(dateStr, timeZone);
+      if (formatted === "-") return false;
 
       // 1. Handle Time Slider (Array of numbers [0, 24])
       if (Array.isArray(value) && typeof value[0] === "number") {
         const [startHour, endHour] = value as [number, number];
-        const itemHour = rowDate.getHours();
+        const itemHour = Number(formatted.slice(11, 13));
         // Cross-midnight logic (e.g., 7 PM to 11 AM)
         return startHour > endHour
           ? itemHour >= startHour || itemHour <= endHour
@@ -35,29 +61,18 @@ export const columns: ColumnDef<InvoiceReportRow>[] = [
       // 2. Handle Date Calendar (Array of Date objects)
       if (value[0] instanceof Date || value[1] instanceof Date) {
         const [start, end] = value as [Date | null, Date | null];
-        const s = start ? startOfDay(start) : null;
-        const e = end ? endOfDay(end) : null;
+        const itemDay = formatted.slice(0, 10);
+        const startDay = start ? toCalendarDay(start) : null;
+        const endDay = end ? toCalendarDay(end) : null;
 
-        if (s && e) return isWithinInterval(rowDate, { start: s, end: e });
-        if (s) return rowDate >= s;
-        if (e) return rowDate <= e;
+        if (startDay && endDay) return itemDay >= startDay && itemDay <= endDay;
+        if (startDay) return itemDay >= startDay;
+        if (endDay) return itemDay <= endDay;
       }
 
       return true;
     },
-    cell: ({ row }) => {
-      const date = row.original.date_time;
-      return date ? (
-        <div className="flex flex-col">
-          <span className="text-xs font-medium">{formatDate(date)}</span>
-          <span className="text-[10px] text-muted-foreground">
-            {formatTime(date)}
-          </span>
-        </div>
-      ) : (
-        <span className="text-muted-foreground">N/A</span>
-      );
-    },
+    cell: ({ row }) => <DateRequestedCell date={row.original.date_time} />,
   },
   {
     accessorKey: "original_invoice",
@@ -198,4 +213,7 @@ export const columns: ColumnDef<InvoiceReportRow>[] = [
       </div>
     ),
   },
-];
+  ];
+}
+
+export const columns: ColumnDef<InvoiceReportRow>[] = createColumns(null);
