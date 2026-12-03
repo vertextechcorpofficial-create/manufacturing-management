@@ -3,21 +3,65 @@ import {
   DIRECTUS_URL,
   headers as directusHeaders,
 } from "@/app/api/manufacturing/directus-api";
-import { nowUtcSql } from "@/lib/datetime";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
+  buildAndValidateStopPayloads,
   directusGet,
   directusGetOne,
   fetchFullDispatchPlanDetail,
   getUserIdFromToken,
-  parseBitFlag,
+  isVehicle3PL,
+  resolveOrdersForInvoices,
   sanitizeDirectusError,
-  type RawDispatchBudgetRow,
-  type RawDispatchDetailRow,
-  type RawDispatchPlanRow,
+  syncPostDispatchStaff,
+  toId,
+  toUtcSqlTimestamp,
+  type RawPostDispatchBudgetRow,
+  type RawPostDispatchInvoiceRow,
+  type RawPostDispatchOtherRow,
+  type RawPostDispatchPlanRow,
+  type RawPostDispatchPurchaseRow,
+  type RawPostDispatchStaffRow,
+  type RawSalesInvoiceRow,
+  type StopInput,
 } from "../../_helpers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+async function replaceCollectionRows<T extends { id: number }>(
+  collection: string,
+  planId: number,
+  newPayloads: Record<string, unknown>[]
+): Promise<void> {
+  const existing = await directusGet<T>(
+    `/items/${collection}?filter[post_dispatch_plan_id][_eq]=${planId}&limit=-1&fields=id`
+  ).catch(() => [] as T[]);
+
+  if (existing.length > 0) {
+    const delRes = await fetch(`${DIRECTUS_URL}/items/${collection}`, {
+      method: "DELETE",
+      headers: directusHeaders,
+      body: JSON.stringify(existing.map((r) => r.id)),
+    });
+    if (!delRes.ok) {
+      const errTxt = await delRes.text().catch(() => "");
+      throw new Error(`Failed clearing ${collection}: ${errTxt}`);
+    }
+  }
+
+  if (newPayloads.length > 0) {
+    const postRes = await fetch(`${DIRECTUS_URL}/items/${collection}`, {
+      method: "POST",
+      headers: directusHeaders,
+      body: JSON.stringify(newPayloads),
+    });
+    if (!postRes.ok) {
+      const errTxt = await postRes.text().catch(() => "");
+      throw new Error(`Failed saving ${collection}: ${errTxt}`);
+    }
+  }
+}
 
 /**
  * GET /api/manufacturing/sales-and-fulfillment/dispatch-plan/creation/[id]
@@ -29,18 +73,18 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const dispatchId = Number(id);
-    if (!dispatchId || Number.isNaN(dispatchId)) {
+    const planId = Number(id);
+    if (!planId || Number.isNaN(planId)) {
       return NextResponse.json(
         { success: false, message: "Valid dispatch plan ID is required." },
         { status: 400 }
       );
     }
 
-    const detail = await fetchFullDispatchPlanDetail(dispatchId);
+    const detail = await fetchFullDispatchPlanDetail(planId);
     if (!detail) {
       return NextResponse.json(
-        { success: false, message: `Dispatch Plan #${dispatchId} not found.` },
+        { success: false, message: `Dispatch Plan #${planId} not found.` },
         { status: 404 }
       );
     }
@@ -60,8 +104,8 @@ export async function GET(
 
 /**
  * PATCH /api/manufacturing/sales-and-fulfillment/dispatch-plan/creation/[id]
- * Updates a dispatch plan while status is 'Pending' (or 'Rejected' for correction & resubmission).
- * Reverts removed SOs to 'For Loading' and sets newly added SOs to 'For Shipping'.
+ * Updates a `post_dispatch_plan` while status is 'For Approval' or 'Reject'.
+ * Reverts removed SOs to 'For Loading' and sets newly added / resubmitted SOs to 'For Shipping'.
  */
 export async function PATCH(
   req: NextRequest,
@@ -69,29 +113,29 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const dispatchId = Number(id);
-    if (!dispatchId || Number.isNaN(dispatchId)) {
+    const planId = Number(id);
+    if (!planId || Number.isNaN(planId)) {
       return NextResponse.json(
         { success: false, message: "Valid dispatch plan ID is required." },
         { status: 400 }
       );
     }
 
-    const existing = await directusGetOne<RawDispatchPlanRow>(
-      `/items/dispatch_plan/${dispatchId}?fields=*`
+    const existing = await directusGetOne<RawPostDispatchPlanRow>(
+      `/items/post_dispatch_plan/${planId}?fields=*`
     );
-    if (!existing || parseBitFlag(existing.is_delete)) {
+    if (!existing) {
       return NextResponse.json(
-        { success: false, message: `Dispatch Plan #${dispatchId} not found.` },
+        { success: false, message: `Dispatch Plan #${planId} not found.` },
         { status: 404 }
       );
     }
 
-    if (existing.status !== "Pending" && existing.status !== "Rejected") {
+    if (existing.status !== "For Approval" && existing.status !== "Reject") {
       return NextResponse.json(
         {
           success: false,
-          message: `Dispatch Plan ${existing.dispatch_no} is '${existing.status}' and cannot be edited.`,
+          message: `Dispatch Plan ${existing.doc_no || `#${planId}`} is '${existing.status}' and cannot be edited.`,
         },
         { status: 400 }
       );
@@ -105,54 +149,49 @@ export async function PATCH(
       );
     }
 
-    const branchId = body.branch_id !== undefined ? Number(body.branch_id) : existing.branch_id;
+    const existingStaff = await directusGet<RawPostDispatchStaffRow>(
+      `/items/post_dispatch_plan_staff?filter[post_dispatch_plan_id][_eq]=${planId}&limit=-1&fields=id,user_id,role`
+    ).catch(() => [] as RawPostDispatchStaffRow[]);
+    const existingHelperId =
+      existingStaff.find((s) => s.role === "Helper")?.user_id ?? null;
+
+    const branchId =
+      body.branch_id !== undefined ? Number(body.branch_id) : existing.starting_point;
     const vehicleId =
       body.vehicle_id !== undefined
-        ? (body.vehicle_id !== null ? Number(body.vehicle_id) : null)
+        ? body.vehicle_id !== null
+          ? Number(body.vehicle_id)
+          : null
         : existing.vehicle_id
         ? Number(existing.vehicle_id)
         : null;
+    const is3PL = await isVehicle3PL(vehicleId);
 
-    let is3PL = vehicleId === 0 || vehicleId === null;
-    if (vehicleId && vehicleId > 0) {
-      const [vRow] = await directusGet<{
-        vehicle_id: number;
-        name?: string;
-        vehicle_plate?: string;
-        vehicle_type?: number;
-      }>(
-        `/items/vehicles?filter[vehicle_id][_eq]=${vehicleId}&limit=1&fields=vehicle_id,name,vehicle_plate,vehicle_type`
-      ).catch(() => []);
-      if (vRow) {
-        const n = String(vRow.name || "").toLowerCase();
-        const p = String(vRow.vehicle_plate || "").toLowerCase();
-        if (
-          n.includes("third party") ||
-          n.includes("3rd party") ||
-          p.includes("3pl") ||
-          Number(vRow.vehicle_type) === 8 ||
-          Number(vRow.vehicle_id) === 245
-        ) {
-          is3PL = true;
-        }
-      }
-    }
     const driverId =
-      body.driver_id !== undefined ? (body.driver_id ? Number(body.driver_id) : null) : existing.driver_id;
+      body.driver_id !== undefined
+        ? body.driver_id
+          ? Number(body.driver_id)
+          : null
+        : existing.driver_id ?? null;
     const helperId =
-      body.helper_id !== undefined ? (body.helper_id ? Number(body.helper_id) : null) : existing.helper_id;
-    const departureDate =
+      body.helper_id !== undefined
+        ? body.helper_id
+          ? Number(body.helper_id)
+          : null
+        : existingHelperId;
+
+    const departureRaw =
       typeof body.departure_date === "string"
         ? body.departure_date.trim()
-        : existing.departure_date ?? existing.dispatch_date ?? "";
-    const arrivalDate =
+        : existing.estimated_time_of_dispatch ?? "";
+    const arrivalRaw =
       typeof body.arrival_date === "string"
         ? body.arrival_date.trim()
-        : existing.arrival_date ?? "";
+        : existing.estimated_time_of_arrival ?? "";
     const remarks =
       body.remarks !== undefined ? String(body.remarks).trim() : existing.remarks ?? "";
     const totalAmount =
-      body.total_amount !== undefined ? Number(body.total_amount) : Number(existing.total_amount ?? 0);
+      body.total_amount !== undefined ? Number(body.total_amount) : Number(existing.amount ?? 0);
     const resubmit = Boolean(body.resubmit);
 
     if (!branchId) {
@@ -175,17 +214,60 @@ export async function PATCH(
         );
       }
     }
-    if (!departureDate || !arrivalDate) {
+    if (!departureRaw || !arrivalRaw) {
       return NextResponse.json(
         { success: false, message: "Departure (ETD) and Arrival (ETDA) dates are required." },
         { status: 400 }
       );
     }
-    if (new Date(arrivalDate).getTime() < new Date(departureDate).getTime()) {
+
+    const departureUtc = toUtcSqlTimestamp(departureRaw);
+    const arrivalUtc = toUtcSqlTimestamp(arrivalRaw);
+    if (!departureUtc || !arrivalUtc) {
+      return NextResponse.json(
+        { success: false, message: "Departure (ETD) or Arrival (ETDA) date format is invalid." },
+        { status: 400 }
+      );
+    }
+    if ((parseUtc(arrivalUtc)?.getTime() ?? 0) < (parseUtc(departureUtc)?.getTime() ?? 0)) {
       return NextResponse.json(
         { success: false, message: "Arrival (ETDA) must be at or after Departure (ETD)." },
         { status: 400 }
       );
+    }
+
+    const stops: StopInput[] | undefined = Array.isArray(body.stops) ? body.stops : undefined;
+    const hasOrderArray = Array.isArray(body.sales_order_ids);
+    const newOrderIds: number[] = hasOrderArray
+      ? Array.from(
+          new Set(body.sales_order_ids.map(Number).filter((n: number) => !Number.isNaN(n) && n > 0))
+        )
+      : [];
+
+    if (hasOrderArray && newOrderIds.length === 0 && (!stops || stops.length === 0)) {
+      return NextResponse.json(
+        { success: false, message: "At least one Sales Order or Route Stop is required." },
+        { status: 400 }
+      );
+    }
+
+    // Pre-validate stops/invoices BEFORE mutating header
+    let stopBuildResult:
+      | Awaited<ReturnType<typeof buildAndValidateStopPayloads>>
+      | null = null;
+    if (hasOrderArray || stops) {
+      stopBuildResult = await buildAndValidateStopPayloads({
+        planId,
+        salesOrderIds: newOrderIds,
+        stops,
+        excludePlanId: planId,
+      });
+      if (!stopBuildResult.ok) {
+        return NextResponse.json(
+          { success: false, message: stopBuildResult.message },
+          { status: stopBuildResult.status }
+        );
+      }
     }
 
     const userId = await getUserIdFromToken();
@@ -197,26 +279,23 @@ export async function PATCH(
       );
     }
 
-    // 1. Update header
+    // 1. Update post_dispatch_plan header
     const headerPatch: Record<string, unknown> = {
-      branch_id: branchId,
+      starting_point: branchId,
       vehicle_id: vehicleId && vehicleId > 0 ? vehicleId : null,
-      driver_id: is3PL ? (driverId || null) : driverId,
-      helper_id: is3PL ? (helperId || null) : helperId,
-      dispatch_date: departureDate,
-      departure_date: departureDate,
-      arrival_date: arrivalDate,
+      driver_id: is3PL ? driverId || null : driverId,
+      estimated_time_of_dispatch: departureUtc,
+      estimated_time_of_arrival: arrivalUtc,
       remarks: remarks || null,
-      total_amount: totalAmount,
+      amount: totalAmount,
     };
 
-    if (existing.status === "Rejected" && resubmit) {
-      headerPatch.status = "Pending";
+    if (existing.status === "Reject" && resubmit) {
+      headerPatch.status = "For Approval";
       headerPatch.rejection_reason = null;
-      headerPatch.reject_remarks = null;
     }
 
-    const patchRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan/${dispatchId}`, {
+    const patchRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_plan/${planId}`, {
       method: "PATCH",
       headers: directusHeaders,
       body: JSON.stringify(headerPatch),
@@ -233,43 +312,62 @@ export async function PATCH(
       );
     }
 
-    // 2. Sync Sales Orders if supplied
-    if (Array.isArray(body.sales_order_ids)) {
-      const newOrderIds: number[] = Array.from(
-        new Set(body.sales_order_ids.map(Number).filter((n: number) => !Number.isNaN(n) && n > 0))
-      );
+    // 2. Sync Driver & Helper in post_dispatch_plan_staff
+    await syncPostDispatchStaff(
+      planId,
+      is3PL ? driverId || null : driverId,
+      is3PL ? helperId || null : helperId
+    );
 
-      if (newOrderIds.length === 0) {
-        return NextResponse.json(
-          { success: false, message: "At least one Sales Order is required." },
-          { status: 400 }
-        );
-      }
-
-      const existingDetails = await directusGet<RawDispatchDetailRow>(
-        `/items/dispatch_plan_details?filter[dispatch_id][_eq]=${dispatchId}&limit=-1&fields=detail_id,dispatch_id,sales_order_id`
+    // 3. Sync stops & Sales Order statuses if supplied
+    if (stopBuildResult && stopBuildResult.ok) {
+      const existingPdis = await directusGet<RawPostDispatchInvoiceRow>(
+        `/items/post_dispatch_invoices?filter[post_dispatch_plan_id][_eq]=${planId}&limit=-1&fields=id,invoice_id`
       );
-      const oldOrderIds = existingDetails.map((d) => Number(d.sales_order_id));
-
-      const removedDetails = existingDetails.filter(
-        (d) => !newOrderIds.includes(Number(d.sales_order_id))
+      const oldInvoiceIds = Array.from(
+        new Set(existingPdis.map((p) => toId(p.invoice_id)).filter(Boolean))
       );
+      const oldInvoices =
+        oldInvoiceIds.length > 0
+          ? await directusGet<RawSalesInvoiceRow>(
+              `/items/sales_invoice?filter[invoice_id][_in]=${oldInvoiceIds.join(
+                ","
+              )}&limit=-1&fields=invoice_id,order_id,invoice_no,transaction_status,isReplaced`
+            )
+          : [];
+      const { orders: oldOrders } = await resolveOrdersForInvoices(oldInvoices);
+      const oldOrderIds = oldOrders.map((o) => Number(o.order_id));
+
+      const removedOrderIds = oldOrderIds.filter((soId) => !newOrderIds.includes(soId));
       const addedOrderIds = newOrderIds.filter((soId) => !oldOrderIds.includes(soId));
 
-      // Remove detached junction links for this pending edit & revert SO status -> 'For Loading'
-      if (removedDetails.length > 0) {
+      await Promise.all([
+        replaceCollectionRows<RawPostDispatchInvoiceRow>(
+          "post_dispatch_invoices",
+          planId,
+          stopBuildResult.invoicePayloads
+        ),
+        replaceCollectionRows<RawPostDispatchPurchaseRow>(
+          "post_dispatch_purchases",
+          planId,
+          stopBuildResult.purchasePayloads
+        ),
+        replaceCollectionRows<RawPostDispatchOtherRow>(
+          "post_dispatch_plan_others",
+          planId,
+          stopBuildResult.otherPayloads
+        ),
+      ]);
+
+      if (removedOrderIds.length > 0) {
         await Promise.all(
-          removedDetails.map(async (d) => {
-            await fetch(`${DIRECTUS_URL}/items/dispatch_plan_details/${d.detail_id}`, {
-              method: "DELETE",
-              headers: directusHeaders,
-            });
+          removedOrderIds.map(async (soId) => {
             const soRevert: Record<string, unknown> = {
               order_status: "For Loading",
               modified_date: utcNow,
             };
             if (userId) soRevert.modified_by = userId;
-            await fetch(`${DIRECTUS_URL}/items/sales_order/${d.sales_order_id}`, {
+            await fetch(`${DIRECTUS_URL}/items/sales_order/${soId}`, {
               method: "PATCH",
               headers: directusHeaders,
               body: JSON.stringify(soRevert),
@@ -278,29 +376,8 @@ export async function PATCH(
         );
       }
 
-      // Insert newly added SOs
-      if (addedOrderIds.length > 0) {
-        const addPayload = addedOrderIds.map((soId) => ({
-          dispatch_id: dispatchId,
-          sales_order_id: soId,
-        }));
-        const addRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan_details`, {
-          method: "POST",
-          headers: directusHeaders,
-          body: JSON.stringify(addPayload),
-        });
-        if (!addRes.ok) {
-          const errTxt = await addRes.text().catch(() => "");
-          return NextResponse.json(
-            { success: false, message: `Failed to add Sales Orders: ${errTxt}` },
-            { status: addRes.status }
-          );
-        }
-      }
-
-      // Ensure added SOs (or all SOs on resubmission from Rejected) are set to 'For Shipping'
       const toMarkShipping =
-        existing.status === "Rejected" && resubmit ? newOrderIds : addedOrderIds;
+        existing.status === "Reject" && resubmit ? newOrderIds : addedOrderIds;
       if (toMarkShipping.length > 0) {
         await Promise.all(
           toMarkShipping.map(async (soId) => {
@@ -320,10 +397,10 @@ export async function PATCH(
       }
     }
 
-    // 3. Sync Budget Rows if supplied
+    // 4. Sync Budget Rows in post_dispatch_budgeting
     if (Array.isArray(body.budget_rows)) {
-      const existingBudgets = await directusGet<RawDispatchBudgetRow>(
-        `/items/dispatch_plan_budget?filter[dispatch_plan_id][_eq]=${dispatchId}&limit=-1&fields=id,dispatch_plan_id,coa_id,amount,remarks`
+      const existingBudgets = await directusGet<RawPostDispatchBudgetRow>(
+        `/items/post_dispatch_budgeting?filter[post_dispatch_plan_id][_eq]=${planId}&limit=-1&fields=id,post_dispatch_plan_id,coa_id,amount,remarks`
       );
       const incomingRows: Array<{ id?: number; coa_id: number; amount: number; remarks?: string }> =
         body.budget_rows;
@@ -331,12 +408,11 @@ export async function PATCH(
         incomingRows.map((r) => Number(r.id)).filter((n) => !Number.isNaN(n) && n > 0)
       );
 
-      // Update existing rows in place, insert new rows, remove dropped rows
       await Promise.all([
         ...existingBudgets
           .filter((eb) => !keepIds.has(Number(eb.id)))
           .map((eb) =>
-            fetch(`${DIRECTUS_URL}/items/dispatch_plan_budget/${eb.id}`, {
+            fetch(`${DIRECTUS_URL}/items/post_dispatch_budgeting/${eb.id}`, {
               method: "DELETE",
               headers: directusHeaders,
             })
@@ -344,7 +420,7 @@ export async function PATCH(
         ...incomingRows
           .filter((r) => r.id && keepIds.has(Number(r.id)))
           .map((r) =>
-            fetch(`${DIRECTUS_URL}/items/dispatch_plan_budget/${r.id}`, {
+            fetch(`${DIRECTUS_URL}/items/post_dispatch_budgeting/${r.id}`, {
               method: "PATCH",
               headers: directusHeaders,
               body: JSON.stringify({
@@ -359,14 +435,14 @@ export async function PATCH(
       const newBudgets = incomingRows
         .filter((r) => !r.id)
         .map((r) => ({
-          dispatch_plan_id: dispatchId,
+          post_dispatch_plan_id: planId,
           coa_id: Number(r.coa_id),
           amount: Number(r.amount),
           remarks: r.remarks?.trim() || null,
         }));
 
       if (newBudgets.length > 0) {
-        await fetch(`${DIRECTUS_URL}/items/dispatch_plan_budget`, {
+        await fetch(`${DIRECTUS_URL}/items/post_dispatch_budgeting`, {
           method: "POST",
           headers: directusHeaders,
           body: JSON.stringify(newBudgets),

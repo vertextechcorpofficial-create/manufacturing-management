@@ -3,17 +3,19 @@ import {
   DIRECTUS_URL,
   headers as directusHeaders,
 } from "@/app/api/manufacturing/directus-api";
-import { nowUtcSql } from "@/lib/datetime";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
+  buildAndValidateStopPayloads,
   directusGet,
-  enrichDispatchPlanList,
   generateDispatchNo,
   getUserIdFromToken,
-  parseBitFlag,
+  isVehicle3PL,
+  queryPostDispatchPlanList,
   sanitizeDirectusError,
-  type RawDispatchDetailRow,
-  type RawDispatchPlanRow,
+  syncPostDispatchStaff,
+  toUtcSqlTimestamp,
   type RawSalesOrderRow,
+  type StopInput,
 } from "../_helpers";
 
 export const runtime = "nodejs";
@@ -21,8 +23,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/manufacturing/sales-and-fulfillment/dispatch-plan/creation
- * Paginated list of dispatch plans (all statuses for the creation view).
- * Paginates BEFORE enriching details/sales_orders to avoid overloading Directus.
+ * Paginated list of `post_dispatch_plan` records for the creation view.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -37,126 +38,17 @@ export async function GET(req: NextRequest) {
       Math.min(100, parseInt(searchParams.get("pageSize") || "10", 10) || 10)
     );
 
-    const qs = new URLSearchParams({
-      limit: "-1",
-      sort: "-created_at,-dispatch_id",
-      fields: "*",
-      "filter[status][_in]": "Pending,Approved,Dispatched,Rejected",
+    const result = await queryPostDispatchPlanList({
+      search,
+      branchId,
+      status,
+      page,
+      pageSize,
     });
-    if (branchId && !Number.isNaN(branchId)) {
-      qs.set("filter[branch_id][_eq]", String(branchId));
-    }
-
-    const rawPlans = await directusGet<RawDispatchPlanRow>(
-      `/items/dispatch_plan?${qs.toString()}`
-    );
-
-    // Only show Pending/For Approval, Approved/Dispatched, and Rejected/Returned (exclude legacy Picking/Picked)
-    const activeRows = rawPlans.filter(
-      (r) =>
-        !parseBitFlag(r.is_delete) &&
-        (r.status === "Pending" ||
-          r.status === "For Approval" ||
-          r.status === "Approved" ||
-          r.status === "Dispatched" ||
-          r.status === "Rejected" ||
-          r.status === "Returned for Correction")
-    );
-
-    const counts = {
-      all: activeRows.length,
-      Pending: activeRows.filter(
-        (r) => r.status === "Pending" || r.status === "For Approval"
-      ).length,
-      Approved: activeRows.filter(
-        (r) => r.status === "Approved" || r.status === "Dispatched"
-      ).length,
-      Rejected: activeRows.filter(
-        (r) => r.status === "Rejected" || r.status === "Returned for Correction"
-      ).length,
-    };
-
-    let candidates =
-      status && status !== "All"
-        ? activeRows.filter((r) => {
-            if (status === "Pending" || status === "For Approval") {
-              return r.status === "Pending" || r.status === "For Approval";
-            }
-            if (status === "Approved" || status === "Dispatched") {
-              return r.status === "Approved" || r.status === "Dispatched";
-            }
-            if (status === "Rejected" || status === "Returned for Correction") {
-              return r.status === "Rejected" || r.status === "Returned for Correction";
-            }
-            return r.status === status;
-          })
-        : activeRows;
-
-    // Lightweight search before pagination (matches dispatch_no, remarks, branch_name, driver/helper name)
-    if (search && candidates.length > 0) {
-      const branchIds = Array.from(
-        new Set(candidates.map((r) => Number(r.branch_id)).filter((n) => !Number.isNaN(n) && n > 0))
-      );
-      const userIds = Array.from(
-        new Set(
-          candidates
-            .flatMap((r) => [r.driver_id, r.helper_id])
-            .map((id) => Number(id))
-            .filter((n) => !Number.isNaN(n) && n > 0)
-        )
-      );
-
-      const [branches, users] = await Promise.all([
-        branchIds.length > 0
-          ? directusGet<{ id: number; branch_name: string }>(
-              `/items/branches?filter[id][_in]=${branchIds.join(",")}&limit=-1&fields=id,branch_name`
-            )
-          : Promise.resolve([]),
-        userIds.length > 0
-          ? directusGet<{ user_id: number; user_fname?: string | null; user_lname?: string | null }>(
-              `/items/user?filter[user_id][_in]=${userIds.join(",")}&limit=-1&fields=user_id,user_fname,user_lname`
-            )
-          : Promise.resolve([]),
-      ]);
-
-      const branchMap = new Map(branches.map((b) => [Number(b.id), (b.branch_name || "").toLowerCase()]));
-      const userMap = new Map(
-        users.map((u) => [
-          Number(u.user_id),
-          [u.user_fname, u.user_lname].filter(Boolean).join(" ").toLowerCase(),
-        ])
-      );
-
-      candidates = candidates.filter((r) => {
-        const bName = r.branch_id ? branchMap.get(Number(r.branch_id)) || "" : "";
-        const dName = r.driver_id ? userMap.get(Number(r.driver_id)) || "" : "";
-        const hName = r.helper_id ? userMap.get(Number(r.helper_id)) || "" : "";
-        return (
-          (r.dispatch_no || "").toLowerCase().includes(search) ||
-          (r.remarks || "").toLowerCase().includes(search) ||
-          bName.includes(search) ||
-          dName.includes(search) ||
-          hName.includes(search)
-        );
-      });
-    }
-
-    // Paginate FIRST, then enrich ONLY the current page slice
-    const total = candidates.length;
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const startIdx = (page - 1) * pageSize;
-    const pageRows = candidates.slice(startIdx, startIdx + pageSize);
-
-    const paginated = await enrichDispatchPlanList(pageRows);
 
     return NextResponse.json({
       success: true,
-      data: paginated,
-      total,
-      page,
-      pageSize,
-      totalPages,
-      counts,
+      ...result,
     });
   } catch (error) {
     console.error("[Dispatch Plan API] GET /creation error:", error);
@@ -172,9 +64,10 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/manufacturing/sales-and-fulfillment/dispatch-plan/creation
- * Creates a new dispatch plan (status = 'Pending'), links SOs in dispatch_plan_details,
- * inserts COA budget rows in dispatch_plan_budget, and updates linked sales_order
- * status from 'For Loading' -> 'For Shipping'.
+ * Creates a new `post_dispatch_plan` (status = 'For Approval'), inserts crew in
+ * `post_dispatch_plan_staff`, budgets in `post_dispatch_budgeting`, sequenced stops in
+ * `post_dispatch_invoices` / `post_dispatch_purchases` / `post_dispatch_plan_others`,
+ * and transitions linked `sales_order` records from 'For Loading' -> 'For Shipping'.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -191,48 +84,26 @@ export async function POST(req: NextRequest) {
       body.vehicle_id !== undefined && body.vehicle_id !== null
         ? Number(body.vehicle_id)
         : null;
-
-    let is3PL = vehicleId === 0 || vehicleId === null;
-    if (vehicleId && vehicleId > 0) {
-      const [vRow] = await directusGet<{
-        vehicle_id: number;
-        name?: string;
-        vehicle_plate?: string;
-        vehicle_type?: number;
-      }>(
-        `/items/vehicles?filter[vehicle_id][_eq]=${vehicleId}&limit=1&fields=vehicle_id,name,vehicle_plate,vehicle_type`
-      ).catch(() => []);
-      if (vRow) {
-        const n = String(vRow.name || "").toLowerCase();
-        const p = String(vRow.vehicle_plate || "").toLowerCase();
-        if (
-          n.includes("third party") ||
-          n.includes("3rd party") ||
-          p.includes("3pl") ||
-          Number(vRow.vehicle_type) === 8 ||
-          Number(vRow.vehicle_id) === 245
-        ) {
-          is3PL = true;
-        }
-      }
-    }
+    const is3PL = await isVehicle3PL(vehicleId);
 
     const driverId = body.driver_id ? Number(body.driver_id) : null;
     const helperId = body.helper_id ? Number(body.helper_id) : null;
-    const departureDate = typeof body.departure_date === "string" ? body.departure_date.trim() : "";
-    const arrivalDate = typeof body.arrival_date === "string" ? body.arrival_date.trim() : "";
+    const departureRaw = typeof body.departure_date === "string" ? body.departure_date.trim() : "";
+    const arrivalRaw = typeof body.arrival_date === "string" ? body.arrival_date.trim() : "";
     const remarks = typeof body.remarks === "string" ? body.remarks.trim() : "";
     const totalAmount = Number(body.total_amount ?? 0);
     const salesOrderIds: number[] = Array.isArray(body.sales_order_ids)
-      ? Array.from(new Set(body.sales_order_ids.map(Number).filter((n: number) => !Number.isNaN(n) && n > 0)))
+      ? Array.from(
+          new Set(body.sales_order_ids.map(Number).filter((n: number) => !Number.isNaN(n) && n > 0))
+        )
       : [];
+    const stops: StopInput[] = Array.isArray(body.stops) ? body.stops : [];
     const budgetRows: Array<{ coa_id: number; amount: number; remarks?: string }> = Array.isArray(
       body.budget_rows
     )
       ? body.budget_rows
       : [];
 
-    // Strict validation — halt on null/missing required fields
     if (!branchId || Number.isNaN(branchId)) {
       return NextResponse.json(
         { success: false, message: "Source Branch is required." },
@@ -259,92 +130,93 @@ export async function POST(req: NextRequest) {
         );
       }
     }
-    if (!departureDate || !arrivalDate) {
+    if (!departureRaw || !arrivalRaw) {
       return NextResponse.json(
         { success: false, message: "Departure (ETD) and Arrival (ETDA) dates are required." },
         { status: 400 }
       );
     }
-    if (new Date(arrivalDate).getTime() < new Date(departureDate).getTime()) {
+
+    const departureUtc = toUtcSqlTimestamp(departureRaw);
+    const arrivalUtc = toUtcSqlTimestamp(arrivalRaw);
+    if (!departureUtc || !arrivalUtc) {
+      return NextResponse.json(
+        { success: false, message: "Departure (ETD) or Arrival (ETDA) date format is invalid." },
+        { status: 400 }
+      );
+    }
+    if ((parseUtc(arrivalUtc)?.getTime() ?? 0) < (parseUtc(departureUtc)?.getTime() ?? 0)) {
       return NextResponse.json(
         { success: false, message: "Arrival (ETDA) must be at or after Departure (ETD)." },
         { status: 400 }
       );
     }
-    if (salesOrderIds.length === 0) {
+
+    if (salesOrderIds.length === 0 && stops.length === 0) {
       return NextResponse.json(
-        { success: false, message: "Select at least one Sales Order / Invoice." },
+        { success: false, message: "Select at least one Sales Order / Invoice or Route Stop." },
         { status: 400 }
       );
     }
 
     for (const row of budgetRows) {
-      if (!row.coa_id || Number(row.coa_id) <= 0 || Number.isNaN(Number(row.amount)) || Number(row.amount) < 0) {
+      if (
+        !row.coa_id ||
+        Number(row.coa_id) <= 0 ||
+        Number.isNaN(Number(row.amount)) ||
+        Number(row.amount) < 0
+      ) {
         return NextResponse.json(
-          { success: false, message: "Each budget row must have a valid COA and non-negative amount." },
+          {
+            success: false,
+            message: "Each budget row must have a valid COA and non-negative amount.",
+          },
           { status: 400 }
         );
       }
     }
 
-    // Verify all selected SOs are still 'For Loading' and unassigned
-    const [selectedOrders, existingLinks] = await Promise.all([
-      directusGet<RawSalesOrderRow>(
+    // Verify all selected SOs are still in 'For Loading' status
+    if (salesOrderIds.length > 0) {
+      const selectedOrders = await directusGet<RawSalesOrderRow>(
         `/items/sales_order?filter[order_id][_in]=${salesOrderIds.join(
           ","
         )}&limit=-1&fields=order_id,order_no,order_status`
-      ),
-      directusGet<RawDispatchDetailRow>(
-        `/items/dispatch_plan_details?filter[sales_order_id][_in]=${salesOrderIds.join(
-          ","
-        )}&limit=-1&fields=detail_id,dispatch_id,sales_order_id`
-      ),
-    ]);
-
-    if (selectedOrders.length !== salesOrderIds.length) {
-      return NextResponse.json(
-        { success: false, message: "One or more selected Sales Orders could not be found." },
-        { status: 400 }
       );
-    }
-
-    const invalidStatusOrders = selectedOrders.filter((o) => o.order_status !== "For Loading");
-    if (invalidStatusOrders.length > 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: `Cannot include orders not in 'For Loading' status: ${invalidStatusOrders
-            .map((o) => `${o.order_no} (${o.order_status})`)
-            .join(", ")}`,
-        },
-        { status: 400 }
-      );
-    }
-
-    if (existingLinks.length > 0) {
-      const linkedPlanIds = Array.from(new Set(existingLinks.map((l) => Number(l.dispatch_id))));
-      const linkedPlans = await directusGet<RawDispatchPlanRow>(
-        `/items/dispatch_plan?filter[dispatch_id][_in]=${linkedPlanIds.join(
-          ","
-        )}&limit=-1&fields=dispatch_id,dispatch_no,status,is_delete`
-      );
-      const activeConflicts = linkedPlans.filter(
-        (p) => !parseBitFlag(p.is_delete) && p.status !== "Rejected"
-      );
-      if (activeConflicts.length > 0) {
+      if (selectedOrders.length !== salesOrderIds.length) {
+        return NextResponse.json(
+          { success: false, message: "One or more selected Sales Orders could not be found." },
+          { status: 400 }
+        );
+      }
+      const invalidStatusOrders = selectedOrders.filter((o) => o.order_status !== "For Loading");
+      if (invalidStatusOrders.length > 0) {
         return NextResponse.json(
           {
             success: false,
-            message: `One or more selected Sales Orders are already assigned to active Dispatch Plan(s): ${activeConflicts
-              .map((p) => p.dispatch_no)
+            message: `Cannot include orders not in 'For Loading' status: ${invalidStatusOrders
+              .map((o) => `${o.order_no} (${o.order_status})`)
               .join(", ")}`,
           },
-          { status: 409 }
+          { status: 400 }
         );
       }
     }
 
-    const [userId, dispatchNo] = await Promise.all([
+    // Pre-validate invoices & conflicts BEFORE creating the post_dispatch_plan header
+    const stopBuild = await buildAndValidateStopPayloads({
+      planId: 0,
+      salesOrderIds,
+      stops,
+    });
+    if (!stopBuild.ok) {
+      return NextResponse.json(
+        { success: false, message: stopBuild.message },
+        { status: stopBuild.status }
+      );
+    }
+
+    const [userId, docNo] = await Promise.all([
       getUserIdFromToken(),
       generateDispatchNo(),
     ]);
@@ -356,25 +228,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Create dispatch_plan header
+    // 1. Insert post_dispatch_plan header
     const headerPayload: Record<string, unknown> = {
-      dispatch_no: dispatchNo,
-      dispatch_date: departureDate,
-      departure_date: departureDate,
-      arrival_date: arrivalDate,
-      branch_id: branchId,
+      doc_no: docNo,
+      starting_point: branchId,
       vehicle_id: vehicleId && vehicleId > 0 ? vehicleId : null,
-      driver_id: is3PL ? (driverId || null) : driverId,
-      helper_id: is3PL ? (helperId || null) : helperId,
-      status: "Pending",
-      total_amount: totalAmount,
+      driver_id: is3PL ? driverId || null : driverId,
+      estimated_time_of_dispatch: departureUtc,
+      estimated_time_of_arrival: arrivalUtc,
+      status: "For Approval",
+      amount: totalAmount,
       remarks: remarks || null,
-      created_at: utcNow,
-      is_delete: 0,
+      date_encoded: utcNow,
     };
-    if (userId) headerPayload.created_by = userId;
+    if (userId) headerPayload.encoder_id = userId;
 
-    const createRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan`, {
+    const createRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_plan`, {
       method: "POST",
       headers: directusHeaders,
       body: JSON.stringify(headerPayload),
@@ -392,40 +261,90 @@ export async function POST(req: NextRequest) {
     }
 
     const createdPlan = (await createRes.json()).data;
-    const newDispatchId = Number(createdPlan.dispatch_id);
+    const newPlanId = Number(createdPlan.id);
 
-    // 2. Insert dispatch_plan_details (one row per SO)
-    const detailPayloads = salesOrderIds.map((soId) => ({
-      dispatch_id: newDispatchId,
-      sales_order_id: soId,
+    // 2. Insert staff, stops, and budget rows
+    const invoicePayloads = stopBuild.invoicePayloads.map((p) => ({
+      ...p,
+      post_dispatch_plan_id: newPlanId,
+    }));
+    const purchasePayloads = stopBuild.purchasePayloads.map((p) => ({
+      ...p,
+      post_dispatch_plan_id: newPlanId,
+    }));
+    const otherPayloads = stopBuild.otherPayloads.map((p) => ({
+      ...p,
+      post_dispatch_plan_id: newPlanId,
     }));
 
-    const detailRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan_details`, {
-      method: "POST",
-      headers: directusHeaders,
-      body: JSON.stringify(detailPayloads),
-    });
+    await syncPostDispatchStaff(
+      newPlanId,
+      is3PL ? driverId || null : driverId,
+      is3PL ? helperId || null : helperId
+    );
 
-    if (!detailRes.ok) {
-      const errTxt = await detailRes.text().catch(() => "");
-      return NextResponse.json(
-        {
-          success: false,
-          message: `Dispatch plan ${dispatchNo} created, but failed to link Sales Orders: ${errTxt}`,
-        },
-        { status: detailRes.status }
-      );
+    if (invoicePayloads.length > 0) {
+      const invRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_invoices`, {
+        method: "POST",
+        headers: directusHeaders,
+        body: JSON.stringify(invoicePayloads),
+      });
+      if (!invRes.ok) {
+        const errTxt = await invRes.text().catch(() => "");
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Dispatch plan ${docNo} created, but failed to link Invoices: ${errTxt}`,
+          },
+          { status: invRes.status }
+        );
+      }
     }
 
-    // 3. Insert dispatch_plan_budget rows (if provided)
+    if (purchasePayloads.length > 0) {
+      const poRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_purchases`, {
+        method: "POST",
+        headers: directusHeaders,
+        body: JSON.stringify(purchasePayloads),
+      });
+      if (!poRes.ok) {
+        const errTxt = await poRes.text().catch(() => "");
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Dispatch plan ${docNo} created, but failed to save PO stops: ${errTxt}`,
+          },
+          { status: poRes.status }
+        );
+      }
+    }
+
+    if (otherPayloads.length > 0) {
+      const othRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_plan_others`, {
+        method: "POST",
+        headers: directusHeaders,
+        body: JSON.stringify(otherPayloads),
+      });
+      if (!othRes.ok) {
+        const errTxt = await othRes.text().catch(() => "");
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Dispatch plan ${docNo} created, but failed to save manual stops: ${errTxt}`,
+          },
+          { status: othRes.status }
+        );
+      }
+    }
+
     if (budgetRows.length > 0) {
       const budgetPayloads = budgetRows.map((b) => ({
-        dispatch_plan_id: newDispatchId,
+        post_dispatch_plan_id: newPlanId,
         coa_id: Number(b.coa_id),
         amount: Number(b.amount),
         remarks: b.remarks?.trim() || null,
       }));
-      const budgetRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan_budget`, {
+      const budgetRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_budgeting`, {
         method: "POST",
         headers: directusHeaders,
         body: JSON.stringify(budgetPayloads),
@@ -435,40 +354,42 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             success: false,
-            message: `Dispatch plan ${dispatchNo} created, but failed to save budget rows: ${errTxt}`,
+            message: `Dispatch plan ${docNo} created, but failed to save budget rows: ${errTxt}`,
           },
           { status: budgetRes.status }
         );
       }
     }
 
-    // 4. Transition linked Sales Orders: 'For Loading' -> 'For Shipping'
-    await Promise.all(
-      salesOrderIds.map(async (soId) => {
-        const soPatch: Record<string, unknown> = {
-          order_status: "For Shipping",
-          for_shipping_at: utcNow,
-          modified_date: utcNow,
-        };
-        if (userId) soPatch.modified_by = userId;
-        const r = await fetch(`${DIRECTUS_URL}/items/sales_order/${soId}`, {
-          method: "PATCH",
-          headers: directusHeaders,
-          body: JSON.stringify(soPatch),
-        });
-        if (!r.ok) {
-          const errTxt = await r.text().catch(() => "");
-          throw new Error(`Failed to update Sales Order #${soId} to For Shipping: ${errTxt}`);
-        }
-      })
-    );
+    // 3. Transition linked Sales Orders: 'For Loading' -> 'For Shipping'
+    if (salesOrderIds.length > 0) {
+      await Promise.all(
+        salesOrderIds.map(async (soId) => {
+          const soPatch: Record<string, unknown> = {
+            order_status: "For Shipping",
+            for_shipping_at: utcNow,
+            modified_date: utcNow,
+          };
+          if (userId) soPatch.modified_by = userId;
+          const r = await fetch(`${DIRECTUS_URL}/items/sales_order/${soId}`, {
+            method: "PATCH",
+            headers: directusHeaders,
+            body: JSON.stringify(soPatch),
+          });
+          if (!r.ok) {
+            const errTxt = await r.text().catch(() => "");
+            throw new Error(`Failed to update Sales Order #${soId} to For Shipping: ${errTxt}`);
+          }
+        })
+      );
+    }
 
     return NextResponse.json(
       {
         success: true,
-        dispatch_id: newDispatchId,
-        dispatch_no: dispatchNo,
-        status: "Pending",
+        dispatch_id: newPlanId,
+        dispatch_no: docNo,
+        status: "For Approval",
       },
       { status: 201 }
     );

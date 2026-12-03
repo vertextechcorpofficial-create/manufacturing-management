@@ -103,7 +103,7 @@ export async function submitApprovalAction(
 ): Promise<{ success: boolean }> {
   if (payload.action === "reject" && !payload.reason?.trim()) {
     toast.error("Reason Required", {
-      description: "Please provide a reason when returning a trip for correction.",
+      description: "Please provide a reason when rejecting a trip.",
     });
     throw new Error("Reason is required for rejection");
   }
@@ -120,10 +120,10 @@ export async function submitApprovalAction(
 
   if (payload.action === "approve") {
     toast.success("Dispatch Plan Approved", {
-      description: "Linked Sales Orders have been updated to Dispatched.",
+      description: "Trip moved to For Clearance and linked Sales Orders updated to Dispatched.",
     });
   } else {
-    toast.success("Returned for Correction", {
+    toast.success("Dispatch Plan Rejected", {
       description: "Linked Sales Orders have been reverted to For Loading.",
     });
   }

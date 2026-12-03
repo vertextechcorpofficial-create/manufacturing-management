@@ -3,11 +3,13 @@ import {
   directusGet,
   fetchInvoicesForOrders,
   getInvoicesForOrder,
-  parseBitFlag,
+  resolveOrdersForInvoices,
+  toId,
   type RawBranchRow,
   type RawCustomerRow,
-  type RawDispatchDetailRow,
-  type RawDispatchPlanRow,
+  type RawPostDispatchInvoiceRow,
+  type RawPostDispatchPlanRow,
+  type RawSalesInvoiceRow,
   type RawSalesOrderRow,
 } from "../_helpers";
 import type { EligibleSalesOrder } from "@/modules/manufacturing-management/sales-and-fulfillment/dispatch-plan/shared.types";
@@ -17,11 +19,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/manufacturing/sales-and-fulfillment/dispatch-plan/invoices
- * Fetches eligible Sales Orders (order_status = 'For Loading') and their linked invoices
- * that are not yet assigned to an active (non-Rejected, non-deleted) dispatch plan.
- *
- * Queries ONLY the candidate 'For Loading' orders first, then checks dispatch_plan_details
- * scoped to those specific order IDs (no full-table scans on dispatch_plan_details).
+ * Fetches eligible Sales Orders (order_status = 'For Loading') that have at least one
+ * valid Sales Invoice and are not yet assigned to an active (status != 'Reject') post_dispatch_plan.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -32,12 +31,11 @@ export async function GET(req: NextRequest) {
     const includeDispatchIdParam = searchParams.get("includeDispatchId");
     const includeDispatchId = includeDispatchIdParam ? Number(includeDispatchIdParam) : null;
 
-    // A branch must be selected before showing candidate sales orders (unless loading an existing dispatch)
     if ((!branchId || Number.isNaN(branchId)) && (!includeDispatchId || Number.isNaN(includeDispatchId))) {
       return NextResponse.json({ success: true, data: [] });
     }
 
-    // 1. Fetch Sales Orders in 'For Loading' status (+ any orders already on includeDispatchId)
+    // 1. Fetch Sales Orders in 'For Loading' status (+ orders already linked to includeDispatchId)
     const soFilter: Record<string, unknown> = {
       order_status: { _eq: "For Loading" },
     };
@@ -53,41 +51,57 @@ export async function GET(req: NextRequest) {
         "order_id,order_no,customer_code,branch_id,order_status,total_amount,net_amount,created_date,order_date",
     });
 
-    const [forLoadingOrders, currentPlanDetails] = await Promise.all([
+    const [forLoadingOrders, currentPlanPdis] = await Promise.all([
       directusGet<RawSalesOrderRow>(`/items/sales_order?${forLoadingQs.toString()}`),
       includeDispatchId && !Number.isNaN(includeDispatchId)
-        ? directusGet<RawDispatchDetailRow>(
-            `/items/dispatch_plan_details?filter[dispatch_id][_eq]=${includeDispatchId}&limit=-1&fields=detail_id,dispatch_id,sales_order_id`
+        ? directusGet<RawPostDispatchInvoiceRow>(
+            `/items/post_dispatch_invoices?filter[post_dispatch_plan_id][_eq]=${includeDispatchId}&limit=-1&fields=id,post_dispatch_plan_id,invoice_id`
           )
         : Promise.resolve([]),
     ]);
 
-    const currentPlanOrderIds = Array.from(
-      new Set(currentPlanDetails.map((d) => Number(d.sales_order_id)).filter(Boolean))
+    const currentPlanInvoiceIds = Array.from(
+      new Set(currentPlanPdis.map((p) => toId(p.invoice_id)).filter(Boolean))
     );
 
-    const includedOrders =
-      currentPlanOrderIds.length > 0
-        ? await directusGet<RawSalesOrderRow>(
-            `/items/sales_order?filter[order_id][_in]=${currentPlanOrderIds.join(
+    const currentPlanRawInvoices =
+      currentPlanInvoiceIds.length > 0
+        ? await directusGet<RawSalesInvoiceRow>(
+            `/items/sales_invoice?filter[invoice_id][_in]=${currentPlanInvoiceIds.join(
               ","
-            )}&limit=-1&fields=order_id,order_no,customer_code,branch_id,order_status,total_amount,net_amount,created_date,order_date`
+            )}&limit=-1&fields=invoice_id,order_id,invoice_no,total_amount,net_amount,transaction_status,invoice_date,isDispatched,isReplaced`
           )
         : [];
 
-    // 2. Check dispatch_plan_details ONLY for the 'For Loading' order IDs
-    const assignedOrderIds = new Set<number>();
-    const forLoadingIds = forLoadingOrders.map((o) => Number(o.order_id)).filter(Boolean);
+    const { orders: includedOrders } = await resolveOrdersForInvoices(currentPlanRawInvoices);
 
-    if (forLoadingIds.length > 0) {
-      const existingLinks: RawDispatchDetailRow[] = [];
+    // 2. Fetch valid invoices for all candidate orders
+    const allCandidateOrdersMap = new Map<number, RawSalesOrderRow>();
+    for (const o of includedOrders) allCandidateOrdersMap.set(Number(o.order_id), o);
+    for (const o of forLoadingOrders) allCandidateOrdersMap.set(Number(o.order_id), o);
+
+    const allCandidateOrders = Array.from(allCandidateOrdersMap.values());
+    if (allCandidateOrders.length === 0) {
+      return NextResponse.json({ success: true, data: [] });
+    }
+
+    const { invoiceMap, rawInvoices } = await fetchInvoicesForOrders(allCandidateOrders);
+
+    // 3. Check post_dispatch_invoices ONLY for those candidate invoice IDs
+    const candidateInvoiceIds = Array.from(
+      new Set(rawInvoices.map((inv) => Number(inv.invoice_id)).filter(Boolean))
+    );
+    const assignedInvoiceIds = new Set<number>();
+
+    if (candidateInvoiceIds.length > 0) {
+      const existingLinks: RawPostDispatchInvoiceRow[] = [];
       const chunkSize = 50;
-      for (let i = 0; i < forLoadingIds.length; i += chunkSize) {
-        const chunk = forLoadingIds.slice(i, i + chunkSize);
-        const rows = await directusGet<RawDispatchDetailRow>(
-          `/items/dispatch_plan_details?filter[sales_order_id][_in]=${chunk.join(
+      for (let i = 0; i < candidateInvoiceIds.length; i += chunkSize) {
+        const chunk = candidateInvoiceIds.slice(i, i + chunkSize);
+        const rows = await directusGet<RawPostDispatchInvoiceRow>(
+          `/items/post_dispatch_invoices?filter[invoice_id][_in]=${chunk.join(
             ","
-          )}&limit=-1&fields=detail_id,dispatch_id,sales_order_id`
+          )}&limit=-1&fields=id,post_dispatch_plan_id,invoice_id`
         );
         existingLinks.push(...rows);
       }
@@ -95,61 +109,57 @@ export async function GET(req: NextRequest) {
       const candidatePlanIds = Array.from(
         new Set(
           existingLinks
-            .map((l) => Number(l.dispatch_id))
+            .map((l) => toId(l.post_dispatch_plan_id))
             .filter((id) => id > 0 && id !== includeDispatchId)
         )
       );
 
       if (candidatePlanIds.length > 0) {
-        const linkedPlans = await directusGet<RawDispatchPlanRow>(
-          `/items/dispatch_plan?filter[dispatch_id][_in]=${candidatePlanIds.join(
+        const linkedPlans = await directusGet<RawPostDispatchPlanRow>(
+          `/items/post_dispatch_plan?filter[id][_in]=${candidatePlanIds.join(
             ","
-          )}&limit=-1&fields=dispatch_id,status,is_delete`
+          )}&limit=-1&fields=id,status`
         );
         const activePlanIds = new Set(
-          linkedPlans
-            .filter((p) => !parseBitFlag(p.is_delete) && p.status !== "Rejected")
-            .map((p) => Number(p.dispatch_id))
+          linkedPlans.filter((p) => p.status !== "Reject").map((p) => Number(p.id))
         );
 
         for (const link of existingLinks) {
-          if (activePlanIds.has(Number(link.dispatch_id))) {
-            assignedOrderIds.add(Number(link.sales_order_id));
+          if (activePlanIds.has(toId(link.post_dispatch_plan_id))) {
+            assignedInvoiceIds.add(toId(link.invoice_id));
           }
         }
       }
     }
 
-    // Merge and deduplicate eligible orders
-    const orderMap = new Map<number, RawSalesOrderRow>();
-    for (const o of includedOrders) {
-      orderMap.set(Number(o.order_id), o);
-    }
-    for (const o of forLoadingOrders) {
-      const oId = Number(o.order_id);
-      if (!assignedOrderIds.has(oId)) {
-        orderMap.set(oId, o);
-      }
-    }
+    const includedOrderIdsSet = new Set(includedOrders.map((o) => Number(o.order_id)));
 
-    const candidateOrders = Array.from(orderMap.values());
-    if (candidateOrders.length === 0) {
+    // Require at least one invoice per Sales Order and exclude SOs whose invoices are already assigned
+    const eligibleOrders = allCandidateOrders.filter((o) => {
+      const oId = Number(o.order_id);
+      const invs = getInvoicesForOrder(invoiceMap, oId, o.order_no);
+      if (invs.length === 0) return false;
+      if (includedOrderIdsSet.has(oId)) return true;
+      return invs.every((inv) => !assignedInvoiceIds.has(inv.invoice_id));
+    });
+
+    if (eligibleOrders.length === 0) {
       return NextResponse.json({ success: true, data: [] });
     }
 
-    // 3. Concurrently enrich with customers, branches, and sales_invoice records
+    // 4. Enrich with customers and branches
     const customerCodes = Array.from(
-      new Set(candidateOrders.map((o) => o.customer_code).filter(Boolean))
+      new Set(eligibleOrders.map((o) => o.customer_code).filter(Boolean))
     );
     const branchIds = Array.from(
       new Set(
-        candidateOrders
+        eligibleOrders
           .map((o) => Number(o.branch_id))
           .filter((n) => !Number.isNaN(n) && n > 0)
       )
     );
 
-    const [customers, branches, invoiceMap] = await Promise.all([
+    const [customers, branches] = await Promise.all([
       customerCodes.length > 0
         ? directusGet<RawCustomerRow>(
             `/items/customer?filter[customer_code][_in]=${customerCodes
@@ -164,20 +174,16 @@ export async function GET(req: NextRequest) {
             )}&limit=-1&fields=id,branch_name,branch_code`
           )
         : Promise.resolve([]),
-      fetchInvoicesForOrders(candidateOrders),
     ]);
 
     const customerMap = new Map(customers.map((c) => [c.customer_code, c]));
     const branchMap = new Map(branches.map((b) => [Number(b.id), b.branch_name]));
 
-    let results: EligibleSalesOrder[] = candidateOrders.map((o) => {
+    let results: EligibleSalesOrder[] = eligibleOrders.map((o) => {
       const oId = Number(o.order_id);
       const cust = customerMap.get(o.customer_code);
       const invs = getInvoicesForOrder(invoiceMap, oId, o.order_no);
-      const computedAmount =
-        invs.length > 0
-          ? invs.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0)
-          : Number(o.total_amount ?? o.net_amount ?? 0);
+      const computedAmount = invs.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
 
       return {
         order_id: oId,
