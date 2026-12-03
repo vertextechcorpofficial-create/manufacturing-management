@@ -18,18 +18,17 @@ import {
     TooltipProvider,
     TooltipTrigger
 } from "@/components/ui/tooltip";
+import { PPR_THRESHOLDS } from "../constants";
 import type { PPRKpiMetrics } from "../types";
 
 interface KpiSummaryStripProps {
     kpis: PPRKpiMetrics | null;
     hasError: boolean;
-    onSelectCard?: (metricKey: string) => void;
 }
 
 export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({
     kpis,
-    hasError,
-    onSelectCard
+    hasError
 }) => {
     const formatPct = (val: number | null | undefined): string => {
         if (val === null || val === undefined || isNaN(val)) return "-";
@@ -49,36 +48,36 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({
     const oeeTone =
         oee === null || oee === undefined
             ? "text-muted-foreground"
-            : oee >= 85
+            : oee >= PPR_THRESHOLDS.oee.goodMin
             ? "text-emerald-600 dark:text-emerald-400"
-            : oee >= 70
+            : oee >= PPR_THRESHOLDS.oee.warnMin
             ? "text-amber-600 dark:text-amber-400"
             : "text-rose-600 dark:text-rose-400";
 
     const yieldTone =
         yieldRate === null || yieldRate === undefined
             ? "text-muted-foreground"
-            : yieldRate >= 95
+            : yieldRate >= PPR_THRESHOLDS.yield.goodMin
             ? "text-emerald-600 dark:text-emerald-400"
-            : yieldRate >= 85
+            : yieldRate >= PPR_THRESHOLDS.yield.warnMin
             ? "text-amber-600 dark:text-amber-400"
             : "text-rose-600 dark:text-rose-400";
 
     const scrapTone =
         scrapRate === null || scrapRate === undefined
             ? "text-muted-foreground"
-            : scrapRate <= 2
+            : scrapRate <= PPR_THRESHOLDS.scrap.goodMax
             ? "text-emerald-600 dark:text-emerald-400"
-            : scrapRate <= 5
+            : scrapRate <= PPR_THRESHOLDS.scrap.warnMax
             ? "text-amber-600 dark:text-amber-400"
             : "text-rose-600 dark:text-rose-400";
 
     const qaTone =
         qaPass === null || qaPass === undefined
             ? "text-muted-foreground"
-            : qaPass >= 98
+            : qaPass >= PPR_THRESHOLDS.qaPass.goodMin
             ? "text-emerald-600 dark:text-emerald-400"
-            : qaPass >= 90
+            : qaPass >= PPR_THRESHOLDS.qaPass.warnMin
             ? "text-amber-600 dark:text-amber-400"
             : "text-rose-600 dark:text-rose-400";
 
@@ -94,32 +93,34 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({
             iconColor: "text-violet-600 dark:text-violet-400",
             accent: "from-violet-500/15 via-violet-500/5 to-transparent border-violet-500/25",
             valueTone: oeeTone,
-            explanation:
-                "Overall Equipment Effectiveness: Availability × Performance × Quality. World-class benchmark is 85%+."
+            explanation: `Overall Equipment Effectiveness: Availability × Performance × Quality. World-class benchmark is ${PPR_THRESHOLDS.oee.goodMin}%+.`
         },
         {
             key: "yield",
             label: "Avg Yield Rate",
             value: formatPct(kpis?.avgYieldRatePct),
-            sub: kpis ? `${kpis.completedJobOrders} / ${kpis.totalJobOrders} batches completed` : "-",
+            sub: kpis
+                ? `${kpis.evaluatedJobOrders ?? kpis.completedJobOrders} active batches evaluated`
+                : "-",
             icon: CheckCircle2,
             iconColor: "text-emerald-600 dark:text-emerald-400",
             accent: "from-emerald-500/15 via-emerald-500/5 to-transparent border-emerald-500/25",
             valueTone: yieldTone,
             explanation:
-                "Completed finished goods output as a percentage of target planned production. Higher is better."
+                "Actual output as a percentage of target planned production across active job orders (excludes cancelled, unstarted, and BOM target-mismatch batches)."
         },
         {
             key: "scrap",
-            label: "Avg Scrap Rate",
+            label: "Avg Scrap & Reject",
             value: formatPct(kpis?.avgScrapRatePct),
-            sub: "Losses in process & stations",
+            sub: kpis
+                ? `Scrap: ${(kpis.inProcessScrapQty ?? 0).toLocaleString()} · QA rejects: ${(kpis.qaRejectedQty ?? 0).toLocaleString()}`
+                : "-",
             icon: Trash2,
             iconColor: "text-amber-600 dark:text-amber-400",
             accent: "from-amber-500/15 via-amber-500/5 to-transparent border-amber-500/25",
             valueTone: scrapTone,
-            explanation:
-                "Total scrap generated divided by total yield + scrap. Lower is better; target is under 3.0%."
+            explanation: `Combined in-process scrap and QA rejected units divided by total good + rejected/scrap output (excludes cancelled and unstarted job orders). Target is ${PPR_THRESHOLDS.scrap.goodMax}% or lower; attention above ${PPR_THRESHOLDS.scrap.warnMax}%.`
         },
         {
             key: "qa",
@@ -170,12 +171,11 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ duration: 0.24, delay: index * 0.04 }}
-                            onClick={() => onSelectCard?.(card.key)}
-                            className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br ${
+                            className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br ${
                                 hasError
                                     ? "from-rose-500/10 via-card to-card border-rose-500/30"
                                     : card.accent
-                            } bg-card p-3 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer`}
+                            } bg-card p-3 shadow-sm`}
                         >
                             <div className="flex items-center justify-between gap-1 mb-1.5">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground truncate">
@@ -187,8 +187,7 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({
                                             <button
                                                 type="button"
                                                 aria-label={`About ${card.label}`}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className="inline-flex items-center justify-center rounded-full p-0.5 text-muted-foreground/70 hover:text-foreground"
+                                                className="inline-flex items-center justify-center rounded-full p-0.5 text-muted-foreground/70 hover:text-foreground cursor-pointer"
                                             >
                                                 <Info className="h-3 w-3" />
                                             </button>

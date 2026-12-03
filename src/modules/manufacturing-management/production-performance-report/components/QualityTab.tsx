@@ -17,6 +17,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { WrappedAxisTick } from "./WrappedAxisTick";
+import { PPR_THRESHOLDS } from "../constants";
 import type { QualityIntelligenceReportPayload } from "../types";
 
 interface QualityTabProps {
@@ -149,7 +150,7 @@ export const QualityTab: React.FC<QualityTabProps> = ({ payload }) => {
                         <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
                             {qaParams.map((p) => {
                                 const passPct = p.passRatePct ?? 0;
-                                const isLow = passPct < 90;
+                                const isLow = passPct < PPR_THRESHOLDS.qaPass.warnMin;
                                 return (
                                     <div
                                         key={p.parameterId}

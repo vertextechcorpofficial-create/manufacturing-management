@@ -56,11 +56,15 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
 }) => {
     const productOptions: ComboboxOption[] = useMemo(
         () => [
-            { value: "all", label: "All Products", sublabel: `${catalog.products.length} SKUs` },
+            {
+                value: "all",
+                label: "All Products",
+                sublabel: `${catalog.products.length} parent ${catalog.products.length === 1 ? "SKU" : "SKUs"}`
+            },
             ...catalog.products.map((p) => ({
                 value: String(p.id),
                 label: p.name,
-                sublabel: p.code
+                sublabel: p.code || undefined
             }))
         ],
         [catalog.products]
@@ -80,16 +84,12 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
     const statusOptions: ComboboxOption[] = useMemo(
         () => [
             { value: "all", label: "All Statuses" },
-            { value: JOB_ORDER_STATUS.DRAFT, label: "Draft" },
-            { value: JOB_ORDER_STATUS.FOR_PICKING, label: "For Picking" },
-            { value: JOB_ORDER_STATUS.PICKED, label: "Picked" },
             { value: JOB_ORDER_STATUS.IN_PRODUCTION, label: "In Production" },
             { value: JOB_ORDER_STATUS.ON_HOLD, label: "On Hold" },
             { value: JOB_ORDER_STATUS.QA_HOLD, label: "QA Hold" },
             { value: JOB_ORDER_STATUS.PRODUCTION_COMPLETED, label: "Production Completed" },
             { value: JOB_ORDER_STATUS.FOR_QA_RECONCILIATION, label: "For QA & Reconciliation" },
-            { value: JOB_ORDER_STATUS.CLOSED, label: "Closed" },
-            { value: JOB_ORDER_STATUS.CANCELLED, label: "Cancelled" }
+            { value: JOB_ORDER_STATUS.CLOSED, label: "Closed" }
         ],
         []
     );
@@ -212,7 +212,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
                         onValueChange={(val) => onDraftChange({ productId: val })}
                         options={productOptions}
                         placeholder="All Products"
-                        searchPlaceholder="Search product SKU..."
+                        searchPlaceholder="Search parent product..."
                         disabled={catalogLoading}
                     />
                 </div>

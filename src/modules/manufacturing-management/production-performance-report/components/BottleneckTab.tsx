@@ -16,6 +16,7 @@ import {  Wrench } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { WrappedAxisTick } from "./WrappedAxisTick";
+import { PPR_THRESHOLDS } from "../constants";
 import type { QualityIntelligenceReportPayload } from "../types";
 
 interface BottleneckTabProps {
@@ -29,8 +30,8 @@ export const BottleneckTab: React.FC<BottleneckTabProps> = ({ payload }) => {
 
     const getScrapBadgeTone = (rate: number | null) => {
         if (rate === null || rate === undefined) return "bg-muted text-muted-foreground";
-        if (rate <= 2) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30";
-        if (rate <= 5) return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30";
+        if (rate <= PPR_THRESHOLDS.scrap.goodMax) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30";
+        if (rate <= PPR_THRESHOLDS.scrap.warnMax) return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30";
         return "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30";
     };
 
@@ -116,7 +117,7 @@ export const BottleneckTab: React.FC<BottleneckTabProps> = ({ payload }) => {
                                                         </span>
                                                     </div>
                                                     <div className="flex justify-between gap-4 text-amber-600 dark:text-amber-400">
-                                                        <span>Station Scrap Rate:</span>
+                                                        <span>Station Scrap & Reject Rate:</span>
                                                         <span className="font-semibold">
                                                             {d.avgScrapRatePct !== null ? `${d.avgScrapRatePct}%` : "-"}
                                                         </span>
@@ -158,9 +159,9 @@ export const BottleneckTab: React.FC<BottleneckTabProps> = ({ payload }) => {
                 {/* Route Step Scrap Heatmap */}
                 <Card className="rounded-2xl border-border/60 shadow-sm">
                     <CardHeader className="pb-2">
-                        <CardTitle className="text-base font-bold">Route Step Scrap Matrix</CardTitle>
+                        <CardTitle className="text-base font-bold">Route Step Scrap & Reject Matrix</CardTitle>
                         <CardDescription className="text-xs">
-                            Scrap intensity across sequential manufacturing operations
+                            Reconciled scrap and QA rejection intensity across sequential manufacturing operations
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="pt-2">
@@ -184,7 +185,10 @@ export const BottleneckTab: React.FC<BottleneckTabProps> = ({ payload }) => {
                                                     {cell.operationName}
                                                 </div>
                                                 <div className="text-[10px] text-muted-foreground truncate">
-                                                    {cell.ledgerRowCount} shift entries logged
+                                                    {cell.ledgerRowCount} {cell.ledgerRowCount === 1 ? "entry" : "entries"} logged
+                                                    {(cell.totalLossQty ?? 0) > 0
+                                                        ? ` · Scrap: ${(cell.scrapQty ?? 0).toLocaleString()} · QA rejects: ${(cell.rejectedQty ?? 0).toLocaleString()}`
+                                                        : ""}
                                                 </div>
                                             </div>
                                         </div>
@@ -192,9 +196,9 @@ export const BottleneckTab: React.FC<BottleneckTabProps> = ({ payload }) => {
                                         <div className="flex items-center gap-3 shrink-0">
                                             <div className="text-right">
                                                 <div className="text-xs font-semibold">
-                                                    {cell.yieldQty ? `${cell.yieldQty.toLocaleString()} units` : "-"}
+                                                    {cell.yieldQty !== null ? `${cell.yieldQty.toLocaleString()} units` : "-"}
                                                 </div>
-                                                <div className="text-[10px] text-muted-foreground">Output</div>
+                                                <div className="text-[10px] text-muted-foreground">Good Output</div>
                                             </div>
 
                                             <Badge
@@ -203,7 +207,7 @@ export const BottleneckTab: React.FC<BottleneckTabProps> = ({ payload }) => {
                                                     cell.scrapRatePct
                                                 )}`}
                                             >
-                                                {cell.scrapRatePct !== null ? `${cell.scrapRatePct}% Scrap` : "-"}
+                                                {cell.scrapRatePct !== null ? `${cell.scrapRatePct}% Scrap & Reject` : "-"}
                                             </Badge>
                                         </div>
                                     </div>

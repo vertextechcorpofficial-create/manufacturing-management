@@ -29,6 +29,7 @@ import {
     TableHeader,
     TableRow
 } from "@/components/ui/table";
+import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
 import type { PPRJobOrderDetail } from "../types";
 
 interface JobOrderDetailModalProps {
@@ -67,13 +68,13 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
                 );
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${res.status}`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "detail"));
                 }
                 const data = (await res.json()) as PPRJobOrderDetail;
                 setDetail(data);
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                setError(err instanceof Error ? err.message : "Failed to load details.");
+                setError(sanitizeUserErrorMessage(err, "detail"));
             } finally {
                 setLoading(false);
             }
@@ -107,8 +108,11 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
                                 )}
                             </div>
                             <p className="text-xs text-muted-foreground">
-                                {detail?.productName || "Finished Good"} · Target:{" "}
-                                {detail ? `${detail.targetQty.toLocaleString()} units` : "-"}
+                                {detail?.productName || "-"} · Target:{" "}
+                                {detail
+                                    ? `${detail.targetQty.toLocaleString()}${detail.baseUnitLabel ? ` ${detail.baseUnitLabel}` : ""}`
+                                    : "-"}
+                                {detail?.sourceUnitLabel ? ` · Converted from ${detail.sourceUnitLabel}` : ""}
                             </p>
                         </div>
                     </div>

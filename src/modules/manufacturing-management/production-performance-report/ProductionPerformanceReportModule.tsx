@@ -23,6 +23,12 @@ import { QualityTab } from "./components/QualityTab";
 import { JobOrderTable } from "./components/JobOrderTable";
 import { JobOrderDetailModal } from "./components/JobOrderDetailModal";
 import { AIInsightDrawer } from "./components/AIInsightDrawer";
+import {
+    resolveAiToastFeedback,
+    sanitizeUserErrorMessage
+} from "@/lib/ai/user-friendly-errors";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import type {
     PPRFilterCatalogPayload,
     PPRTabKey,
@@ -31,15 +37,14 @@ import type {
     ProductionPerformanceReportPayload
 } from "./types";
 
-function getThisMonthDates() {
-    const now = new Date();
-    // Offset by +8 hours for Manila timezone
-    const manilaTime = new Date(now.getTime() + 8 * 3600 * 1000);
-    const y = manilaTime.getUTCFullYear();
-    const m = manilaTime.getUTCMonth();
+function getThisMonthDates(timeZone?: string | null) {
+    const formattedToday = formatInZone(new Date(), timeZone);
+    const todayStr = formattedToday !== "-" ? formattedToday.slice(0, 10) : nowUtcSql().slice(0, 10);
+    const [y, mOneBased] = todayStr.split("-").map(Number);
+    const m = mOneBased - 1;
 
-    const start = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-    const end = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10);
+    const start = nowUtcSql(new Date(Date.UTC(y, m, 1))).slice(0, 10);
+    const end = nowUtcSql(new Date(Date.UTC(y, m + 1, 0))).slice(0, 10);
 
     return { start, end };
 }
@@ -66,6 +71,7 @@ const TABS: Array<{
 ];
 
 export default function ProductionPerformanceReportModule() {
+    const { timeZone } = useTimeZone();
     const [draftFilters, setDraftFilters] = useState<ProductionPerformanceFilters>(INITIAL_FILTERS);
     const [appliedFilters, setAppliedFilters] = useState<ProductionPerformanceFilters>(INITIAL_FILTERS);
 
@@ -106,7 +112,7 @@ export default function ProductionPerformanceReportModule() {
                 );
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${res.status}`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "filters"));
                 }
                 const data = (await res.json()) as PPRFilterCatalogPayload;
                 setCatalog({
@@ -115,7 +121,7 @@ export default function ProductionPerformanceReportModule() {
                 });
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                toast.error("Unable to load filter options.");
+                toast.error(sanitizeUserErrorMessage(err, "filters"));
             } finally {
                 setCatalogLoading(false);
             }
@@ -149,9 +155,7 @@ export default function ProductionPerformanceReportModule() {
 
                 if (!res.ok) {
                     const errJson = await res.json().catch(() => ({}));
-                    throw new Error(
-                        errJson.error || `Failed to load production report (HTTP ${res.status}).`
-                    );
+                    throw new Error(sanitizeUserErrorMessage(errJson.error, "report"));
                 }
 
                 const data = (await res.json()) as ProductionPerformanceReportPayload;
@@ -168,8 +172,7 @@ export default function ProductionPerformanceReportModule() {
                 }
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                const msg =
-                    err instanceof Error ? err.message : "Failed to load production performance report.";
+                const msg = sanitizeUserErrorMessage(err, "report");
                 setError(msg);
                 toast.error(msg);
             } finally {
@@ -235,15 +238,22 @@ export default function ProductionPerformanceReportModule() {
 
             if (!res.ok) {
                 const errJson = await res.json().catch(() => ({}));
-                throw new Error(errJson.error || `Analysis failed (HTTP ${res.status}).`);
+                throw new Error(sanitizeUserErrorMessage(errJson.error, "ai"));
             }
 
             const data = (await res.json()) as ProductionAIAnalysisPayload;
             setAiAnalysis(data);
-            toast.success("AI Production Performance Insights generated.");
+            const feedback = resolveAiToastFeedback(
+                data.meta,
+                "AI Production Performance Insights generated."
+            );
+            if (feedback.level === "warning") {
+                toast.warning(feedback.message);
+            } else {
+                toast.success(feedback.message);
+            }
         } catch (err: unknown) {
-            const msg =
-                err instanceof Error ? err.message : "Failed to generate AI production analysis.";
+            const msg = sanitizeUserErrorMessage(err, "ai");
             setAiError(msg);
             toast.error(msg);
         } finally {
@@ -281,7 +291,7 @@ export default function ProductionPerformanceReportModule() {
 
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `Export failed (HTTP ${res.status}).`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "export"));
                 }
 
                 if (format === "pdf") {
@@ -302,7 +312,9 @@ export default function ProductionPerformanceReportModule() {
                     const url = window.URL.createObjectURL(blob);
                     const a = document.createElement("a");
                     a.href = url;
-                    a.download = `Production-Performance-Report-${new Date().toISOString().slice(0, 10)}.xlsx`;
+                    const todayFmt = formatInZone(new Date(), timeZone);
+                    const fileDate = todayFmt !== "-" ? todayFmt.slice(0, 10) : nowUtcSql().slice(0, 10);
+                    a.download = `Production-Performance-Report-${fileDate}.xlsx`;
                     document.body.appendChild(a);
                     a.click();
                     a.remove();
@@ -310,13 +322,13 @@ export default function ProductionPerformanceReportModule() {
                     toast.success("Downloaded Excel spreadsheet report.");
                 }
             } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : "Export failed.";
+                const msg = sanitizeUserErrorMessage(err, "export");
                 toast.error(msg);
             } finally {
                 setExportingFormat(null);
             }
         },
-        [payload, appliedFilters, aiAnalysis]
+        [payload, appliedFilters, aiAnalysis, timeZone]
     );
 
     const handleRowClick = useCallback((id: number) => {
@@ -396,12 +408,6 @@ export default function ProductionPerformanceReportModule() {
                 <KpiSummaryStrip
                     kpis={payload?.kpis || null}
                     hasError={Boolean(error)}
-                    onSelectCard={(key) => {
-                        if (key === "qa") setActiveTab("quality");
-                        else if (key === "downtime" || key === "scrap") setActiveTab("bottlenecks");
-                        else if (key === "yield") setActiveTab("job-orders");
-                        else setActiveTab("overview");
-                    }}
                 />
             )}
 

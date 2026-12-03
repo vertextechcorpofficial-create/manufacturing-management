@@ -15,6 +15,7 @@ export interface PPRFilterProductOption {
     id: number;
     code: string;
     name: string;
+    baseUnitLabel?: string;
     categoryName?: string;
 }
 
@@ -41,6 +42,11 @@ export interface PPRKpiMetrics {
     totalDowntimeHrs: number | null;
     totalJobOrders: number;
     completedJobOrders: number;
+    evaluatedJobOrders?: number;
+    excludedJobOrders?: number;
+    inProcessScrapQty?: number;
+    qaRejectedQty?: number;
+    totalRejectedQty?: number;
     completionRatePct: number | null;
 }
 
@@ -79,6 +85,9 @@ export interface PPRRouteHeatmapCell {
     operationName: string;
     scrapRatePct: number | null;
     yieldQty: number | null;
+    rejectedQty?: number;
+    scrapQty?: number;
+    totalLossQty?: number;
     ledgerRowCount: number;
 }
 
@@ -114,7 +123,11 @@ export interface PPRJobOrderRow {
     jobOrderId: number;
     jobOrderNo: string;
     productId: number;
+    parentProductId?: number;
     productName: string;
+    baseUnitLabel?: string;
+    sourceUnitLabel?: string | null;
+    conversionFactor?: number;
     status: string;
     startDate: string | null;
     endDate: string | null;
@@ -128,6 +141,9 @@ export interface PPRJobOrderRow {
     cycleTimeHrs: number | null;
     workCenterId: number | null;
     workCenterName: string | null;
+    excludedFromAverages?: boolean;
+    exclusionReason?: string | null;
+    bomStandardQty?: number | null;
 }
 
 export interface PPRYieldLedgerRow {
@@ -175,6 +191,9 @@ export interface PPRJobOrderDetail {
     jobOrderId: number;
     jobOrderNo: string;
     productName: string;
+    baseUnitLabel?: string;
+    sourceUnitLabel?: string | null;
+    conversionFactor?: number;
     status: string;
     targetQty: number;
     actualQtyProduced: number | null;
