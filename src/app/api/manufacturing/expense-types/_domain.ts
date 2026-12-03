@@ -29,6 +29,7 @@ export type ExpenseTypeRecord = DirectusRecord & {
     coa_id?: unknown;
     description?: string | null;
     is_active?: boolean | number | string | null;
+    is_landed?: boolean | number | string | null;
     created_by?: unknown;
     created_at?: string | null;
     updated_by?: unknown;
@@ -291,6 +292,7 @@ export async function listExpenseTypes(options: {
     const status = options.status || (options.includeInactive ? "all" : "active");
 
     return rows
+        .filter(row => !parseBoolean(row.is_landed, false))
         .map(row => expenseTypeFromRecord(row, accountMap))
         .filter(row => {
             if (query && !`${row.name} ${row.description || ""}`.toLocaleLowerCase().includes(query)) return false;

@@ -11,7 +11,7 @@ import {
     BreadcrumbPage,
     BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import PurchaseAmountPostingModule from "@/modules/manufacturing-management/procurement-and-inbound/purchase-amount/PurchaseAmountPostingModule";
+import PurchaseAmountTabs from "@/modules/manufacturing-management/procurement-and-inbound/purchase-amount/PurchaseAmountTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -117,7 +117,7 @@ export default async function PurchaseAmountPage() {
             {/* Content Container */}
             <main className="min-h-0 min-w-0 flex-1 flex flex-col p-2 sm:p-4 bg-background overflow-hidden">
                 <div className="border rounded-xl p-6 bg-card shadow-sm h-full overflow-y-auto flex flex-col space-y-6">
-                    <PurchaseAmountPostingModule pageMode="landing" />
+                    <PurchaseAmountTabs />
                 </div>
             </main>
         </div>

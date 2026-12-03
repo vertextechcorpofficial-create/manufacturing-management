@@ -169,7 +169,11 @@ function mapHeaderOption(
     const isUnpostedWarehouse = isUnpostedStatus
         && (linkedRows.length === 0 || linkedRows.some(isUnpostedWarehouseRow));
     const isCurrent = isUnpostedWarehouse;
-    const displayPostingStatus = isUnpostedWarehouse ? "Awaiting QA" : postingStatus;
+    const displayPostingStatus = isUnpostedWarehouse
+        ? "Awaiting QA"
+        : postingStatus.toLowerCase() === "posted"
+            ? "Posted Inventory"
+            : postingStatus;
     const totals = receiptTotals(linkedRows);
 
     return {
