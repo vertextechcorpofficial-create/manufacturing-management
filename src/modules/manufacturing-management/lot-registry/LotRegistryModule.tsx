@@ -4,9 +4,12 @@ import React, { useState, useEffect } from "react";
 import { useLotRegistry } from "./hooks/useLotRegistry";
 import LotTable from "./components/LotTable";
 import LotFormDialog from "./components/LotFormDialog";
+import LotBarcodePrintDialog from "./components/LotBarcodePrintDialog";
+import { Lot } from "./types";
 
 export default function LotRegistryModule() {
     const [mounted, setMounted] = useState(false);
+    const [printLots, setPrintLots] = useState<Lot[] | null>(null);
 
     useEffect(() => {
         queueMicrotask(() => {
@@ -55,7 +58,12 @@ export default function LotRegistryModule() {
                 onEdit={openEditDialog}
                 onRefresh={loadLots}
                 onAddClick={openCreateDialog}
+                onPrintAll={() => setPrintLots(filteredLots)}
+                onPrintLot={(lot) => setPrintLots([lot])}
             />
+
+            {/* Barcode Print Dialog */}
+            <LotBarcodePrintDialog lots={printLots} onClose={() => setPrintLots(null)} />
 
             {/* Lot Form Dialog */}
             <LotFormDialog

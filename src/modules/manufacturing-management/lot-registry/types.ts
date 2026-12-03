@@ -74,6 +74,23 @@ export interface UpdateLotPayload {
     max_batch_capacity?: number;
 }
 
+export type BarcodePaperSize = "A4" | "A5" | "Letter" | "Custom";
+
+export interface BarcodePrintSettings {
+    layout: "portrait" | "landscape";
+    paper: BarcodePaperSize;
+    customWidthMm: number;
+    customHeightMm: number;
+    columns: number;
+    gapMm: number;
+    showBorder: boolean;
+    zoom: number;
+    showBarcodeNumber: boolean;
+    showLotName: boolean;
+    showBranch: boolean;
+    showCapacity: boolean;
+}
+
 export interface InventoryType {
     inventoryTypeId: number;
     typeName: string;
