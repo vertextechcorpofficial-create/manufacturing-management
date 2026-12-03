@@ -4,7 +4,8 @@ import {
     movementErrorStatus,
     type MmInventoryMovement
 } from "@/app/api/manufacturing/services/mm-inventory-movements.service";
-import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, getGeneralSetting, headers } from "@/app/api/manufacturing/directus-api";
+import { formatInZone, isValidTimeZone, nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -155,23 +156,37 @@ export async function GET(req: Request) {
             });
         }
 
-        // Filter by date range if provided
-        if (startDateStr) {
-            const startEpoch = new Date(startDateStr).getTime();
-            if (!Number.isNaN(startEpoch)) {
+        // Filter by date range if provided (compare calendar days in configured General Settings time_zone)
+        if (startDateStr || endDateStr) {
+            const configuredTimeZone = await getGeneralSetting("time_zone");
+            const hasValidTimeZone = isValidTimeZone(configuredTimeZone);
+
+            const toCalendarDay = (value: string | null | undefined): string | null => {
+                if (!value) return null;
+                const trimmed = value.trim();
+                if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+                if (hasValidTimeZone) {
+                    const formatted = formatInZone(trimmed, configuredTimeZone);
+                    if (formatted !== "-") return formatted.slice(0, 10);
+                }
+                const parsed = parseUtc(trimmed);
+                return parsed ? nowUtcSql(parsed).slice(0, 10) : null;
+            };
+
+            const startDay = toCalendarDay(startDateStr);
+            const endDay = toCalendarDay(endDateStr);
+
+            if (startDay) {
                 filtered = filtered.filter((m) => {
-                    const t = new Date(m.transactionDate || m.postedAt || "").getTime();
-                    return Number.isNaN(t) || t >= startEpoch;
+                    const movementDay = toCalendarDay(m.transactionDate || m.postedAt);
+                    return movementDay === null || movementDay >= startDay;
                 });
             }
-        }
 
-        if (endDateStr) {
-            const endEpoch = new Date(endDateStr).getTime();
-            if (!Number.isNaN(endEpoch)) {
+            if (endDay) {
                 filtered = filtered.filter((m) => {
-                    const t = new Date(m.transactionDate || m.postedAt || "").getTime();
-                    return Number.isNaN(t) || t <= endEpoch;
+                    const movementDay = toCalendarDay(m.transactionDate || m.postedAt);
+                    return movementDay === null || movementDay <= endDay;
                 });
             }
         }

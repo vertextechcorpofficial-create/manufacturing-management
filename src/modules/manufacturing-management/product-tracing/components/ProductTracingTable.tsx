@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import {
     Table,
@@ -41,7 +40,8 @@ import {
     LotLookup
 } from "../types";
 import { UserLookup } from "../providers/fetchProvider";
-import { formatPhtDate, formatPhtTime, formatPhtTimestamp, phtTimestampToEpoch } from "../../shared/pht-date";
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 function SortIcon({
     columnKey,
@@ -89,6 +89,7 @@ export function ProductTracingTable({
     users = [],
     className
 }: Props) {
+    const { timeZone, formatDateTime } = useTimeZone();
     const [selectedMovement, setSelectedMovement] = React.useState<MMInventoryMovement | null>(null);
     const [isDetailOpen, setIsDetailOpen] = React.useState(false);
     const [selectedBatch, setSelectedBatch] = React.useState<BatchGroupData | null>(null);
@@ -161,8 +162,8 @@ export function ProductTracingTable({
 
             switch (sortConfig.key) {
                 case "transactionDate":
-                    valA = phtTimestampToEpoch(a.transactionDate || a.postedAt);
-                    valB = phtTimestampToEpoch(b.transactionDate || b.postedAt);
+                    valA = parseUtc(a.transactionDate || a.postedAt)?.getTime() ?? 0;
+                    valB = parseUtc(b.transactionDate || b.postedAt)?.getTime() ?? 0;
                     break;
                 case "referenceNo":
                     valA = a.referenceNo || "";
@@ -325,7 +326,9 @@ export function ProductTracingTable({
             });
 
             XLSX.utils.book_append_sheet(wb, ws, "Product Tracing");
-            const filename = `Product_Tracing_Ledger_${format(new Date(), "yyyyMMdd_HHmmss")}.xlsx`;
+            const formattedNow = formatInZone(new Date(), timeZone);
+            const stamp = (formattedNow !== "-" ? formattedNow : nowUtcSql()).replace(/[-:]/g, "").replace(" ", "_");
+            const filename = `Product_Tracing_Ledger_${stamp}.xlsx`;
             XLSX.writeFile(wb, filename);
             toast.success("Excel export downloaded successfully!");
         } catch (err: unknown) {
@@ -408,7 +411,8 @@ export function ProductTracingTable({
                                 branchName: branchName || "Selected Branch",
                                 productTypeName: productTypeName || "All Products",
                                 startDate: startDate || null,
-                                endDate: endDate || null
+                                endDate: endDate || null,
+                                timeZone
                             });
                             setPreviewHtml(html);
                             setIsPreviewOpen(true);
@@ -570,12 +574,19 @@ export function ProductTracingTable({
                                                 {/* Date & Time */}
                                                 <TableCell className="py-3.5 pl-5">
                                                     <div className="flex flex-col">
-                                                        <span className="text-xs font-bold text-foreground">
-                                                            {formatPhtDate(row.transactionDate)}
-                                                        </span>
-                                                        <span className="text-[10px] font-semibold text-muted-foreground opacity-70">
-                                                            {formatPhtTime(row.transactionDate)}
-                                                        </span>
+                                                        {(() => {
+                                                            const formatted = formatInZone(row.transactionDate, timeZone);
+                                                            return (
+                                                                <>
+                                                                    <span className="text-xs font-bold text-foreground">
+                                                                        {formatted === "-" ? "-" : formatted.slice(0, 10)}
+                                                                    </span>
+                                                                    <span className="text-[10px] font-semibold text-muted-foreground opacity-70">
+                                                                        {formatted === "-" ? "-" : formatted.slice(11)}
+                                                                    </span>
+                                                                </>
+                                                            );
+                                                        })()}
                                                     </div>
                                                 </TableCell>
 
@@ -752,7 +763,7 @@ export function ProductTracingTable({
                                         {group.items.length} Movement{group.items.length > 1 ? "s" : ""}
                                     </Badge>
                                     <span className="text-xs text-muted-foreground">
-                                        {formatPhtTimestamp(group.lastDate)}
+                                        {formatDateTime(group.lastDate)}
                                     </span>
                                 </div>
                                 <div className="flex items-center gap-4 text-xs font-bold">

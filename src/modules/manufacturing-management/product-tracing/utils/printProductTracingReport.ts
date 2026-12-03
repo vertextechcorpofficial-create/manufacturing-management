@@ -1,5 +1,5 @@
 import type { MMInventoryMovement } from "../types";
-import { formatPhtDate, formatPhtTimestamp } from "../../shared/pht-date";
+import { formatInZone } from "@/lib/datetime";
 
 export type PrintProductTracingArgs = {
     movements: MMInventoryMovement[];
@@ -7,6 +7,7 @@ export type PrintProductTracingArgs = {
     productTypeName?: string;
     startDate?: string | null;
     endDate?: string | null;
+    timeZone?: string | null;
 };
 
 function escapeHtml(value: string | undefined | null): string {
@@ -31,11 +32,17 @@ export function generateProductTracingHtml(args: PrintProductTracingArgs): strin
         branchName = "All Branches",
         productTypeName = "All Categories",
         startDate,
-        endDate
+        endDate,
+        timeZone
     } = args;
 
-    const startStr = startDate ? formatPhtDate(startDate) : "Earliest";
-    const endStr = endDate ? formatPhtDate(endDate) : "Present";
+    const formatDateOnly = (val?: string | null) => {
+        const formatted = formatInZone(val, timeZone);
+        return formatted === "-" ? "-" : formatted.slice(0, 10);
+    };
+
+    const startStr = startDate ? formatDateOnly(startDate) : "Earliest";
+    const endStr = endDate ? formatDateOnly(endDate) : "Present";
 
     let totalIn = 0;
     let totalOut = 0;
@@ -53,7 +60,7 @@ export function generateProductTracingHtml(args: PrintProductTracingArgs): strin
         totalInVal += qIn * cost;
         totalOutVal += qOut * cost;
 
-        const dateStr = formatPhtTimestamp(m.transactionDate);
+        const dateStr = formatInZone(m.transactionDate, timeZone);
 
         return `
             <tr>
@@ -144,7 +151,7 @@ export function generateProductTracingHtml(args: PrintProductTracingArgs): strin
         </div>
         <div class="text-right">
             <p style="margin:0; font-weight:800; color:#2563eb;">MANUFACTURING AUDIT</p>
-            <p style="margin:2px 0 0; color:#64748b;">Generated on ${formatPhtTimestamp(new Date())}</p>
+            <p style="margin:2px 0 0; color:#64748b;">Generated on ${formatInZone(new Date(), timeZone)}</p>
         </div>
     </div>
 

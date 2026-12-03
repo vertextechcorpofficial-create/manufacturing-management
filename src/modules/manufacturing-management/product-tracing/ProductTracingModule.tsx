@@ -14,7 +14,8 @@ import {
     UserLookup
 } from "./providers/fetchProvider";
 import { computeMovementSummary, computeRunningBalances } from "./service";
-import { phtDateBoundaryToEpoch, phtTimestampToEpoch } from "../shared/pht-date";
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     ProductTracingFiltersType,
     MMInventoryMovement,
@@ -36,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { BackToTopButton } from "./components/BackToTopButton";
 
 export const ProductTracingModule = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>((props, ref) => {
+    const { timeZone } = useTimeZone();
     const [filters, setFilters] = React.useState<ProductTracingFiltersType>({
         branch_id: null,
         product_type_id: null,
@@ -128,28 +130,35 @@ export const ProductTracingModule = React.forwardRef<HTMLDivElement, React.HTMLA
         handleSearch(resetState);
     };
 
-    // Client-side date boundary filtering
+    // Client-side date boundary filtering in configured timezone
     const filteredMovements = React.useMemo(() => {
         let list = movements;
 
+        const resolveItemDay = (m: MMInventoryMovement): string | null => {
+            const formatted = formatInZone(m.transactionDate || m.postedAt, timeZone);
+            if (formatted !== "-") return formatted.slice(0, 10);
+            const parsed = parseUtc(m.transactionDate || m.postedAt);
+            return parsed ? nowUtcSql(parsed).slice(0, 10) : null;
+        };
+
         if (filters.startDate) {
-            const start = phtDateBoundaryToEpoch(filters.startDate);
+            const start = filters.startDate;
             list = list.filter(m => {
-                const itemTime = phtTimestampToEpoch(m.transactionDate || m.postedAt);
-                return itemTime >= start;
+                const day = resolveItemDay(m);
+                return day !== null && day >= start;
             });
         }
 
         if (filters.endDate) {
-            const end = phtDateBoundaryToEpoch(filters.endDate, true);
+            const end = filters.endDate;
             list = list.filter(m => {
-                const itemTime = phtTimestampToEpoch(m.transactionDate || m.postedAt);
-                return itemTime <= end;
+                const day = resolveItemDay(m);
+                return day !== null && day <= end;
             });
         }
 
         return list;
-    }, [movements, filters.startDate, filters.endDate]);
+    }, [movements, filters.startDate, filters.endDate, timeZone]);
 
     const stats: MovementSummaryStats = React.useMemo(() => {
         return computeMovementSummary(filteredMovements);

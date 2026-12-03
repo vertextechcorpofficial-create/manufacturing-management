@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { formatPhtDate, formatPhtTimestamp } from "../../shared/pht-date";
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface Props {
     movement: MMInventoryMovement | null;
@@ -53,6 +54,7 @@ export function MovementDetailModal({
     productTypes = [],
     users = []
 }: Props) {
+    const { timeZone, formatDateTime } = useTimeZone();
     const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
     // ── Resolved Names (ALL HOOKS CALLED UNCONDITIONALLY AT TOP) ─────
@@ -129,12 +131,13 @@ export function MovementDetailModal({
     }, []);
 
     const formatDate = React.useCallback((d?: string | null) => {
-        return formatPhtTimestamp(d);
-    }, []);
+        return formatDateTime(d);
+    }, [formatDateTime]);
 
     const formatShortDate = React.useCallback((d?: string | null) => {
-        return formatPhtDate(d);
-    }, []);
+        const formatted = formatInZone(d, timeZone);
+        return formatted === "-" ? "-" : formatted.slice(0, 10);
+    }, [timeZone]);
 
     if (!movement) return null;
 
