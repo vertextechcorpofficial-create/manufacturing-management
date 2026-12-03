@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 
 import { formatToPHT } from './dateUtils';
+import { buildTotalsFieldValues, computeInvoiceTotals } from './invoiceTotals';
 import { formatInZone } from '@/lib/datetime';
 import { loadConfiguredTimeZone } from '@/providers/TimeZoneProvider';
 import { ORTemplate, ORFieldConfig } from '../types';
@@ -294,24 +295,8 @@ const generateOfficialReceipt = async (data: ReceiptData, existingDoc?: jsPDF): 
     // RENDER TEMPLATE FIELDS (STRICT WYSIWYG)
     // -------------------------------------------------------------------------
 
-    // Calculate values once
-    const rawIsVat = data.isVAT;
-    const isCustomerVat = rawIsVat === 1 || rawIsVat === true;
-    const rawIsEwt = data.isEWT;
-    const isCustomerEwt = rawIsEwt === 1 || rawIsEwt === true;
-
-    const grossTotal = data.items.reduce((s, i) => s + (i.unit_price * i.qty), 0);
-    const discountTotal = data.items.reduce((s, i) => s + i.discount_amount, 0);
-    const netTotal = grossTotal - discountTotal;
-
-    // VAT calculation based on customer.isVAT
-    const vatableSales = isCustomerVat ? netTotal / 1.12 : 0;
-    const vatAmount = isCustomerVat ? netTotal - vatableSales : 0;
-
-    // EWT calculation: EWT Base = Sales - Discount - VAT payable; EWT amount = EWT Base * 1%
-    const ewtBase = isCustomerVat ? vatableSales : netTotal;
-    const withholdingTax = isCustomerEwt ? ewtBase * 0.01 : 0;
-    const totalAmountDue = netTotal - withholdingTax;
+    // Calculate values once (shared with the on-screen preview)
+    const totals = computeInvoiceTotals({ items: data.items, isVAT: data.isVAT, isEWT: data.isEWT });
 
     const fieldValues: Record<string, string> = {
         customer_name: data.customer_name.toUpperCase(),
@@ -320,18 +305,9 @@ const generateOfficialReceipt = async (data: ReceiptData, existingDoc?: jsPDF): 
         payment_name: data.payment_name.toUpperCase(),
         customer_tin: data.customer_tin || "N/A",
         address: data.address.toUpperCase(),
-        vatable_sales: formatCurrency(vatableSales),
-        vat_amount: formatCurrency(vatAmount),
-        gross_total: formatCurrency(grossTotal),
-        discount_total: formatCurrency(discountTotal),
-        net_total: formatCurrency(netTotal),
         po_no: `PO NO. : ${data.po_no}`,
         salesman: `SALESMAN : ${data.salesman_name}`,
-        total_amount_due: formatCurrency(totalAmountDue),
-        net_total_footer: formatCurrency(netTotal),
-        zero_rated: "0.00",
-        exempt: isCustomerVat ? "0.00" : formatCurrency(netTotal),
-        withholding_tax: formatCurrency(withholdingTax)
+        ...buildTotalsFieldValues(totals, formatCurrency)
     };
 
     // Render every field defined in the template
