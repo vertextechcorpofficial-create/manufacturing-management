@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 import { ScanHistorySidebar } from '../shared/components/ScanHistorySidebar';
 import { StockTransferPrintPreview } from '../shared/components/StockTransferPrintPreview';
 import { getAssetUrl } from '@/lib/assets';
+import { formatPhDateTime } from '../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { resolveBranchSalesman, getLotAndBatchDisplayLines } from '../services/stock-transfer.helpers';
 import type { CurrentUser, OrderGroupItem, ProductRow, UnitOfMeasurement, ScannedItem } from '../types/stock-transfer.types';
 import { LotBatchSelectionModal, LotBatchSelectionResult } from '../shared/components/LotBatchSelectionModal';
@@ -43,6 +45,7 @@ import {
 } from '@/components/ui/pagination';
 
 export default function StockTransferDispatchView({ currentUser }: { currentUser: CurrentUser }) {
+  const { timeZone } = useTimeZone();
   const {
     branches,
     orderGroups,
@@ -580,7 +583,7 @@ export default function StockTransferDispatchView({ currentUser }: { currentUser
           status={selectedGroup.status}
           sourceBranchLabel={getBranchName(selectedGroup.sourceBranch)}
           targetBranchLabel={getBranchName(selectedGroup.targetBranch)}
-          leadDate={selectedGroup.dateRequested ? new Date(selectedGroup.dateRequested).toLocaleDateString('en-PH') : '—'}
+          leadDate={selectedGroup.dateRequested ? formatPhDateTime(selectedGroup.dateRequested, { formatType: 'dateOnly', timeZone }) : '-'}
           salesmanName={resolveBranchSalesman(selectedGroup.targetBranch, branches)}
           scannedItems={selectedGroup.items.map((i: OrderGroupItem) => {
             const product = typeof i.product_id === 'object' && i.product_id !== null ? (i.product_id as ProductRow) : null;

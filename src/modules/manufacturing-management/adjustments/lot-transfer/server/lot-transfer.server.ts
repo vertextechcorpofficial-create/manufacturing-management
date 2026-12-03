@@ -1,4 +1,5 @@
 import { DIRECTUS_URL, headers as baseHeaders } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import { cookies } from "next/headers";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -62,19 +63,9 @@ async function directusFetch<T>(path: string, options: RequestInit = {}): Promis
 }
 
 export function getPhTimestamp(date?: Date | string | null): string {
-  const d = date ? (typeof date === "string" ? new Date(date) : date) : new Date();
-  const validDate = isNaN(d.getTime()) ? new Date() : d;
-  return validDate
-    .toLocaleString("sv-SE", {
-      timeZone: "Asia/Manila",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    })
-    .replace("T", " ");
+  const d = date ? (typeof date === "string" ? parseUtc(date) : date) : new Date();
+  const validDate = d && !isNaN(d.getTime()) ? d : new Date();
+  return nowUtcSql(validDate);
 }
 
 /**

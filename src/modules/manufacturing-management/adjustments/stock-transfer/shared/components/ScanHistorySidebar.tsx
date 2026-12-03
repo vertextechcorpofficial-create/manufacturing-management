@@ -7,6 +7,8 @@ import { Badge } from '@/components/ui/badge';
 import { Radar, Package, Hash, Clock, CheckCircle2, Loader2, XCircle, AlertCircle, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ScanLog, OrderGroup } from '../../types/stock-transfer.types';
+import { formatPhDateTime } from '../../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 
 interface ScanHistorySidebarProps {
   scans: ScanLog[];
@@ -18,6 +20,7 @@ interface ScanHistorySidebarProps {
 }
 
 export function ScanHistorySidebar({ scans, isScanning, selectedGroup, buffer, isThrottled, onClear }: ScanHistorySidebarProps) {
+  const { timeZone } = useTimeZone();
   const [searchTerm, setSearchTerm] = React.useState('');
   const [filterStatus, setFilterStatus] = React.useState<'all' | 'success' | 'error'>('all');
 
@@ -206,7 +209,7 @@ export function ScanHistorySidebar({ scans, isScanning, selectedGroup, buffer, i
                     <div className="mt-2 flex items-center justify-between border-t border-border/50 pt-2 opacity-50 text-[9px] uppercase font-bold tracking-tighter">
                       <div className="flex items-center gap-1">
                         <Clock className="w-2.5 h-2.5" />
-                        {new Date(scan.timestamp).toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Manila' })}
+                        {formatPhDateTime(scan.timestamp, { formatType: 'timeOnly', timeZone })}
                       </div>
                       {!isError && isNewest && <span className="text-emerald-600 animate-pulse">Just Scanned</span>}
                       {isError && <span className="text-destructive">Action Failed</span>}

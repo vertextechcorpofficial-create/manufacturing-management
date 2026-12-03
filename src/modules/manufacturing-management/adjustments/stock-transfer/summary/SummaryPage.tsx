@@ -22,6 +22,7 @@ import {
 import { useStockTransferSummary, SortConfig } from './hooks/use-stock-transfer-summary';
 import { TransferDetailModal } from './components/TransferDetailModal';
 import { formatPhDateTime } from '../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { formatStatusForUi } from '../services/stock-transfer.helpers';
 import { SearchableSelect } from '../shared/components/SearchableSelect';
 import { motion } from 'framer-motion';
@@ -141,6 +142,7 @@ const SortableHeader = ({ label, sortKey, filters, toggleSort, className }: Sort
 };
 
 export default function StockTransferSummaryView() {
+  const { timeZone } = useTimeZone();
   const {
     loading,
     fetchError,
@@ -444,10 +446,10 @@ export default function StockTransferSummaryView() {
                         <TableCell className="text-center">
                           <div className="flex flex-col items-center">
                             <span className="text-[10px] font-medium text-foreground">
-                              {formatPhDateTime(group.dateRequested, { formatType: 'dateOnly' })}
+                              {formatPhDateTime(group.dateRequested, { formatType: 'dateOnly', timeZone })}
                             </span>
                             <span className="text-[9px] text-muted-foreground font-mono">
-                              {formatPhDateTime(group.dateRequested, { formatType: 'timeOnly' })}
+                              {formatPhDateTime(group.dateRequested, { formatType: 'timeOnly', timeZone })}
                             </span>
                           </div>
                         </TableCell>

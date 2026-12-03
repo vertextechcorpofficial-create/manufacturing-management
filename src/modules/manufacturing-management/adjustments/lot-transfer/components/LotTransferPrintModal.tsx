@@ -13,6 +13,8 @@ import {
 import { Button } from "@/components/ui/button";
 import type { LotTransfer } from "../types";
 
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+
 interface LotTransferPrintModalProps {
   open: boolean;
   onClose: () => void;
@@ -26,27 +28,12 @@ const formatDate = (val?: string | null): string => {
   return str.split("T")[0];
 };
 
-const formatDateTime = (val?: string | null): string => {
-  if (!val) return "-";
-  const str = String(val).trim();
-  if (!str) return "-";
-  const match = str.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
-  if (match) {
-    return `${match[1]} ${match[2]}`;
-  }
-  const d = new Date(str);
-  if (!isNaN(d.getTime())) {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  }
-  return str;
-};
-
 export const LotTransferPrintModal: React.FC<LotTransferPrintModalProps> = ({
   open,
   onClose,
   transfer,
 }) => {
+  const { formatDateTime } = useTimeZone();
   if (!open || !transfer) return null;
 
   const handlePrint = () => {
@@ -156,7 +143,7 @@ export const LotTransferPrintModal: React.FC<LotTransferPrintModalProps> = ({
       ? lineItems.reduce((acc, curr) => acc + (Number(curr.quantity) || 0), 0)
       : transfer.quantity || 0;
 
-  const printedAtStr = formatDateTime(new Date().toISOString());
+  const printedAtStr = formatDateTime(new Date());
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>

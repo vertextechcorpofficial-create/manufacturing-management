@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/table";
 import { isPostedStatus } from "../utils/status-utils";
 import { formatPhDateTime } from "../utils/date-utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getAssetUrl } from "@/lib/assets";
 
@@ -62,6 +63,7 @@ interface ActiveAttachment {
 }
 
 export function StockAdjustmentDetailView({ id, onBack, mode = "creation", isModal = false }: StockAdjustmentDetailProps) {
+  const { timeZone } = useTimeZone();
   const { fetchById } = useStockAdjustmentForm();
   const [data, setData] = useState<DetailType | null>(null);
   const [loading, setLoading] = useState(true);
@@ -161,7 +163,7 @@ export function StockAdjustmentDetailView({ id, onBack, mode = "creation", isMod
       doc.text("Date Created:", margins.left, metaY + 6);
       doc.setFont("helvetica", "normal");
       doc.setTextColor(15, 23, 42);
-      doc.text(data.created_at ? formatPhDateTime(data.created_at, { formatType: "pdf" }) : "-", margins.left + 30, metaY + 6);
+      doc.text(data.created_at ? formatPhDateTime(data.created_at, { formatType: "pdf", timeZone }) : "-", margins.left + 30, metaY + 6);
 
       // Right Column
       const rightColX = pageWidth / 2 + 10;
@@ -543,7 +545,7 @@ export function StockAdjustmentDetailView({ id, onBack, mode = "creation", isMod
                   <p className="text-white/60 text-[10px] uppercase font-bold tracking-widest">Date Created</p>
                   <div className="flex items-center gap-2 font-bold text-lg">
                     <Calendar className="h-4 w-4 text-white/80" />
-                    {data.created_at ? formatPhDateTime(data.created_at, { formatType: "dateOnly" }) : "-"}
+                    {data.created_at ? formatPhDateTime(data.created_at, { formatType: "dateOnly", timeZone }) : "-"}
                   </div>
                 </div>
 
@@ -659,7 +661,7 @@ export function StockAdjustmentDetailView({ id, onBack, mode = "creation", isMod
                         <p className="text-[10px] uppercase font-bold text-primary/70">Posted At</p>
                       </div>
                       <p className="font-bold text-primary/95">
-                        {data.postedAt ? formatPhDateTime(data.postedAt) : "-"}
+                        {data.postedAt ? formatPhDateTime(data.postedAt, { timeZone }) : "-"}
                       </p>
                     </div>
                     <div className="bg-primary/5 dark:bg-blue-900/10 p-4 rounded-xl border border-primary/20 dark:border-blue-800/20 flex flex-col gap-1 animate-in fade-in slide-in-from-left-2 duration-300">

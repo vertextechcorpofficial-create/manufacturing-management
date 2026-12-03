@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatPhDateTime } from "../utils/date-utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,6 +59,7 @@ export function StockAdjustmentList({
   filters,
   mode = "creation"
 }: StockAdjustmentListProps) {
+  const { timeZone } = useTimeZone();
   // Client-side pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -320,7 +322,7 @@ export function StockAdjustmentList({
                           <div className="flex flex-col">
                             <span className="text-[10px] uppercase font-bold text-muted-foreground/60 mb-0.5">Created At</span>
                             <span className="font-medium text-foreground/80">
-                              {item.created_at ? formatPhDateTime(item.created_at, { formatType: "short" }) : "-"}
+                              {item.created_at ? formatPhDateTime(item.created_at, { formatType: "short", timeZone }) : "-"}
                             </span>
                           </div>
                           
@@ -330,7 +332,7 @@ export function StockAdjustmentList({
                               <div className="flex flex-col">
                                 <span className="text-[10px] uppercase font-bold text-primary">Posted At</span>
                                 <span className="font-bold text-primary/80">
-                                  {item.postedAt ? formatPhDateTime(item.postedAt, { formatType: "short" }) : "-"}
+                                  {item.postedAt ? formatPhDateTime(item.postedAt, { formatType: "short", timeZone }) : "-"}
                                 </span>
                               </div>
                               <div className="flex flex-col">

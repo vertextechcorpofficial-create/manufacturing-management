@@ -1,92 +1,29 @@
-/**
- * Utility functions for date and timestamp handling in Philippine Standard Time (Asia/Manila).
- */
-
-export const PH_TIMEZONE = "Asia/Manila";
+import { formatInZone, parseUtc } from "@/lib/datetime";
 
 /**
- * Parses a date string safely.
- * Stored data is already in local Philippine Standard Time (UTC+8).
- * If string format has no timezone or trailing Z, treat as +08:00 to prevent double offset.
+ * Parses a persisted UTC timestamp or date string safely via the global UTC parser.
  */
-export function parseToDate(dateStr?: string | Date | null): Date | null {
-  if (!dateStr) return null;
-  if (dateStr instanceof Date) return isNaN(dateStr.getTime()) ? null : dateStr;
-  let str = String(dateStr).trim();
-  if (!str) return null;
-
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(str)) {
-    str = str.replace(" ", "T") + "+08:00";
-  } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?Z$/i.test(str)) {
-    str = str.replace(/Z$/i, "+08:00").replace(" ", "T");
-  } else if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-    // Date only: treat as midnight local time
-    str = str + "T00:00:00+08:00";
-  }
-  const d = new Date(str);
-  return isNaN(d.getTime()) ? null : d;
+export function parseToDate(dateStr?: string | number | Date | null): Date | null {
+  return parseUtc(dateStr);
 }
 
 /**
- * Formats a date/timestamp to Philippine Time (Asia/Manila).
- * Formats:
- * - "short": "Aug 27, 2026, 09:18 AM"
- * - "dateOnly": "Aug 27, 2026"
- * - "timeOnly": "09:18 AM"
- * - "long": "August 27, 2026, 09:18 AM"
+ * Formats a persisted UTC timestamp into the configured General Settings timezone.
+ * Strictly returns "-" when value or timezone is missing/invalid.
  */
 export function formatPhDateTime(
-  dateStr?: string | Date | null,
-  options?: { formatType?: "long" | "short" | "dateOnly" | "timeOnly" | "pdf" }
-): string {
-  if (!dateStr) return "—";
-  try {
-    const d = parseToDate(dateStr);
-    if (!d) return "—";
-
-    const formatType = options?.formatType || "short";
-
-    if (formatType === "dateOnly") {
-      return new Intl.DateTimeFormat("en-PH", {
-        timeZone: PH_TIMEZONE,
-        month: "short",
-        day: "2-digit",
-        year: "numeric",
-      }).format(d);
-    }
-
-    if (formatType === "timeOnly") {
-      return new Intl.DateTimeFormat("en-PH", {
-        timeZone: PH_TIMEZONE,
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: true,
-      }).format(d);
-    }
-
-    if (formatType === "long") {
-      return new Intl.DateTimeFormat("en-PH", {
-        timeZone: PH_TIMEZONE,
-        month: "long",
-        day: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: true,
-      }).format(d);
-    }
-
-    // Default: "short" (e.g. Aug 28, 2026, 11:27 AM)
-    return new Intl.DateTimeFormat("en-PH", {
-      timeZone: PH_TIMEZONE,
-      month: "short",
-      day: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    }).format(d);
-  } catch {
-    return typeof dateStr === "string" ? dateStr : "—";
+  dateStr?: string | number | Date | null,
+  options?: {
+    formatType?: "long" | "short" | "dateOnly" | "timeOnly" | "pdf";
+    timeZone?: string | null;
   }
+): string {
+  if (dateStr == null || dateStr === "") return "-";
+  const formatted = formatInZone(dateStr, options?.timeZone);
+  if (formatted === "-") return "-";
+
+  const formatType = options?.formatType || "short";
+  if (formatType === "dateOnly") return formatted.slice(0, 10);
+  if (formatType === "timeOnly") return formatted.slice(11);
+  return formatted;
 }

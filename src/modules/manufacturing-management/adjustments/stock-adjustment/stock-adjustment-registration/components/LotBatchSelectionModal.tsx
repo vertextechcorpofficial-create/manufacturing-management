@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { parseUtc } from '@/lib/datetime';
 import {
   Dialog,
   DialogContent,
@@ -1773,9 +1774,9 @@ export function LotBatchSelectionModal({
             errors.push(`Lot #${gIdx + 1}, Batch #${bIdx + 1}: Expiration date is required.`);
           }
           if (b.manufacturing_date && b.expiry_date) {
-            const mTime = new Date(b.manufacturing_date).getTime();
-            const eTime = new Date(b.expiry_date).getTime();
-            if (!isNaN(mTime) && !isNaN(eTime) && eTime < mTime) {
+            const mTime = parseUtc(b.manufacturing_date)?.getTime();
+            const eTime = parseUtc(b.expiry_date)?.getTime();
+            if (mTime !== undefined && eTime !== undefined && eTime < mTime) {
               errors.push(`Lot #${gIdx + 1}, Batch #${bIdx + 1}: Expiration Date cannot be earlier than Manufacturing Date.`);
             }
           }
@@ -2036,7 +2037,7 @@ export function LotBatchSelectionModal({
                     Number(b.quantity) <= 0 ||
                     !b.manufacturing_date ||
                     !b.expiry_date ||
-                    (new Date(b.expiry_date).getTime() < new Date(b.manufacturing_date).getTime())
+                    ((parseUtc(b.expiry_date)?.getTime() ?? 0) < (parseUtc(b.manufacturing_date)?.getTime() ?? 0))
                 );
 
                 return (
@@ -2753,7 +2754,7 @@ export function LotBatchSelectionModal({
                                   value={batch.expiry_date ? batch.expiry_date.substring(0, 10) : ''}
                                   onChange={(e) => handleUpdateBatchField(gIdx, bIdx, 'expiry_date', e.target.value)}
                                   className={`h-9 text-xs transition-colors ${
-                                    !batch.expiry_date || (batch.manufacturing_date && new Date(batch.expiry_date).getTime() < new Date(batch.manufacturing_date).getTime())
+                                    !batch.expiry_date || (batch.manufacturing_date && (parseUtc(batch.expiry_date)?.getTime() ?? 0) < (parseUtc(batch.manufacturing_date)?.getTime() ?? 0))
                                       ? 'border-destructive ring-1 ring-destructive/40 bg-destructive/5'
                                       : ''
                                   }`}

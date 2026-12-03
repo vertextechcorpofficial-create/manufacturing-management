@@ -1,4 +1,4 @@
-import { format } from "date-fns";
+import { formatInZone } from "@/lib/datetime";
 import {
   SummaryFilters,
   SummaryKPIs,
@@ -24,7 +24,11 @@ export const stockAdjustmentSummaryService = {
   },
 
   // Perform client-side filter evaluations to match the main list behavior
-  filterData(rawData: StockAdjustmentHeader[], filters: SummaryFilters): StockAdjustmentHeader[] {
+  filterData(
+    rawData: StockAdjustmentHeader[],
+    filters: SummaryFilters,
+    timeZone?: string | null
+  ): StockAdjustmentHeader[] {
     return rawData.filter((item) => {
       // 0. Search Filter (Document No, Branch Name, Supplier Name, Remarks, Product Name/Code/Batch)
       if (filters.search && filters.search.trim() !== "") {
@@ -75,20 +79,16 @@ export const stockAdjustmentSummaryService = {
         if (Number(itemSupplierId) !== Number(filters.supplierId)) return false;
       }
 
-      // 2. From Date Filter (Inclusive)
+      // 2. From Date Filter (Inclusive, evaluated in configured timeZone)
       if (filters.fromDate && item.created_at) {
-        const itemDate = new Date(item.created_at);
-        const filterFrom = new Date(filters.fromDate);
-        filterFrom.setHours(0, 0, 0, 0);
-        if (itemDate < filterFrom) return false;
+        const formatted = formatInZone(item.created_at, timeZone);
+        if (formatted === "-" || formatted.slice(0, 10) < filters.fromDate) return false;
       }
 
-      // 3. To Date Filter (Inclusive)
+      // 3. To Date Filter (Inclusive, evaluated in configured timeZone)
       if (filters.toDate && item.created_at) {
-        const itemDate = new Date(item.created_at);
-        const filterTo = new Date(filters.toDate);
-        filterTo.setHours(23, 59, 59, 999);
-        if (itemDate > filterTo) return false;
+        const formatted = formatInZone(item.created_at, timeZone);
+        if (formatted === "-" || formatted.slice(0, 10) > filters.toDate) return false;
       }
 
       return true;
@@ -132,13 +132,15 @@ export const stockAdjustmentSummaryService = {
     };
   },
 
-  computeTrendData(data: StockAdjustmentHeader[]): TrendItem[] {
+  computeTrendData(data: StockAdjustmentHeader[], timeZone?: string | null): TrendItem[] {
     const trendMap = new Map<string, { dateStr: string; inValue: number; outValue: number; count: number }>();
 
     data.forEach((item) => {
       if (!item.created_at) return;
-      const dateKey = format(new Date(item.created_at), "yyyy-MM-dd");
-      const label = format(new Date(item.created_at), "MMM dd");
+      const formatted = formatInZone(item.created_at, timeZone);
+      if (formatted === "-") return;
+      const dateKey = formatted.slice(0, 10);
+      const label = dateKey;
       const existing = trendMap.get(dateKey) || { dateStr: label, inValue: 0, outValue: 0, count: 0 };
 
       const amt = Number(item.amount) || 0;

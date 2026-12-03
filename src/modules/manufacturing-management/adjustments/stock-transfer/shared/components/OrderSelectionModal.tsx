@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/table';
 import { Search, ClipboardList, ArrowRight, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { OrderGroup } from '../../types/stock-transfer.types';
+import { formatPhDateTime } from '../../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import {
   Dialog as ShadcnDialog,
   DialogContent as ShadcnDialogContent,
@@ -39,6 +41,7 @@ export function OrderSelectionModal({
   description = "Choose an order record to load details.",
   placeholder = "Search Reference..."
 }: OrderSelectionModalProps) {
+  const { timeZone } = useTimeZone();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -181,7 +184,7 @@ export function OrderSelectionModal({
                         </span>
                     </TableCell>
                     <TableCell className="text-right text-[10px] text-muted-foreground font-medium">
-                      {new Date(group.dateRequested).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' })}
+                      {formatPhDateTime(group.dateRequested, { formatType: 'dateOnly', timeZone })}
                     </TableCell>
                     <TableCell className="text-right">
                         <div className={`w-2 h-2 rounded-full mx-auto transition-all ${selectedOrderNo === group.orderNo ? 'bg-primary scale-125' : 'bg-transparent'}`} />

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Printer, Download, X, Loader2, ClipboardList } from 'lucide-react';
 import { OrderGroupItem, CompanyData } from '../../types/stock-transfer.types';
 import { generateStockTransferReceivingPDF } from '../../utils/generate-stock-transfer-pdf';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 
 interface StockTransferReceivingPreviewProps {
   open: boolean;
@@ -34,6 +35,7 @@ export function StockTransferReceivingPreview({
   targetBranch,
   salesmanName,
 }: StockTransferReceivingPreviewProps) {
+  const { timeZone, formatDateTime } = useTimeZone();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [generating, setGenerating] = useState(open);
   const [companyData, setCompanyData] = useState<CompanyData | null>(null);
@@ -68,7 +70,8 @@ export function StockTransferReceivingPreview({
       const doc = generateStockTransferReceivingPDF({
         orderNo,
         checkedBy,
-        date: new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }),
+        date: formatDateTime(new Date()),
+        timeZone,
         items,
         companyData: companyData || null,
         sourceBranch,
@@ -83,7 +86,7 @@ export function StockTransferReceivingPreview({
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [open, orderNo, checkedBy, items, companyData, sourceBranch, targetBranch, salesmanName]);
+  }, [open, orderNo, checkedBy, items, companyData, sourceBranch, targetBranch, salesmanName, timeZone, formatDateTime]);
 
   const handleClose = useCallback(() => {
     if (pdfUrl) {
@@ -97,7 +100,8 @@ export function StockTransferReceivingPreview({
     const doc = generateStockTransferReceivingPDF({
       orderNo,
       checkedBy,
-      date: new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }),
+      date: formatDateTime(new Date()),
+      timeZone,
       items,
       companyData,
       sourceBranch,
@@ -109,13 +113,14 @@ export function StockTransferReceivingPreview({
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }, [orderNo, checkedBy, items, companyData, sourceBranch, targetBranch, salesmanName]);
+  }, [orderNo, checkedBy, items, companyData, sourceBranch, targetBranch, salesmanName, timeZone, formatDateTime]);
 
   const handleSave = useCallback(() => {
     const doc = generateStockTransferReceivingPDF({
       orderNo,
       checkedBy,
-      date: new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }),
+      date: formatDateTime(new Date()),
+      timeZone,
       items,
       companyData,
       sourceBranch,
@@ -124,7 +129,7 @@ export function StockTransferReceivingPreview({
     });
     const filename = `RECEIVING-${orderNo || 'UNSAVED'}.pdf`;
     doc.save(filename);
-  }, [orderNo, checkedBy, items, companyData, sourceBranch, targetBranch, salesmanName]);
+  }, [orderNo, checkedBy, items, companyData, sourceBranch, targetBranch, salesmanName, timeZone, formatDateTime]);
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) handleClose(); }}>
