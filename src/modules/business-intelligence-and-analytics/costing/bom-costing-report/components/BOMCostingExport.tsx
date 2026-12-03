@@ -4,6 +4,7 @@ import React from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 import { BOMCostNode, BOMCostingReportData, ForexOption } from "../types";
@@ -15,6 +16,7 @@ interface BOMCostingExportProps {
 }
 
 export default function BOMCostingExport({ data, selectedCurrency }: BOMCostingExportProps) {
+    const { formatDateTime } = useTimeZone();
     if (!data) return null;
 
     const currCode = selectedCurrency?.currency_code || "PHP";
@@ -109,7 +111,7 @@ export default function BOMCostingExport({ data, selectedCurrency }: BOMCostingE
                 [`Direct Materials: ${formatStandardCurrency(summary.totalMaterialCost, 4, selectedCurrency)} (${summary.materialsSharePct.toFixed(4)}%)`],
                 [`Process Direct Labor: ${formatStandardCurrency(summary.directLaborCost, 4, selectedCurrency)} (${summary.laborSharePct.toFixed(4)}%)`],
                 [`Mfg Overhead: ${formatStandardCurrency(summary.mfgOverheadCost, 4, selectedCurrency)} (${summary.overheadSharePct.toFixed(4)}%)`],
-                [`Generated At: ${new Date().toLocaleString()}`],
+                [`Generated At: ${formatDateTime(new Date())}`],
                 [], // blank row before table header
             ];
 
