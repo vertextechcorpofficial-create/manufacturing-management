@@ -110,6 +110,9 @@ export function validateWorkCenterPayload(input: unknown, options: { partial?: b
     const departmentId = parseNullableId(body, "department_id", partial);
     if (departmentId !== undefined) payload.department_id = departmentId;
 
+    const productionLineId = parseNullableId(body, "production_line_id", partial);
+    if (productionLineId !== undefined) payload.production_line_id = productionLineId;
+
     if (!partial || hasOwn(body, "is_active")) {
         if (body.is_active !== undefined && typeof body.is_active !== "boolean") {
             throw new WorkCenterValidationError("is_active", "must be a boolean.");

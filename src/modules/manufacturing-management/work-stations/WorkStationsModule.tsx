@@ -4,14 +4,22 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import Image from "next/image";
 import { Plus, Search, Edit, DollarSign, Activity, Settings, Check, LayoutGrid, Image as ImageIcon, ChevronsLeft, ChevronsRight, RefreshCw, Info, Calendar, User, X, ChevronDown, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
-import { WorkCenter, AssetRecord, DepartmentRecord } from "@/modules/manufacturing-management/finished-goods-master/types";
+import type {
+    WorkStationRecord,
+    AssetRecord,
+    DepartmentRecord,
+    ProductionLineRecord,
+} from "./types";
 import {
     fetchWorkCenters,
     createWorkCenter,
     saveWorkCenter,
     fetchAssets,
-    fetchDepartments
+    fetchDepartments,
+    fetchProductionLines,
+    createProductionLine,
 } from "./services/work-stations-api";
+import { ProductionLineCombobox } from "./components/ProductionLineCombobox";
 import { Button } from "@/components/ui/button";
 import {
     Select,
@@ -78,14 +86,16 @@ function AssetImageThumbnail({
 }
 
 export default function WorkStationsModule() {
-    const [workCenters, setWorkCenters] = useState<WorkCenter[]>([]);
+    const [workCenters, setWorkCenters] = useState<WorkStationRecord[]>([]);
     const [assets, setAssets] = useState<AssetRecord[]>([]);
     const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
+    const [productionLines, setProductionLines] = useState<ProductionLineRecord[]>([]);
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("ALL");
+    const [productionLineFilter, setProductionLineFilter] = useState<"ALL" | number>("ALL");
     const [departmentFilter, setDepartmentFilter] = useState<string | number>("ALL");
     const [deptFilterSearch, setDeptFilterSearch] = useState("");
     const [isDeptFilterDropdownOpen, setIsDeptFilterDropdownOpen] = useState(false);
@@ -95,17 +105,18 @@ export default function WorkStationsModule() {
 
     // Modal state
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingWorkCenter, setEditingWorkCenter] = useState<WorkCenter | null>(null);
+    const [editingWorkCenter, setEditingWorkCenter] = useState<WorkStationRecord | null>(null);
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
-    const [viewingWorkCenter, setViewingWorkCenter] = useState<WorkCenter | null>(null);
+    const [viewingWorkCenter, setViewingWorkCenter] = useState<WorkStationRecord | null>(null);
 
-    const handleOpenViewModal = (wc: WorkCenter) => {
+    const handleOpenViewModal = (wc: WorkStationRecord) => {
         setViewingWorkCenter(wc);
         setIsViewModalOpen(true);
     };
 
     // Form inputs
     const [wcName, setWcName] = useState("");
+    const [selectedProductionLineId, setSelectedProductionLineId] = useState<number | null>(null);
     const [overheadCost, setOverheadCost] = useState("0");
     const [capacity, setCapacity] = useState("0");
     const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
@@ -163,17 +174,56 @@ export default function WorkStationsModule() {
     const loadData = async () => {
         setLoading(true);
         try {
-            const [wcList, assetList, deptList] = await Promise.all([
+            const [wcResult, assetResult, deptResult, linesResult] = await Promise.allSettled([
                 fetchWorkCenters(),
-                fetchAssets().catch(() => []),
-                fetchDepartments().catch(() => [])
+                fetchAssets(),
+                fetchDepartments(),
+                fetchProductionLines(),
             ]);
-            setWorkCenters(wcList);
-            setAssets(assetList);
-            setDepartments(deptList);
-        } catch (e) {
-            console.error("Failed to load work stations data:", e);
-            toast.error("Failed to load work stations data");
+
+            if (wcResult.status === "fulfilled") {
+                setWorkCenters(wcResult.value);
+            } else {
+                console.error("Failed to load work stations:", wcResult.reason);
+                toast.error(
+                    wcResult.reason instanceof Error
+                        ? wcResult.reason.message
+                        : "Failed to load work stations data"
+                );
+            }
+
+            if (assetResult.status === "fulfilled") {
+                setAssets(assetResult.value);
+            } else {
+                console.error("Failed to load assets:", assetResult.reason);
+                toast.error(
+                    assetResult.reason instanceof Error
+                        ? assetResult.reason.message
+                        : "Failed to load work station assets"
+                );
+            }
+
+            if (deptResult.status === "fulfilled") {
+                setDepartments(deptResult.value);
+            } else {
+                console.error("Failed to load departments:", deptResult.reason);
+                toast.error(
+                    deptResult.reason instanceof Error
+                        ? deptResult.reason.message
+                        : "Failed to load departments"
+                );
+            }
+
+            if (linesResult.status === "fulfilled") {
+                setProductionLines(linesResult.value);
+            } else {
+                console.error("Failed to load production lines:", linesResult.reason);
+                toast.error(
+                    linesResult.reason instanceof Error
+                        ? linesResult.reason.message
+                        : "Failed to load production lines"
+                );
+            }
         } finally {
             setLoading(false);
         }
@@ -184,20 +234,57 @@ export default function WorkStationsModule() {
         const init = async () => {
             setLoading(true);
             try {
-                const [wcList, assetList, deptList] = await Promise.all([
+                const [wcResult, assetResult, deptResult, linesResult] = await Promise.allSettled([
                     fetchWorkCenters(),
-                    fetchAssets().catch(() => []),
-                    fetchDepartments().catch(() => [])
+                    fetchAssets(),
+                    fetchDepartments(),
+                    fetchProductionLines(),
                 ]);
-                if (isMounted) {
-                    setWorkCenters(wcList);
-                    setAssets(assetList);
-                    setDepartments(deptList);
+
+                if (!isMounted) return;
+
+                if (wcResult.status === "fulfilled") {
+                    setWorkCenters(wcResult.value);
+                } else {
+                    console.error("Failed to load work stations:", wcResult.reason);
+                    toast.error(
+                        wcResult.reason instanceof Error
+                            ? wcResult.reason.message
+                            : "Failed to load work stations data"
+                    );
                 }
-            } catch (e) {
-                if (isMounted) {
-                    console.error("Failed to load work stations data:", e);
-                    toast.error("Failed to load work stations data");
+
+                if (assetResult.status === "fulfilled") {
+                    setAssets(assetResult.value);
+                } else {
+                    console.error("Failed to load assets:", assetResult.reason);
+                    toast.error(
+                        assetResult.reason instanceof Error
+                            ? assetResult.reason.message
+                            : "Failed to load work station assets"
+                    );
+                }
+
+                if (deptResult.status === "fulfilled") {
+                    setDepartments(deptResult.value);
+                } else {
+                    console.error("Failed to load departments:", deptResult.reason);
+                    toast.error(
+                        deptResult.reason instanceof Error
+                            ? deptResult.reason.message
+                            : "Failed to load departments"
+                    );
+                }
+
+                if (linesResult.status === "fulfilled") {
+                    setProductionLines(linesResult.value);
+                } else {
+                    console.error("Failed to load production lines:", linesResult.reason);
+                    toast.error(
+                        linesResult.reason instanceof Error
+                            ? linesResult.reason.message
+                            : "Failed to load production lines"
+                    );
                 }
             } finally {
                 if (isMounted) {
@@ -218,6 +305,32 @@ export default function WorkStationsModule() {
         return departments.filter(d => (d.department_name || "").toLowerCase().includes(query));
     }, [departments, deptFilterSearch]);
 
+    const productionLinesById = useMemo(
+        () =>
+            new Map(
+                productionLines.map((line) => [Number(line.production_line_id), line])
+            ),
+        [productionLines]
+    );
+
+    const resolveProductionLine = useCallback(
+        (wc: WorkStationRecord): { id: number | null; name: string | null } => {
+            const id =
+                wc.production_line?.production_line_id ??
+                (wc.production_line_id != null ? Number(wc.production_line_id) : null);
+            if (id == null || !Number.isFinite(id)) {
+                return { id: null, name: null };
+            }
+            const directName = wc.production_line?.line_name?.trim();
+            if (directName) {
+                return { id, name: directName };
+            }
+            const matched = productionLinesById.get(id);
+            return { id, name: matched?.line_name?.trim() || null };
+        },
+        [productionLinesById]
+    );
+
     // Filtered Work Centers list
     const filteredWorkCenters = useMemo(() => {
         const departmentsById = new Map(
@@ -226,6 +339,7 @@ export default function WorkStationsModule() {
         const filtered = workCenters.filter(wc => {
             const query = searchQuery.toLowerCase().trim();
             const linkedAsset = wc.asset || assets.find(a => a.id === wc.asset_id);
+            const resolvedLine = resolveProductionLine(wc);
             let deptId: number | null = null;
             let deptName = "";
 
@@ -248,6 +362,7 @@ export default function WorkStationsModule() {
 
             const matchesQuery = !query ||
                 wc.work_center_name.toLowerCase().includes(query) ||
+                (resolvedLine.name ? resolvedLine.name.toLowerCase().includes(query) : false) ||
                 (typeof wc.asset?.item_id === 'object' ? wc.asset?.item_id?.item_name || "" : "").toLowerCase().includes(query) ||
                 (wc.asset?.rfid_code || "").toLowerCase().includes(query) ||
                 (wc.asset?.barcode || "").toLowerCase().includes(query) ||
@@ -256,15 +371,18 @@ export default function WorkStationsModule() {
             const matchesStatus = statusFilter === "ALL" ||
                 (statusFilter === "ACTIVE" ? Boolean(wc.is_active) : !Boolean(wc.is_active));
 
+            const matchesProductionLine = productionLineFilter === "ALL" ||
+                (resolvedLine.id !== null && Number(resolvedLine.id) === Number(productionLineFilter));
+
             const matchesDept = departmentFilter === "ALL" ||
                 (deptId !== null && deptId !== undefined && Number(deptId) === Number(departmentFilter));
 
-            return matchesQuery && matchesStatus && matchesDept;
+            return matchesQuery && matchesStatus && matchesProductionLine && matchesDept;
         });
 
         // Priority the newly created data to show first (newest ID first)
         return [...filtered].sort((a, b) => b.work_center_id - a.work_center_id);
-    }, [departments, workCenters, searchQuery, statusFilter, departmentFilter, assets]);
+    }, [departments, workCenters, searchQuery, statusFilter, productionLineFilter, departmentFilter, assets, resolveProductionLine]);
 
     // Reset page to 1 when search query, filter result length, or page size changes
     useEffect(() => {
@@ -282,6 +400,7 @@ export default function WorkStationsModule() {
     const handleOpenCreateModal = () => {
         setEditingWorkCenter(null);
         setWcName("");
+        setSelectedProductionLineId(null);
         setOverheadCost("0");
         setCapacity("0");
         setSelectedAssetId(null);
@@ -289,6 +408,31 @@ export default function WorkStationsModule() {
         setAssetSearch("");
         setValidationAttempted(false);
         setIsModalOpen(true);
+    };
+
+    const handleCreateProductionLine = async (
+        lineName: string
+    ): Promise<ProductionLineRecord | null> => {
+        try {
+            const res = await createProductionLine(lineName);
+            if (res.success && res.productionLine) {
+                setProductionLines((prev) =>
+                    [...prev, res.productionLine].sort((a, b) =>
+                        a.line_name.localeCompare(b.line_name)
+                    )
+                );
+                toast.success(`Production line "${res.productionLine.line_name}" added.`);
+                return res.productionLine;
+            }
+            toast.error("Failed to create production line.");
+            return null;
+        } catch (e) {
+            console.error("Failed to create production line:", e);
+            toast.error(
+                e instanceof Error ? e.message : "Failed to create production line."
+            );
+            return null;
+        }
     };
 
     const handleCloseAssetDropdown = () => {
@@ -315,9 +459,12 @@ export default function WorkStationsModule() {
         return false;
     }, [departments]);
 
-    const handleOpenEditModal = (wc: WorkCenter, isFromView = false) => {
+    const handleOpenEditModal = (wc: WorkStationRecord, isFromView = false) => {
         setEditingWorkCenter(wc);
         setWcName(wc.work_center_name);
+        setSelectedProductionLineId(
+            wc.production_line?.production_line_id ?? wc.production_line_id ?? null
+        );
         setOverheadCost(wc.overhead_cost_per_hour != null ? String(Number(wc.overhead_cost_per_hour)) : "0");
         setCapacity(wc.capacity_per_hour != null ? String(Math.round(Number(wc.capacity_per_hour))) : "0");
         setIsActive(Boolean(wc.is_active));
@@ -396,6 +543,7 @@ export default function WorkStationsModule() {
                 work_center_name: trimmedName,
                 asset_id: selectedAssetId,
                 department_id: finalDeptId,
+                production_line_id: selectedProductionLineId,
                 overhead_cost_per_hour: parseFloat(overheadCost) || 0,
                 capacity_per_hour: parseInt(capacity, 10) || 0,
                 is_active: isActive
@@ -533,7 +681,7 @@ export default function WorkStationsModule() {
                     <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground opacity-70" />
                     <input
                         type="text"
-                        placeholder="Search by work station name, asset, or department..."
+                        placeholder="Search by work station, production line, asset, or department..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         className="w-full h-9 pl-10 pr-3 rounded-lg border border-muted bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-primary"
@@ -555,6 +703,16 @@ export default function WorkStationsModule() {
                             <SelectItem value="INACTIVE">Inactive</SelectItem>
                         </SelectContent>
                     </Select>
+                </div>
+
+                {/* Production Line Filter */}
+                <div className="w-full md:w-[200px] shrink-0">
+                    <ProductionLineCombobox
+                        mode="filter"
+                        productionLines={productionLines}
+                        value={productionLineFilter}
+                        onChange={setProductionLineFilter}
+                    />
                 </div>
 
                 {/* Searchable Department Filter */}
@@ -641,6 +799,7 @@ export default function WorkStationsModule() {
                         <thead>
                             <tr className="bg-muted/10 border-b border-muted/50 text-muted-foreground font-bold uppercase tracking-wider text-[10px]">
                                 <th className="p-4 pl-6">Work Station Name</th>
+                                <th className="p-4">Production Line</th>
                                 <th className="p-4">
                                     <DollarSign className="h-3.5 w-3.5 inline mr-0.5" /> Overhead Cost / Hour
                                 </th>
@@ -662,6 +821,18 @@ export default function WorkStationsModule() {
                                 >
                                     <td className="p-4 pl-6 align-middle font-semibold text-foreground text-sm">
                                         {wc.work_center_name}
+                                    </td>
+                                    <td className="p-4 align-middle text-muted-foreground">
+                                        {(() => {
+                                            const resolvedLine = resolveProductionLine(wc);
+                                            return resolvedLine.name ? (
+                                                <span className="bg-secondary/60 text-foreground border border-border px-2 py-0.5 rounded font-medium">
+                                                    {resolvedLine.name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-muted-foreground">-</span>
+                                            );
+                                        })()}
                                     </td>
                                     <td className="p-4 align-middle text-muted-foreground font-medium">
                                         {new Intl.NumberFormat("en-PH", {
@@ -879,6 +1050,21 @@ export default function WorkStationsModule() {
                                     value={wcName}
                                     onChange={e => setWcName(e.target.value)}
                                     className={`w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-1 transition-all ${validationAttempted && !wcName.trim() ? "border-destructive focus:ring-destructive focus:ring-1" : "border-border focus:ring-primary"}`}
+                                />
+                            </div>
+
+                            {/* Production Line (Optional, Creatable Combobox) */}
+                            <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">
+                                    Production Line
+                                </label>
+                                <ProductionLineCombobox
+                                    mode="select"
+                                    productionLines={productionLines}
+                                    value={selectedProductionLineId}
+                                    onChange={setSelectedProductionLineId}
+                                    onCreateLine={handleCreateProductionLine}
+                                    placeholder="Select or type a new production line..."
                                 />
                             </div>
 
@@ -1158,7 +1344,22 @@ export default function WorkStationsModule() {
                                         {formatNumber(Number(viewingWorkCenter.capacity_per_hour) || 0, "en-PH", 0)} units
                                     </span>
                                 </div>
-                                <div className="space-y-1 col-span-2 pt-2 border-t border-border/30">
+                                <div className="space-y-1 pt-2 border-t border-border/30">
+                                    <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Production Line</span>
+                                    <span className="text-xs font-semibold text-foreground">
+                                        {(() => {
+                                            const resolvedLine = resolveProductionLine(viewingWorkCenter);
+                                            return resolvedLine.name ? (
+                                                <span className="bg-secondary/60 text-foreground border border-border px-2 py-0.5 rounded font-medium inline-block mt-0.5">
+                                                    {resolvedLine.name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-muted-foreground">-</span>
+                                            );
+                                        })()}
+                                    </span>
+                                </div>
+                                <div className="space-y-1 pt-2 border-t border-border/30">
                                     <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Owner Department</span>
                                     <span className="text-xs font-semibold text-foreground">
                                         {(() => {
