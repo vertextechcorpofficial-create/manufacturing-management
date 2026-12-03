@@ -11,4 +11,6 @@ export * from './guardrails';
 export * from './governance';
 export * from './telemetry';
 export * from './core-client';
+export * from './user-friendly-errors';
+export * from './ai-response';
 
