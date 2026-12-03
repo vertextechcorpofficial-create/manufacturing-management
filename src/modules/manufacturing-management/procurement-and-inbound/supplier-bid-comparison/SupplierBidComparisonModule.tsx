@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Loader2, Lock, Copy, Plus, Users } from "lucide-react";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { ACTIVE_PROJECT_ID_KEY, useBidComparisonStore, isRfqProjectLocked } from "./hooks/useBidComparisonState";
 import { TopBar } from "./components/layout/TopBar";
 import { StepNavigation } from "./components/layout/StepNavigation";
@@ -62,8 +64,9 @@ interface SupplierBidComparisonModuleProps {
   };
 }
 
-export function generateNextQuotationRef(existingBids: SupplierBid[]): string {
-  const currentYear = new Date().getFullYear();
+export function generateNextQuotationRef(existingBids: SupplierBid[], timeZone?: string | null): string {
+  const formattedNow = formatInZone(new Date(), timeZone);
+  const currentYear = (formattedNow !== "-" ? formattedNow : nowUtcSql()).slice(0, 4);
   const prefix = `QT-${currentYear}-`;
   let maxSeq = 0;
   for (const b of existingBids) {
@@ -78,6 +81,7 @@ export function generateNextQuotationRef(existingBids: SupplierBid[]): string {
 }
 
 const SupplierBidComparisonModule: React.FC<SupplierBidComparisonModuleProps> = ({ currentUser }) => {
+  const { timeZone } = useTimeZone();
   const setCurrentUser = useBidComparisonStore((s) => s.setCurrentUser);
 
   useEffect(() => {
@@ -212,7 +216,8 @@ const SupplierBidComparisonModule: React.FC<SupplierBidComparisonModuleProps> = 
       };
     });
 
-    const nextQuoteRef = generateNextQuotationRef(currentProject.bids || []);
+    const nextQuoteRef = generateNextQuotationRef(currentProject.bids || [], timeZone);
+    const formattedToday = formatInZone(new Date(), timeZone);
 
     const newBid: SupplierBid = {
       id: newBidId,
@@ -224,7 +229,7 @@ const SupplierBidComparisonModule: React.FC<SupplierBidComparisonModuleProps> = 
       contactPhone: "",
       quoteCurrency: type === "LOCAL" ? "PHP" : "",
       quotationRef: nextQuoteRef,
-      quoteDate: new Date().toISOString().split("T")[0],
+      quoteDate: formattedToday !== "-" ? formattedToday.slice(0, 10) : "",
       validUntil: "",
       leadTimeDays: type === "LOCAL" ? 14 : 35,
       notes: "",

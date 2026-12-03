@@ -18,12 +18,15 @@ import { useBidComparisonStore, isRfqProjectLocked } from "../../hooks/useBidCom
 import { SupplierBid, BidAttachment } from "../../types";
 import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { nowUtcSql } from "@/lib/datetime";
 
 interface BidAttachmentsCardProps {
     bid: SupplierBid;
 }
 
 export const BidAttachmentsCard: React.FC<BidAttachmentsCardProps> = ({ bid }) => {
+    const { formatDateTime } = useTimeZone();
     const { currentProject, updateProject } = useBidComparisonStore();
     const isLocked = isRfqProjectLocked(currentProject);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -92,7 +95,7 @@ export const BidAttachmentsCard: React.FC<BidAttachmentsCardProps> = ({ bid }) =
                         mimeType: file.type || "application/octet-stream",
                         fileSize: file.size,
                         documentType: "Quotation Document",
-                        uploadedAt: new Date().toISOString(),
+                        uploadedAt: nowUtcSql(),
                         dataUrl: localDataUrl,
                         rawText: localRawText,
                     });
@@ -110,7 +113,7 @@ export const BidAttachmentsCard: React.FC<BidAttachmentsCardProps> = ({ bid }) =
                         mimeType: df.mimeType || file.type,
                         fileSize: df.fileSize || file.size,
                         documentType: "Quotation Document",
-                        uploadedAt: new Date().toISOString(),
+                        uploadedAt: nowUtcSql(),
                         fileUrl: `/api/manufacturing/procurement-and-inbound/supplier-bid-comparison/attachments?fileId=${df.id}&fileName=${encodeURIComponent(df.fileName)}`,
                         dataUrl: localDataUrl,
                         rawText: localRawText,
@@ -243,7 +246,7 @@ export const BidAttachmentsCard: React.FC<BidAttachmentsCardProps> = ({ bid }) =
                                                 </span>
                                                 <span className="text-[10px] text-muted-foreground">
                                                     {att.fileSize ? `${(att.fileSize / 1024).toFixed(1)} KB` : "Document"}
-                                                    {att.uploadedAt ? ` · ${new Date(att.uploadedAt).toLocaleDateString()}` : ""}
+                                                    {att.uploadedAt ? ` · ${formatDateTime(att.uploadedAt)}` : ""}
                                                 </span>
                                             </div>
                                         </div>

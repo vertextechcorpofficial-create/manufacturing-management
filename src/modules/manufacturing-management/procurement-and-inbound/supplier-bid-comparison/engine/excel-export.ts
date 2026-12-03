@@ -1,4 +1,5 @@
 import { saveAs } from "file-saver";
+import { nowUtcSql } from "@/lib/datetime";
 import { RfqProject, SupplierBid } from "../types";
 import { evaluateAndCompareSuppliers } from "./scoring-engine";
 
@@ -253,7 +254,7 @@ export async function exportRfqToExcel(project: RfqProject, options?: DynamicExp
     };
     compSheet.addRow([`Project / RFQ: ${filteredProject.rfqTitle || "Untitled"}`]);
     compSheet.addRow([`Reference No: ${filteredProject.rfqReference || "-"} | Currency: ${filteredProject.comparisonCurrency || "PHP"}`]);
-    compSheet.addRow([`Status: ${filteredProject.status} | Date: ${new Date().toLocaleDateString()}`]);
+    compSheet.addRow([`Status: ${filteredProject.status} | Date: ${nowUtcSql()}`]);
     compSheet.addRow([]);
 
     // Table Header
@@ -510,7 +511,7 @@ export async function exportRfqToExcel(project: RfqProject, options?: DynamicExp
             bold: true,
         };
         qualitySheet.addRow([`Project / RFQ: ${filteredProject.rfqTitle || "Untitled"}`]);
-        qualitySheet.addRow([`Reference No: ${filteredProject.rfqReference || "-"} | Status: ${filteredProject.status} | Date: ${new Date().toLocaleDateString()}`]);
+        qualitySheet.addRow([`Reference No: ${filteredProject.rfqReference || "-"} | Status: ${filteredProject.status} | Date: ${nowUtcSql()}`]);
         qualitySheet.addRow([]);
 
         const passFailCriteria = (filteredProject.qualityCriteria || []).filter((c) => c.criterionType === "PASS_FAIL");
@@ -1117,7 +1118,7 @@ export function exportRfqToJson(project: RfqProject, options?: DynamicExportOpti
     const exportPayload = {
         ...filteredProject,
         awards: targetAwards,
-        exportedAt: new Date().toISOString(),
+        exportedAt: nowUtcSql(),
         exportedBy: "VOS Manufacturing Management",
     };
 

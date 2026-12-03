@@ -1,5 +1,8 @@
 "use client";
 
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+
 import React, { useMemo, useState, useSyncExternalStore } from "react";
 import { motion } from "framer-motion";
 import {
@@ -132,30 +135,25 @@ function getViewServerSnapshot(): "board" | "list" {
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
-function formatUpdated(iso?: string): { short: string; full: string } {
-    if (!iso) return { short: "—", full: "" };
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return { short: "—", full: "" };
+function formatUpdated(iso?: string, timeZone?: string | null): { short: string; full: string } {
+    if (!iso) return { short: "-", full: "" };
+    const full = formatInZone(iso, timeZone);
+    if (full === "-") return { short: "-", full: "" };
 
-    const full = d.toLocaleString("en-PH", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-    });
+    const todayFull = formatInZone(new Date(), timeZone);
+    if (todayFull === "-") return { short: full.slice(0, 10), full };
 
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const startOfThat = new Date(d);
-    startOfThat.setHours(0, 0, 0, 0);
-    const days = Math.round((startOfToday.getTime() - startOfThat.getTime()) / 86_400_000);
+    const toUtcDayMs = (ymd: string) => {
+        const [y, m, d] = ymd.split("-").map(Number);
+        return Date.UTC(y, m - 1, d);
+    };
+    const days = Math.round((toUtcDayMs(todayFull.slice(0, 10)) - toUtcDayMs(full.slice(0, 10))) / 86_400_000);
 
     if (days <= 0) return { short: "Today", full };
     if (days === 1) return { short: "Yesterday", full };
     if (days < 7) return { short: `${days} days ago`, full };
     return {
-        short: d.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" }),
+        short: full.slice(0, 10),
         full,
     };
 }
@@ -246,7 +244,8 @@ const RfqTile: React.FC<{
     isOpening = false,
     disabled = false,
 }) => {
-        const updated = formatUpdated(p.updatedAt);
+        const { timeZone } = useTimeZone();
+        const updated = formatUpdated(p.updatedAt, timeZone);
         return (
             <motion.div
                 initial={{ opacity: 0, y: 8 }}
@@ -315,6 +314,7 @@ export const ExecutiveRfqDirectory: React.FC<ExecutiveRfqDirectoryProps> = ({
     onOpenNewProjectDialog,
     onOpenImportModal,
 }) => {
+    const { timeZone } = useTimeZone();
     const switchingToProjectId = useBidComparisonStore((s) => s.switchingToProjectId);
     const isLoadingProject = useBidComparisonStore((s) => s.isLoadingProject);
     const [searchQuery, setSearchQuery] = useState("");
@@ -621,7 +621,7 @@ export const ExecutiveRfqDirectory: React.FC<ExecutiveRfqDirectoryProps> = ({
                             <ul className="divide-y">
                                 {paginatedProjects.map((p) => {
                                     const cfg = getStage(p.status);
-                                    const updated = formatUpdated(p.updatedAt);
+                                    const updated = formatUpdated(p.updatedAt, timeZone);
                                     const isOpening = switchingToProjectId === p.id;
                                     return (
                                         <li key={p.id}>

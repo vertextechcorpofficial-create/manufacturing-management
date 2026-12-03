@@ -18,6 +18,8 @@ import { NumericInputField } from "../shared/NumericInputField";
 import { useBidComparisonStore, isRfqProjectLocked } from "../../hooks/useBidComparisonState";
 import { SupplierBid, CountryLookup } from "../../types";
 import { cn } from "@/lib/utils";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface SupplierDetailsFormProps {
     bid: SupplierBid;
@@ -30,6 +32,7 @@ export const SupplierDetailsForm: React.FC<SupplierDetailsFormProps> = ({
     onDuplicate,
     onRemove,
 }) => {
+    const { timeZone } = useTimeZone();
     const {
         currentProject,
         updateProject,
@@ -57,7 +60,8 @@ export const SupplierDetailsForm: React.FC<SupplierDetailsFormProps> = ({
             if (!bid.quoteCurrency || bid.quoteCurrency !== "PHP") patch.quoteCurrency = "PHP";
         }
         if (!bid.quotationRef) {
-            const currentYear = new Date().getFullYear();
+            const formattedNow = formatInZone(new Date(), timeZone);
+            const currentYear = (formattedNow !== "-" ? formattedNow : nowUtcSql()).slice(0, 4);
             const prefix = `QT-${currentYear}-`;
             const otherBids = currentProject?.bids.filter((b) => b.id !== bid.id) || [];
             let maxSeq = 0;
@@ -75,7 +79,7 @@ export const SupplierDetailsForm: React.FC<SupplierDetailsFormProps> = ({
                 bids: prev.bids.map((b) => (b.id === bid.id ? { ...b, ...patch } : b)),
             }));
         }
-    }, [bid.id, bid.country, bid.quoteCurrency, bid.quotationRef, isLocal, isLocked, currentProject?.bids, updateProject]);
+    }, [bid.id, bid.country, bid.quoteCurrency, bid.quotationRef, isLocal, isLocked, currentProject?.bids, updateProject, timeZone]);
 
     const supplierOptions: ComboboxOption[] = React.useMemo(() => {
         return (lookups.suppliers || []).map((s) => ({
