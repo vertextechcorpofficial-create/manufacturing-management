@@ -24,6 +24,7 @@ import {
     CheckCircle2,
 } from "lucide-react";
 import { DataTablePagination } from "@/components/ui/data-table-pagination";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { SalesOrderListItem } from "../types";
 
 interface SalesOrderTableProps {
@@ -53,6 +54,7 @@ export const SalesOrderTable: React.FC<SalesOrderTableProps> = ({
     onViewDetails,
     onRetry,
 }) => {
+    const { formatDateTime } = useTimeZone();
     // 1. Error state
     if (error) {
         return (
@@ -224,7 +226,7 @@ export const SalesOrderTable: React.FC<SalesOrderTableProps> = ({
                                               <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium text-[11px]">
                                                     <Clock className="h-3 w-3 shrink-0" />
                                                     <span>
-                                                        Target: {new Date(order.delivery_date).toLocaleDateString()}
+                                                        Target: {formatDateTime(order.delivery_date)}
                                                     </span>
                                                 </div>
                                             )}

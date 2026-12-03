@@ -27,6 +27,7 @@ import {
     Briefcase,
 } from "lucide-react";
 import type { SalesmanWithRelations } from "../types";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface SalesmanDetailsDialogProps {
     open: boolean;
@@ -70,20 +71,6 @@ function ValueOrDash({ value }: { value: ReactNode }) {
     return <>{value}</>;
 }
 
-function formatDateTime(value: string | null | undefined): string | null {
-    if (!value) return null;
-    const time = Date.parse(value);
-    if (Number.isNaN(time)) return value;
-
-    return new Intl.DateTimeFormat(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-    }).format(new Date(time));
-}
-
 function formatInventoryDay(value: number | null | undefined): string | null {
     if (value === null || value === undefined) return null;
 
@@ -105,10 +92,11 @@ export function SalesmanDetailsDialog({
     onOpenChange,
     salesman,
 }: SalesmanDetailsDialogProps) {
+    const { formatDateTime } = useTimeZone();
     const isActive = (salesman?.isActive ?? 0) === 1;
     const isInventory = (salesman?.isInventory ?? 0) === 1;
     const canCollect = (salesman?.canCollect ?? 0) === 1;
-    const formattedModifiedDate = formatDateTime(salesman?.modified_date);
+    const formattedModifiedDate = salesman?.modified_date ? formatDateTime(salesman.modified_date) : null;
     const formattedInventoryDay = formatInventoryDay(salesman?.inventory_day ?? null);
 
     const employeeLabel = salesman?.employee

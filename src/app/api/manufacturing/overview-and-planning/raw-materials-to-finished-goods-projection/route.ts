@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { decodeJwtPayload } from "@/lib/auth-utils";
+import { nowUtcSql } from "@/lib/datetime";
 import { DIRECTUS_URL, headers } from "../../services/core-api.service";
 import {
     getAvailableInventoryLots,
@@ -949,7 +950,7 @@ export async function GET(request: Request) {
         return NextResponse.json({
             ok: true,
             result: feasibilityResult,
-            timestamp: new Date().toISOString()
+            timestamp: nowUtcSql()
         });
     } catch (error) {
         return NextResponse.json(

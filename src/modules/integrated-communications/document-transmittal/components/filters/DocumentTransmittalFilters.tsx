@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarIcon, RotateCcw } from "lucide-react";
-import { format, subDays, startOfDay, startOfMonth, endOfDay } from "date-fns";
+import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { useDocumentTransmittalFilter } from "../../context/DocumentTransmittalFilterContext";
 import { Combobox } from "../Combobox";
 import { TransmittalStatus } from "../../types/document-transmittal.types";
@@ -18,10 +20,44 @@ interface DocumentTransmittalFiltersProps {
     isLoading?: boolean;
 }
 
+function getTodayYmdInZone(timeZone: string | null): string {
+    const formatted = formatInZone(new Date(), timeZone);
+    return formatted !== "-" ? formatted.slice(0, 10) : nowUtcSql().slice(0, 10);
+}
+
+function ymdToCalendarDate(ymd: string): Date {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Date(y, m - 1, d);
+}
+
+function shiftYmd(ymd: string, deltaDays: number): string {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return nowUtcSql(new Date(Date.UTC(y, m - 1, d + deltaDays))).slice(0, 10);
+}
+
 const DATE_PRESETS = [
-    { label: "Today", getValue: () => ({ from: startOfDay(new Date()), to: endOfDay(new Date()) }) },
-    { label: "Last 7 days", getValue: () => ({ from: subDays(startOfDay(new Date()), 7), to: endOfDay(new Date()) }) },
-    { label: "This month", getValue: () => ({ from: startOfMonth(new Date()), to: endOfDay(new Date()) }) },
+    {
+        label: "Today",
+        getValue: (timeZone: string | null) => {
+            const today = getTodayYmdInZone(timeZone);
+            return { from: ymdToCalendarDate(today), to: ymdToCalendarDate(today) };
+        },
+    },
+    {
+        label: "Last 7 days",
+        getValue: (timeZone: string | null) => {
+            const today = getTodayYmdInZone(timeZone);
+            return { from: ymdToCalendarDate(shiftYmd(today, -7)), to: ymdToCalendarDate(today) };
+        },
+    },
+    {
+        label: "This month",
+        getValue: (timeZone: string | null) => {
+            const today = getTodayYmdInZone(timeZone);
+            const firstOfMonth = `${today.slice(0, 7)}-01`;
+            return { from: ymdToCalendarDate(firstOfMonth), to: ymdToCalendarDate(today) };
+        },
+    },
 ];
 
 const STATUS_OPTIONS = [
@@ -35,6 +71,7 @@ export function DocumentTransmittalFilters({
     availableReceivers,
     isLoading = false,
 }: DocumentTransmittalFiltersProps) {
+    const { timeZone } = useTimeZone();
     const {
         stagedSenderId,
         setStagedSenderId,
@@ -100,7 +137,7 @@ export function DocumentTransmittalFilters({
                                 variant="outline"
                                 size="sm"
                                 className="h-7 text-xs"
-                                onClick={() => setStagedDateRange(preset.getValue())}
+                                onClick={() => setStagedDateRange(preset.getValue(timeZone))}
                             >
                                 {preset.label}
                             </Button>
