@@ -4,6 +4,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { authorizeDemandForecastingReport } from "../auth";
 import { buildDemandForecastReport } from "../_report-service";
+import { aiJsonError } from "@/lib/ai";
 import type {
     DemandAICommentaryPayload,
     DemandForecastFilters,
@@ -54,6 +55,7 @@ async function buildExcelBuffer(
         { field: "Historical Period", value: `${report.meta.periodLabel} (${report.meta.dateFrom} to ${report.meta.dateTo})` },
         { field: "Forecast Period", value: report.meta.forecastHorizonLabel },
         { field: "Branch", value: report.meta.branchLabel },
+        { field: "Product Type Scope", value: report.meta.productTypeLabel },
         { field: "Product Scope", value: report.meta.productLabel },
         { field: "Customer Region Scope", value: report.meta.regionLabel },
         { field: "Unit Scope", value: unitTag },
@@ -475,8 +477,9 @@ export async function POST(request: Request) {
             }
         });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to export demand forecasting report.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "export"
+        });
     }
 }

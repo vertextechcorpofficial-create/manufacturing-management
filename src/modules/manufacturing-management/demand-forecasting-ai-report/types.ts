@@ -32,13 +32,16 @@ export type TabKey =
     | "accuracy"
     | "planning";
 
+export type KpiMetricKey = "forecast" | "interval" | "wape" | "bias" | "trend";
+
 export interface DemandForecastFilters {
     cadence: ForecastCadence;
     period: HistoricalPeriodPreset;
     dateFrom: string;
     dateTo: string;
     branchId: string; // "all" or numeric branch id
-    productId: string; // "all" or numeric product id
+    productTypeId: string; // "all" or numeric product type id
+    productId: string; // "all" or numeric parent product id
     regionKey: string; // "all" or location key
     forecastHorizon: ForecastHorizonOption;
     includeUnmappedRegions: boolean;
@@ -58,6 +61,12 @@ export interface FilterBranchOption {
     name: string;
 }
 
+export interface FilterProductTypeOption {
+    id: number;
+    name: string;
+    productCount: number;
+}
+
 export interface FilterProductOption {
     id: number;
     code: string;
@@ -65,6 +74,8 @@ export interface FilterProductOption {
     categoryName: string;
     unitLabel: string;
     inventoryPolicy: InventoryPolicyTag;
+    productTypeId: number | null;
+    productTypeName: string | null;
 }
 
 export interface FilterRegionOption {
@@ -76,6 +87,7 @@ export interface FilterRegionOption {
 
 export interface FilterCatalogPayload {
     branches: FilterBranchOption[];
+    productTypes: FilterProductTypeOption[];
     products: FilterProductOption[];
     regions: FilterRegionOption[];
 }
@@ -157,6 +169,8 @@ export interface ProductRegionMatrixRow {
     orderCount: number;
     evidenceIds: string[];
     totalEvidenceCount: number;
+    evaluatedEvidenceIds: string[];
+    evaluatedEvidenceCount: number;
 }
 
 export interface RegionComparisonItem {
@@ -273,6 +287,7 @@ export interface DemandForecastReportPayload {
         dateFrom: string;
         dateTo: string;
         branchLabel: string;
+        productTypeLabel: string;
         productLabel: string;
         regionLabel: string;
         forecastHorizonLabel: string;

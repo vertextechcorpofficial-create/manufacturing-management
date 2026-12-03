@@ -24,12 +24,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { EvidenceRecord } from "../types";
+import type { EvidenceRecord, KpiMetricKey } from "../types";
+
+export interface EvidenceSummaryStat {
+    label: string;
+    value: string;
+    tone?: "default" | "positive" | "warning" | "negative";
+}
 
 export interface EvidenceModalContext {
+    metricKey?: KpiMetricKey | "custom";
     title: string;
     subtitle: string;
     formulaNote?: string;
+    activeFilters?: string[];
+    summaryStats?: EvidenceSummaryStat[];
     evidenceIds: string[];
     totalEvidenceCount?: number;
 }
@@ -425,7 +434,7 @@ export const EvidenceDrilldownModal: React.FC<EvidenceDrilldownModalProps> = ({
     onClose
 }) => {
     const bodyKey = context
-        ? `${context.title}|${context.evidenceIds.length}|${context.totalEvidenceCount ?? 0}`
+        ? `${context.metricKey ?? "custom"}|${context.title}|${context.evidenceIds.slice(0, 5).join(",")}|${context.evidenceIds.length}|${context.totalEvidenceCount ?? 0}`
         : "empty";
 
     const resolvedCount = context
@@ -452,6 +461,46 @@ export const EvidenceDrilldownModal: React.FC<EvidenceDrilldownModalProps> = ({
                                 : `${resolvedCount} record${resolvedCount === 1 ? "" : "s"}`}
                         </Badge>
                     </div>
+                    {context?.activeFilters && context.activeFilters.length > 0 && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {context.activeFilters.map((filterTag, idx) => (
+                                <Badge
+                                    key={`${filterTag}-${idx}`}
+                                    variant="outline"
+                                    className="text-[10px] font-medium bg-background/70 text-muted-foreground px-2 py-0.5"
+                                >
+                                    {filterTag}
+                                </Badge>
+                            ))}
+                        </div>
+                    )}
+                    {context?.summaryStats && context.summaryStats.length > 0 && (
+                        <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {context.summaryStats.map((stat) => (
+                                <div
+                                    key={stat.label}
+                                    className="rounded-xl border border-border/60 bg-background/80 px-3 py-2"
+                                >
+                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
+                                        {stat.label}
+                                    </div>
+                                    <div
+                                        className={`text-sm font-bold tabular-nums mt-0.5 truncate ${
+                                            stat.tone === "positive"
+                                                ? "text-emerald-600 dark:text-emerald-400"
+                                                : stat.tone === "warning"
+                                                ? "text-amber-600 dark:text-amber-400"
+                                                : stat.tone === "negative"
+                                                ? "text-rose-600 dark:text-rose-400"
+                                                : "text-foreground"
+                                        }`}
+                                    >
+                                        {stat.value}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                     {context?.formulaNote && (
                         <div className="mt-2.5 rounded-xl border border-border/60 bg-background/80 px-3 py-2 text-[11px] font-mono text-muted-foreground">
                             {context.formulaNote}

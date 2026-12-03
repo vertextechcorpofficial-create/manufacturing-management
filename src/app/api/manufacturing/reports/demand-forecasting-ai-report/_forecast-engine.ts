@@ -1,3 +1,4 @@
+import { nowUtcSql } from "@/lib/datetime";
 import type {
     DataSufficiency,
     EvidenceRecord,
@@ -210,7 +211,7 @@ export function dateToBucketMeta(dateStr: string, cadence: ForecastCadence): Buc
         return {
             key: `${year}-W${weekPad}`,
             label: `W${weekPad} · ${monMonth} ${monDay}`,
-            startDate: monday.toISOString().slice(0, 10)
+            startDate: nowUtcSql(monday).slice(0, 10)
         };
     }
 
@@ -240,7 +241,7 @@ export function buildContiguousBuckets(
         const endMonday = getMondayUtc(end);
         let guard = 0;
         while (cursor.getTime() <= endMonday.getTime() && guard < 120) {
-            const meta = dateToBucketMeta(cursor.toISOString().slice(0, 10), "weekly");
+            const meta = dateToBucketMeta(nowUtcSql(cursor).slice(0, 10), "weekly");
             if (!seen.has(meta.key)) {
                 seen.add(meta.key);
                 historical.push(meta);
@@ -253,7 +254,7 @@ export function buildContiguousBuckets(
         const fCursor = new Date(endMonday.getTime());
         for (let i = 1; i <= horizonSteps; i++) {
             fCursor.setUTCDate(fCursor.getUTCDate() + 7);
-            future.push(dateToBucketMeta(fCursor.toISOString().slice(0, 10), "weekly"));
+            future.push(dateToBucketMeta(nowUtcSql(fCursor).slice(0, 10), "weekly"));
         }
         return { historical, future };
     }
@@ -262,7 +263,7 @@ export function buildContiguousBuckets(
     const endMonth = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
     let guard = 0;
     while (cursor.getTime() <= endMonth.getTime() && guard < 60) {
-        const meta = dateToBucketMeta(cursor.toISOString().slice(0, 10), "monthly");
+        const meta = dateToBucketMeta(nowUtcSql(cursor).slice(0, 10), "monthly");
         if (!seen.has(meta.key)) {
             seen.add(meta.key);
             historical.push(meta);
@@ -275,7 +276,7 @@ export function buildContiguousBuckets(
     const fCursor = new Date(endMonth.getTime());
     for (let i = 1; i <= horizonSteps; i++) {
         fCursor.setUTCMonth(fCursor.getUTCMonth() + 1);
-        future.push(dateToBucketMeta(fCursor.toISOString().slice(0, 10), "monthly"));
+        future.push(dateToBucketMeta(nowUtcSql(fCursor).slice(0, 10), "monthly"));
     }
     return { historical, future };
 }
@@ -587,6 +588,7 @@ export function buildForecastAnalytics(params: {
         maintainingQty: number;
         shelfLifeDays: number | null;
         bucketActuals: number[];
+        bucketEvidenceIds: Set<string>[];
         orderIds: Set<number>;
         evidenceIds: Set<string>;
         allEvidenceKeys: Set<string>;
@@ -624,6 +626,7 @@ export function buildForecastAnalytics(params: {
                 maintainingQty: line.maintainingQty,
                 shelfLifeDays: line.shelfLifeDays,
                 bucketActuals: Array.from({ length: historical.length }, () => 0),
+                bucketEvidenceIds: Array.from({ length: historical.length }, () => new Set<string>()),
                 orderIds: new Set<number>(),
                 evidenceIds: new Set<string>(),
                 allEvidenceKeys: new Set<string>()
@@ -636,6 +639,7 @@ export function buildForecastAnalytics(params: {
 
         const evId = `so-${line.orderId}-${line.productId}-${line.rawUnitLabel}-${line.uomMultiplier}`;
         acc.allEvidenceKeys.add(evId);
+        acc.bucketEvidenceIds[bIdx].add(evId);
         globalEvidenceKeys.add(evId);
 
         if (!evidenceRegistry[evId]) {
@@ -759,6 +763,7 @@ export function buildForecastAnalytics(params: {
         let rowEvalActual = 0;
         let rowEvalForecast = 0;
         let rowAbsError = 0;
+        const evaluatedEvidenceSet = new Set<string>();
 
         acc.bucketActuals.forEach((act, idx) => {
             const bt = res.backtestForecasts[idx];
@@ -767,6 +772,8 @@ export function buildForecastAnalytics(params: {
                 rowEvalForecast += bt;
                 const absErr = Math.abs(act - bt);
                 rowAbsError += absErr;
+
+                acc.bucketEvidenceIds[idx].forEach((eid) => evaluatedEvidenceSet.add(eid));
 
                 aggBacktestBucketSum[idx] += bt;
                 aggBacktestBucketHasAny[idx] = true;
@@ -851,7 +858,9 @@ export function buildForecastAnalytics(params: {
             trendDirection: res.trendDirection,
             orderCount: acc.orderIds.size,
             evidenceIds: Array.from(acc.evidenceIds),
-            totalEvidenceCount: acc.allEvidenceKeys.size
+            totalEvidenceCount: acc.allEvidenceKeys.size,
+            evaluatedEvidenceIds: Array.from(evaluatedEvidenceSet).slice(0, 40),
+            evaluatedEvidenceCount: evaluatedEvidenceSet.size
         });
 
         // Region Rollup (exact sum of leaves)
