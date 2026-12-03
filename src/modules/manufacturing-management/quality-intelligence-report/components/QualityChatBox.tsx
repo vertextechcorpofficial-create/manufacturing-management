@@ -1,9 +1,12 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Bot, AlertCircle, Loader2 } from "lucide-react";
+import { Send, Bot, AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import type { QualityReportPayload, ChatMessage } from "../types";
 
 interface QualityChatBoxProps {
@@ -60,18 +63,20 @@ const QUICK_PROMPTS = [
 ];
 
 export const QualityChatBox: React.FC<QualityChatBoxProps> = ({ payload }) => {
+    const { formatDateTime } = useTimeZone();
     const [messages, setMessages] = useState<ChatMessage[]>([
         {
             id: "welcome",
             role: "assistant",
             content:
                 "Hello, I am your **Quality Intelligence AI Copilot**. Ask me anything about your Job Order defect Pareto, First Pass Yield (FPY), scrap causes, or lot genealogy traces.",
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            timestamp: formatDateTime(new Date())
         }
     ]);
     const [inputValue, setInputValue] = useState("");
     const [isSending, setIsSending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     const scrollToBottom = () => {
@@ -82,22 +87,26 @@ export const QualityChatBox: React.FC<QualityChatBoxProps> = ({ payload }) => {
         scrollToBottom();
     }, [messages, isSending]);
 
-    const handleSendMessage = async (textToSend?: string) => {
+    const handleSendMessage = async (textToSend?: string, isRetry: boolean = false) => {
         const text = textToSend || inputValue.trim();
         if (!text || isSending) return;
 
-        const userMsg: ChatMessage = {
-            id: `user-${Date.now()}`,
-            role: "user",
-            content: text,
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        };
+        let updatedMessages = messages;
+        if (!isRetry) {
+            const userMsg: ChatMessage = {
+                id: `user-${Date.now()}`,
+                role: "user",
+                content: text,
+                timestamp: formatDateTime(new Date())
+            };
+            updatedMessages = [...messages, userMsg];
+            setMessages(updatedMessages);
+            setInputValue("");
+        }
 
-        const updatedMessages = [...messages, userMsg];
-        setMessages(updatedMessages);
-        setInputValue("");
         setIsSending(true);
         setError(null);
+        setLastFailedPrompt(null);
 
         try {
             const res = await fetch(
@@ -115,24 +124,35 @@ export const QualityChatBox: React.FC<QualityChatBoxProps> = ({ payload }) => {
                 }
             );
 
-            if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.error || `HTTP ${res.status}`);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data?.error) {
+                throw new Error(sanitizeUserErrorMessage(data?.error ?? data, "ai"));
             }
 
-            const data = await res.json();
+            const rawReply = String(data.reply || data.message?.content || "").trim();
+            if (
+                !rawReply ||
+                rawReply.startsWith('{"error"') ||
+                (rawReply.startsWith("{") &&
+                    (rawReply.includes('"UNAVAILABLE"') || rawReply.includes('"code":503')))
+            ) {
+                throw new Error(sanitizeUserErrorMessage(rawReply || "Empty AI response", "ai"));
+            }
+
             const botMsg: ChatMessage = {
                 id: `bot-${Date.now()}`,
                 role: "assistant",
-                content: data.reply || "No response received.",
-                timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                content: rawReply,
+                timestamp: formatDateTime(new Date()),
                 modelUsed: data.modelUsed
             };
 
             setMessages((prev) => [...prev, botMsg]);
         } catch (err: unknown) {
-            const msg = (err as Error)?.message || "Failed to get AI response.";
+            const msg = sanitizeUserErrorMessage(err, "ai");
             setError(msg);
+            setLastFailedPrompt(text);
+            toast.error(msg);
         } finally {
             setIsSending(false);
         }
@@ -184,9 +204,24 @@ export const QualityChatBox: React.FC<QualityChatBoxProps> = ({ payload }) => {
                 )}
 
                 {error && (
-                    <div className="flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 p-2 bg-rose-500/10 rounded-lg">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                        <span>{error}</span>
+                    <div className="flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-400 p-2.5 bg-rose-500/10 border border-rose-500/25 rounded-xl">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span className="leading-snug">{error}</span>
+                        </div>
+                        {lastFailedPrompt && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={isSending}
+                                onClick={() => void handleSendMessage(lastFailedPrompt, true)}
+                                className="h-7 px-2.5 text-[11px] gap-1 shrink-0 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
+                            >
+                                <RefreshCw className="h-3 w-3" />
+                                Retry
+                            </Button>
+                        )}
                     </div>
                 )}
 

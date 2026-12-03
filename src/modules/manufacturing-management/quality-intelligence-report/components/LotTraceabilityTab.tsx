@@ -88,6 +88,10 @@ export const LotTraceabilityTab: React.FC<LotTraceabilityTabProps> = ({
         });
     }, [filteredRows, sortField, sortDirection]);
 
+    // Counts separating FPY-evaluated batches from excluded rework job orders
+    const reworkRowCount = useMemo(() => rows.filter((r) => r.isRework).length, [rows]);
+    const evaluatedRowCount = rows.length - reworkRowCount;
+
     // Pagination
     const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
     const paginatedRows = useMemo(() => {
@@ -201,18 +205,35 @@ export const LotTraceabilityTab: React.FC<LotTraceabilityTabProps> = ({
                                         </td>
                                     </tr>
                                 ) : (
-                                    paginatedRows.map((row) => (
+                                    paginatedRows.map((row) => {
+                                        const displayDefects = row.defectiveQty ?? row.rejectedQty ?? 0;
+                                        return (
                                         <tr
                                             key={row.jobOrderId}
-                                            className="hover:bg-muted/20 transition-colors h-[48px]"
+                                            className={`hover:bg-muted/20 transition-colors h-[48px] ${
+                                                row.isRework ? "bg-amber-500/[0.04]" : ""
+                                            }`}
                                         >
                                             <td className="py-2 px-3 font-semibold text-foreground">
-                                                {row.jobOrderNo}
+                                                <div>{row.jobOrderNo}</div>
+                                                {row.isRework && (
+                                                    <Badge
+                                                        variant="outline"
+                                                        className="mt-1 text-[9px] font-semibold border-amber-500/40 text-amber-700 dark:text-amber-300 bg-amber-500/10"
+                                                    >
+                                                        Rework · Excluded from FPY
+                                                    </Badge>
+                                                )}
                                             </td>
                                             <td className="py-2 px-3">
                                                 <div className="font-medium text-foreground truncate max-w-[210px]" title={row.productName}>
                                                     {row.productName}
                                                 </div>
+                                                {row.sourceUnitLabel && (
+                                                    <div className="text-[10px] text-blue-600 dark:text-blue-400 truncate max-w-[210px]">
+                                                        Converted from {row.sourceUnitLabel}
+                                                    </div>
+                                                )}
                                                 {row.productCode && (
                                                     <div className="text-[10px] text-muted-foreground truncate max-w-[210px]">
                                                         {row.productCode}
@@ -239,8 +260,8 @@ export const LotTraceabilityTab: React.FC<LotTraceabilityTabProps> = ({
                                                 {row.producedQty !== null ? safeFormatNumber(row.producedQty) : "-"}
                                             </td>
                                             <td className="py-2 px-3 text-right font-semibold text-rose-600 dark:text-rose-400">
-                                                {row.rejectedQty !== null && row.rejectedQty > 0
-                                                    ? safeFormatNumber(row.rejectedQty)
+                                                {displayDefects > 0
+                                                    ? safeFormatNumber(displayDefects)
                                                     : "0"}
                                             </td>
                                             <td className="py-2 px-3 text-center">
@@ -295,7 +316,8 @@ export const LotTraceabilityTab: React.FC<LotTraceabilityTabProps> = ({
                                                 </Button>
                                             </td>
                                         </tr>
-                                    ))
+                                        );
+                                    })
                                 )}
                             </tbody>
                         </table>
@@ -307,6 +329,11 @@ export const LotTraceabilityTab: React.FC<LotTraceabilityTabProps> = ({
                             Showing <strong>{sortedRows.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}</strong> to{" "}
                             <strong>{Math.min(currentPage * pageSize, sortedRows.length)}</strong> of{" "}
                             <strong>{sortedRows.length}</strong> batches
+                            {reworkRowCount > 0 && (
+                                <span className="ml-1.5 text-amber-700 dark:text-amber-400">
+                                    ({evaluatedRowCount} FPY-evaluated · {reworkRowCount} rework excluded from FPY)
+                                </span>
+                            )}
                         </div>
                         <div className="flex items-center gap-3">
                             <div className="flex items-center gap-1.5">
