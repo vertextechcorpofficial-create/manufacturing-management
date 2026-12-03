@@ -22,18 +22,14 @@ import { SearchableUomSelect } from "./components/SearchableUomSelect";
 import { SearchableStatusSelect } from "./components/SearchableStatusSelect";
 import { resolveProductClassification } from "./services/lot-tracking.service";
 import { Batch, Lot, Branch } from "./types";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { isCalendarDayExpired } from "./utils/fefoEngine";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-
-function isBatchExpired(expirationDate?: string | null): boolean {
-    if (!expirationDate) return false;
-    const expTime = new Date(expirationDate).getTime();
-    return !isNaN(expTime) && expTime < Date.now();
-}
-
 export default function LotManagementModule() {
+    const { timeZone } = useTimeZone();
     const [mounted, setMounted] = useState(false);
 
     useEffect(() => {
@@ -301,7 +297,7 @@ export default function LotManagementModule() {
                 const isGood = selectedStatusFilter === "GOOD";
 
                 if (isNeg && q >= 0) return false;
-                if (isExp && qa !== "EXPIRED" && !isBatchExpired(b.expirationDate)) return false;
+                if (isExp && qa !== "EXPIRED" && !isCalendarDayExpired(b.expirationDate, timeZone, true)) return false;
                 if (isQua && qa !== "QUARANTINED") return false;
                 if (isDam && qa !== "DAMAGED") return false;
                 if (isGood && ((qa && qa !== "GOOD") || q <= 0)) return false;
@@ -317,7 +313,7 @@ export default function LotManagementModule() {
             }
             return true;
         });
-    }, [batches, lots, selectedBranchId, selectedProductType, selectedUomId, selectedStatusFilter, selectedProductId, selectedLotIds]);
+    }, [batches, lots, selectedBranchId, selectedProductType, selectedUomId, selectedStatusFilter, selectedProductId, selectedLotIds, timeZone]);
 
     const hasAnyFilterActive =
         selectedBranchId !== "ALL" ||

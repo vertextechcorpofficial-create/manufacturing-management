@@ -1,11 +1,34 @@
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
 import { Batch, Lot, FefoPriorityInfo, FefoAllocationResult, FefoAllocationItem } from "../types";
+
+function toCalendarDay(value: string, timeZone?: string | null): string | null {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const parsed = parseUtc(trimmed);
+    if (!parsed) return null;
+    const formatted = timeZone ? formatInZone(parsed, timeZone) : "-";
+    return formatted !== "-" ? formatted.slice(0, 10) : nowUtcSql(parsed).slice(0, 10);
+}
+
+export function isCalendarDayExpired(
+    expDate?: string | null,
+    timeZone?: string | null,
+    includeToday = false
+): boolean {
+    if (!expDate) return false;
+    const expDay = toCalendarDay(expDate, timeZone);
+    if (!expDay) return false;
+    const todayFormatted = timeZone ? formatInZone(new Date(), timeZone) : "-";
+    const todayDay = todayFormatted !== "-" ? todayFormatted.slice(0, 10) : nowUtcSql().slice(0, 10);
+    return includeToday ? expDay <= todayDay : expDay < todayDay;
+}
 
 /**
  * Checks if a batch is eligible for FEFO stock allocation.
  * Ineligible: CLOSED, INACTIVE, QUARANTINED, DAMAGED, EXPIRED, quantity <= 0, or past expiry date.
  * NOTE: Ineligible batches remain VISIBLE in the UI for operational monitoring, but are excluded from FEFO allocation.
  */
-export function evaluateBatchEligibility(batch: Batch): { isEligible: boolean; exclusionReason?: string } {
+export function evaluateBatchEligibility(batch: Batch, timeZone?: string | null): { isEligible: boolean; exclusionReason?: string } {
     const rawStatus = String(batch.status || "").toUpperCase();
     if (rawStatus === "CLOSED" || rawStatus === "INACTIVE") {
         return { isEligible: false, exclusionReason: rawStatus };
@@ -21,15 +44,11 @@ export function evaluateBatchEligibility(batch: Batch): { isEligible: boolean; e
     }
 
     if (batch.expirationDate) {
-        try {
-            const expDate = new Date(batch.expirationDate);
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            if (!isNaN(expDate.getTime()) && expDate.getTime() < today.getTime()) {
-                return { isEligible: false, exclusionReason: "EXPIRED" };
-            }
-        } catch {
-            // ignore date parse errors
+        const expDay = toCalendarDay(batch.expirationDate, timeZone);
+        const todayFormatted = timeZone ? formatInZone(new Date(), timeZone) : "-";
+        const todayDay = todayFormatted !== "-" ? todayFormatted.slice(0, 10) : nowUtcSql().slice(0, 10);
+        if (expDay && expDay < todayDay) {
+            return { isEligible: false, exclusionReason: "EXPIRED" };
         }
     }
 
@@ -44,15 +63,15 @@ export function evaluateBatchEligibility(batch: Batch): { isEligible: boolean; e
  */
 export function sortBatchesByFefo(batches: Batch[]): Batch[] {
     return [...batches].sort((a, b) => {
-        const timeA = a.expirationDate ? new Date(a.expirationDate).getTime() : Infinity;
-        const timeB = b.expirationDate ? new Date(b.expirationDate).getTime() : Infinity;
+        const timeA = parseUtc(a.expirationDate)?.getTime() ?? Infinity;
+        const timeB = parseUtc(b.expirationDate)?.getTime() ?? Infinity;
 
         if (timeA !== timeB) {
             return timeA - timeB;
         }
 
-        const mfgA = a.manufacturingDate ? new Date(a.manufacturingDate).getTime() : Infinity;
-        const mfgB = b.manufacturingDate ? new Date(b.manufacturingDate).getTime() : Infinity;
+        const mfgA = parseUtc(a.manufacturingDate)?.getTime() ?? Infinity;
+        const mfgB = parseUtc(b.manufacturingDate)?.getTime() ?? Infinity;
         if (mfgA !== mfgB) {
             return mfgA - mfgB;
         }
@@ -162,8 +181,8 @@ export function sortBatchesForDisplay(
         }
 
         // Expiry Date ASC
-        const expA = a.expirationDate ? new Date(a.expirationDate).getTime() : Infinity;
-        const expB = b.expirationDate ? new Date(b.expirationDate).getTime() : Infinity;
+        const expA = parseUtc(a.expirationDate)?.getTime() ?? Infinity;
+        const expB = parseUtc(b.expirationDate)?.getTime() ?? Infinity;
         if (expA !== expB) {
             return expA - expB;
         }
@@ -191,7 +210,7 @@ export function sortLotsByFefoExpiry(
         const evalRes = evaluateBatchEligibility(b);
         if (!evalRes.isEligible) return;
 
-        const expTime = b.expirationDate ? new Date(b.expirationDate).getTime() : Infinity;
+        const expTime = parseUtc(b.expirationDate)?.getTime() ?? Infinity;
         const currentEarliest = lotEarliestExpiry.get(b.lotId) ?? Infinity;
         if (expTime < currentEarliest) {
             lotEarliestExpiry.set(b.lotId, expTime);
@@ -297,11 +316,11 @@ export function groupAndSumLotBatches(lotBatches: Batch[]): Batch[] {
 
         // Sort date groups by earliest expiry / mfg date
         const sortedDateGroups = Array.from(dateGroups.values()).sort((a, b) => {
-            const expA = a[0]?.expirationDate ? new Date(a[0].expirationDate).getTime() : Infinity;
-            const expB = b[0]?.expirationDate ? new Date(b[0].expirationDate).getTime() : Infinity;
+            const expA = parseUtc(a[0]?.expirationDate)?.getTime() ?? Infinity;
+            const expB = parseUtc(b[0]?.expirationDate)?.getTime() ?? Infinity;
             if (expA !== expB) return expA - expB;
-            const mfgA = a[0]?.manufacturingDate ? new Date(a[0].manufacturingDate).getTime() : Infinity;
-            const mfgB = b[0]?.manufacturingDate ? new Date(b[0].manufacturingDate).getTime() : Infinity;
+            const mfgA = parseUtc(a[0]?.manufacturingDate)?.getTime() ?? Infinity;
+            const mfgB = parseUtc(b[0]?.manufacturingDate)?.getTime() ?? Infinity;
             return mfgA - mfgB;
         });
 

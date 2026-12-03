@@ -1,3 +1,5 @@
+import { parseUtc } from "@/lib/datetime";
+
 export interface BatchBalanceSnapshot {
     branchId: number;
     lotId: number;
@@ -32,12 +34,8 @@ function timestamp(value: unknown): number | null {
     const raw = text(value);
     if (!raw) return null;
 
-    const normalized = raw.includes(" ") ? raw.replace(" ", "T") : raw;
-    const withTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
-        ? normalized
-        : `${normalized}+08:00`;
-    const parsed = Date.parse(withTimezone);
-    return Number.isFinite(parsed) ? parsed : null;
+    const parsed = parseUtc(raw);
+    return parsed ? parsed.getTime() : null;
 }
 
 function sameBatch(snapshot: BatchBalanceSnapshot, movement: BatchBalanceMovement): boolean {
