@@ -1,4 +1,5 @@
 import { DIRECTUS_URL, headers as directusHeaders } from "@/app/api/manufacturing/services/core-api.service";
+import { nowUtcSql } from "@/lib/datetime";
 
 const EXPENSE_ACCOUNT_TYPES = new Set([
     "cost of sales",
@@ -385,7 +386,7 @@ export async function createExpenseType(input: ExpenseTypeInput, actorId: number
         description: validateDescription(input.description),
         is_active: true,
         created_by: actorId,
-        created_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T"),
+        created_at: nowUtcSql(),
     });
     return { ...expenseTypeFromRecord(row, new Map([[account.coaId, account]])), chartOfAccount: account };
 }
@@ -418,7 +419,7 @@ export async function updateExpenseType(id: number, input: ExpenseTypeInput, act
             description: validateDescription(input.description),
             is_active: isActive,
             updated_by: actorId,
-            updated_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T"),
+            updated_at: nowUtcSql(),
         }),
     });
     const row = unwrapData<ExpenseTypeRecord>(body);

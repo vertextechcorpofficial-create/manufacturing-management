@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { differenceInDays } from "date-fns";
 import { twMerge } from "tailwind-merge";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -25,27 +26,13 @@ export function formatPHP(amount: number | string | undefined | null): string {
  */
 export function formatDateTimeForDB(dateInput: Date | string | null | undefined): string {
   if (!dateInput) {
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return nowUtcSql();
   }
-  if (typeof dateInput === "string") {
-    const trimmed = dateInput.trim();
-    if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/.test(trimmed)) return trimmed;
-    const normalized = trimmed.includes(" ") && !trimmed.includes("T") ? trimmed.replace(" ", "T") : trimmed;
-    const d = new Date(normalized);
-    if (!isNaN(d.getTime())) {
-      const pad = (n: number) => String(n).padStart(2, "0");
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    }
+  const parsed = dateInput instanceof Date ? dateInput : parseUtc(dateInput);
+  if (parsed && !isNaN(parsed.getTime())) {
+    return nowUtcSql(parsed);
   }
-  if (dateInput instanceof Date && !isNaN(dateInput.getTime())) {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${dateInput.getFullYear()}-${pad(dateInput.getMonth() + 1)}-${pad(dateInput.getDate())} ${pad(dateInput.getHours())}:${pad(dateInput.getMinutes())}:${pad(dateInput.getSeconds())}`;
-  }
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return nowUtcSql();
 }
 
 /**

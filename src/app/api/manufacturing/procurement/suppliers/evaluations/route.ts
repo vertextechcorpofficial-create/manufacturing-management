@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 import { z } from "zod";
 import {
     PURCHASE_ORDER_MODULE_PATHS,
@@ -105,12 +106,16 @@ export async function POST(request: Request) {
         }
 
         const score = calculateSupplierEvaluationScore(parsed.data);
+        const evaluatedAt = nowUtcSql();
+        if (!evaluatedAt) {
+            return NextResponse.json({ error: "Failed to generate UTC timestamp." }, { status: 500 });
+        }
         const response = await procurementDirectusFetch("/items/supplier_evaluations", {
             method: "POST",
             body: JSON.stringify({
                 ...parsed.data,
                 ...score,
-                evaluated_at: new Date().toISOString()
+                evaluated_at: evaluatedAt
             })
         });
         const data = await directusData(response, "Failed to save supplier evaluation");

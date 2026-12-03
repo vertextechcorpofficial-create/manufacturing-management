@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { getISOStringInConfiguredTimezone } from "@/app/api/manufacturing/services/core-api.service";
+import { nowUtcSql } from "@/lib/datetime";
 import { COOKIE_NAME } from "@/lib/auth-utils";
 
 function asPositiveUserId(value: unknown): number | null {
@@ -71,8 +71,11 @@ export async function getUserIdFromToken(): Promise<number | null> {
 }
 
 export async function getManilaTimeString(): Promise<string> {
-    const isoStr = await getISOStringInConfiguredTimezone();
-    return isoStr.slice(0, 23);
+    const utc = nowUtcSql();
+    if (!utc) {
+        throw new Error("Failed to generate UTC timestamp.");
+    }
+    return utc;
 }
 
 

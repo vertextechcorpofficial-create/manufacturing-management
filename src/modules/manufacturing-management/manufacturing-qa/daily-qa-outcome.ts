@@ -1,3 +1,5 @@
+import { parseUtc } from "@/lib/datetime";
+
 export type DailyQAOutcomeStatus = "Pending" | "Passed" | "QA Hold";
 
 export interface DailyQAOutcome {
@@ -75,8 +77,7 @@ function auditRouteId(audit: DailyQAAudit): number {
 }
 
 function auditTimestamp(audit: DailyQAAudit): number {
-    const parsed = Date.parse(String(auditValue(audit, "inspected_at", "inspectedAt") ?? ""));
-    return Number.isFinite(parsed) ? parsed : 0;
+    return parseUtc(auditValue(audit, "inspected_at", "inspectedAt"))?.getTime() ?? 0;
 }
 
 function auditId(audit: DailyQAAudit): number {
