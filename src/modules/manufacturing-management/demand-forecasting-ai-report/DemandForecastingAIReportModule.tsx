@@ -52,7 +52,6 @@ const INITIAL_FILTERS: DemandForecastFilters = {
     dateFrom: "",
     dateTo: "",
     branchId: "all",
-    productTypeId: "all",
     productId: "all",
     regionKey: "all",
     forecastHorizon: "6m",
@@ -79,7 +78,6 @@ export default function DemandForecastingAIReportModule() {
 
     const [catalog, setCatalog] = useState<FilterCatalogPayload>({
         branches: [],
-        productTypes: [],
         products: [],
         regions: []
     });
@@ -122,7 +120,6 @@ export default function DemandForecastingAIReportModule() {
                 const data = (await res.json()) as FilterCatalogPayload;
                 setCatalog({
                     branches: Array.isArray(data.branches) ? data.branches : [],
-                    productTypes: Array.isArray(data.productTypes) ? data.productTypes : [],
                     products: Array.isArray(data.products) ? data.products : [],
                     regions: Array.isArray(data.regions) ? data.regions : []
                 });
@@ -153,7 +150,6 @@ export default function DemandForecastingAIReportModule() {
                     dateFrom: appliedFilters.dateFrom,
                     dateTo: appliedFilters.dateTo,
                     branchId: appliedFilters.branchId,
-                    productTypeId: appliedFilters.productTypeId,
                     productId: appliedFilters.productId,
                     regionKey: appliedFilters.regionKey,
                     forecastHorizon: appliedFilters.forecastHorizon,
@@ -396,7 +392,6 @@ export default function DemandForecastingAIReportModule() {
                 payload.meta.periodLabel,
                 payload.meta.forecastHorizonLabel,
                 payload.meta.branchLabel,
-                payload.meta.productTypeLabel,
                 payload.meta.productLabel,
                 payload.meta.regionLabel
             ].filter(Boolean);

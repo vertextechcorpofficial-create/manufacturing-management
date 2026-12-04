@@ -88,42 +88,20 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         ];
     }, [catalog.branches]);
 
-    const productTypeOptions: ComboboxOption[] = useMemo(
-        () => [
-            {
-                value: "all",
-                label: "All Product Types",
-                sublabel: `${catalog.productTypes.length} product type${catalog.productTypes.length === 1 ? "" : "s"}`
-            },
-            ...catalog.productTypes.map((pt) => ({
-                value: String(pt.id),
-                label: pt.name,
-                sublabel: `${pt.productCount} parent SKU${pt.productCount === 1 ? "" : "s"}`
-            }))
-        ],
-        [catalog.productTypes]
-    );
-
-    const filteredCatalogProducts = useMemo(() => {
-        if (draftFilters.productTypeId === "all") return catalog.products;
-        const targetTypeId = Number(draftFilters.productTypeId);
-        return catalog.products.filter((p) => p.productTypeId === targetTypeId);
-    }, [catalog.products, draftFilters.productTypeId]);
-
     const productOptions: ComboboxOption[] = useMemo(
         () => [
             {
                 value: "all",
                 label: "All Products",
-                sublabel: `${filteredCatalogProducts.length} parent SKU${filteredCatalogProducts.length === 1 ? "" : "s"}`
+                sublabel: `${catalog.products.length} finished good${catalog.products.length === 1 ? "" : "s"}`
             },
-            ...filteredCatalogProducts.map((p) => ({
+            ...catalog.products.map((p) => ({
                 value: String(p.id),
                 label: p.name,
                 sublabel: `${p.code} · ${p.categoryName}`
             }))
         ],
-        [filteredCatalogProducts]
+        [catalog.products]
     );
 
     const regionOptions: ComboboxOption[] = useMemo(
@@ -162,37 +140,16 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         draftFilters.dateFrom !== appliedFilters.dateFrom ||
         draftFilters.dateTo !== appliedFilters.dateTo ||
         draftFilters.branchId !== appliedFilters.branchId ||
-        draftFilters.productTypeId !== appliedFilters.productTypeId ||
         draftFilters.productId !== appliedFilters.productId ||
         draftFilters.regionKey !== appliedFilters.regionKey ||
         draftFilters.forecastHorizon !== appliedFilters.forecastHorizon;
 
     const isNonDefault =
         appliedFilters.branchId !== "all" ||
-        appliedFilters.productTypeId !== "all" ||
         appliedFilters.productId !== "all" ||
         appliedFilters.regionKey !== "all" ||
         appliedFilters.period !==
             (appliedFilters.cadence === "weekly" ? "last12Weeks" : "last6Months");
-
-    const handleProductTypeChange = (nextTypeId: string) => {
-        if (nextTypeId === "all") {
-            onDraftChange({ productTypeId: "all" });
-            return;
-        }
-        const numericTypeId = Number(nextTypeId);
-        const currentProductStillValid =
-            draftFilters.productId === "all" ||
-            catalog.products.some(
-                (p) =>
-                    String(p.id) === draftFilters.productId &&
-                    p.productTypeId === numericTypeId
-            );
-        onDraftChange({
-            productTypeId: nextTypeId,
-            productId: currentProductStillValid ? draftFilters.productId : "all"
-        });
-    };
 
     return (
         <div className="rounded-2xl border border-border/60 bg-card/75 backdrop-blur-md shadow-sm p-3.5 space-y-3">
@@ -278,8 +235,8 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
                 </div>
             </div>
 
-            {/* Row 2: Searchable Combobox Filters (Period → Forecast Period → Branch → Product Type → Product → Customer Region) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[1fr_1fr_1.05fr_1.05fr_1.5fr_1.15fr_auto] gap-2.5 items-end">
+            {/* Row 2: Searchable Combobox Filters (Period → Forecast Period → Branch → Product → Customer Region) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[1fr_1fr_1.1fr_1.6fr_1.2fr_auto] gap-2.5 items-end">
                 <div className="space-y-1">
                     <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                         Period
@@ -318,20 +275,6 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
                         options={branchOptions}
                         placeholder="Select branch"
                         searchPlaceholder="Search branch..."
-                        disabled={catalogLoading}
-                    />
-                </div>
-
-                <div className="space-y-1">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                        Product Type
-                    </label>
-                    <FilterCombobox
-                        value={draftFilters.productTypeId}
-                        onValueChange={handleProductTypeChange}
-                        options={productTypeOptions}
-                        placeholder="Product type"
-                        searchPlaceholder="Search product type..."
                         disabled={catalogLoading}
                     />
                 </div>

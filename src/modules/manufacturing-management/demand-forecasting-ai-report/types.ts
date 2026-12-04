@@ -40,7 +40,6 @@ export interface DemandForecastFilters {
     dateFrom: string;
     dateTo: string;
     branchId: string; // "all" or numeric branch id
-    productTypeId: string; // "all" or numeric product type id
     productId: string; // "all" or numeric parent product id
     regionKey: string; // "all" or location key
     forecastHorizon: ForecastHorizonOption;
@@ -61,12 +60,6 @@ export interface FilterBranchOption {
     name: string;
 }
 
-export interface FilterProductTypeOption {
-    id: number;
-    name: string;
-    productCount: number;
-}
-
 export interface FilterProductOption {
     id: number;
     code: string;
@@ -74,8 +67,6 @@ export interface FilterProductOption {
     categoryName: string;
     unitLabel: string;
     inventoryPolicy: InventoryPolicyTag;
-    productTypeId: number | null;
-    productTypeName: string | null;
 }
 
 export interface FilterRegionOption {
@@ -87,7 +78,6 @@ export interface FilterRegionOption {
 
 export interface FilterCatalogPayload {
     branches: FilterBranchOption[];
-    productTypes: FilterProductTypeOption[];
     products: FilterProductOption[];
     regions: FilterRegionOption[];
 }
@@ -287,7 +277,6 @@ export interface DemandForecastReportPayload {
         dateFrom: string;
         dateTo: string;
         branchLabel: string;
-        productTypeLabel: string;
         productLabel: string;
         regionLabel: string;
         forecastHorizonLabel: string;

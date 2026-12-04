@@ -31,16 +31,20 @@ export interface NormalizedDemandLine {
     productCode: string;
     productName: string;
     categoryName: string;
-    unitLabel: string; // Base unit label (e.g., PCS)
+    unitLabel: string; // Family highest UOM label (e.g., CASE)
     inventoryPolicy: InventoryPolicyTag;
-    orderedQuantity: number; // Normalized to base units (rawOrderedQuantity * uomMultiplier)
-    servedQuantity: number; // Normalized to base units
+    orderedQuantity: number; // Normalized to family highest UOM (rawOrderedQuantity * uomMultiplier)
+    servedQuantity: number; // Normalized to family highest UOM
     rawOrderedQuantity: number;
     rawUnitLabel: string;
     uomMultiplier: number;
     manufacturingLeadDays: number;
     maintainingQty: number;
     shelfLifeDays: number | null;
+}
+
+function roundQty(val: number): number {
+    return Number.isFinite(val) ? Number(val.toFixed(2)) : 0;
 }
 
 export interface ProductSupplyContext {
@@ -466,7 +470,7 @@ export function runWalkForwardHoltForecast(
     // Expanding-window out-of-sample walk-forward evaluation: fit strictly on [0..t-1], predict t
     for (let t = 1; t < m; t++) {
         const prefixFit = fitHoltOnPrefix(activeSlice.slice(0, t));
-        const pred = Math.round(prefixFit.oneStepNext);
+        const pred = roundQty(prefixFit.oneStepNext);
         backtestForecasts[firstActiveIdx + t] = pred;
         outOfSampleResiduals.push(activeSlice[t] - pred);
     }
@@ -477,7 +481,7 @@ export function runWalkForwardHoltForecast(
     let phiSum = 0;
     for (let h = 1; h <= horizonSteps; h++) {
         phiSum += Math.pow(fullFit.phi, h);
-        futureForecasts.push(Math.max(0, Math.round(fullFit.level + phiSum * fullFit.trend)));
+        futureForecasts.push(Math.max(0, roundQty(fullFit.level + phiSum * fullFit.trend)));
     }
 
     // Calibrate active bucket demand dispersion
@@ -644,12 +648,14 @@ export function buildForecastAnalytics(params: {
 
         if (!evidenceRegistry[evId]) {
             const hasUnitConversion =
-                line.uomMultiplier > 1 && line.rawUnitLabel !== line.unitLabel;
+                Math.abs(line.uomMultiplier - 1) > 1e-6 && line.rawUnitLabel !== line.unitLabel;
             const qtyLabel = hasUnitConversion
-                ? `${line.rawOrderedQuantity.toLocaleString()} ${line.rawUnitLabel} → ${line.orderedQuantity.toLocaleString()} ${line.unitLabel}`
-                : `${line.orderedQuantity.toLocaleString()} ${line.unitLabel} ordered`;
+                ? `${roundQty(line.rawOrderedQuantity).toLocaleString()} ${line.rawUnitLabel} → ${roundQty(line.orderedQuantity).toLocaleString()} ${line.unitLabel}`
+                : `${roundQty(line.orderedQuantity).toLocaleString()} ${line.unitLabel} ordered`;
             const convNote = hasUnitConversion
-                ? `1 ${line.rawUnitLabel} = ${line.uomMultiplier.toLocaleString()} ${line.unitLabel} · `
+                ? line.uomMultiplier < 1
+                    ? `1 ${line.unitLabel} = ${roundQty(1 / line.uomMultiplier).toLocaleString()} ${line.rawUnitLabel} · `
+                    : `1 ${line.rawUnitLabel} = ${roundQty(line.uomMultiplier).toLocaleString()} ${line.unitLabel} · `
                 : "";
             evidenceRegistry[evId] = {
                 id: evId,
@@ -660,7 +666,7 @@ export function buildForecastAnalytics(params: {
                 date: line.orderDate,
                 quantityLabel: qtyLabel,
                 status: line.orderStatus,
-                meta: `${convNote}Served: ${line.servedQuantity.toLocaleString()} ${line.unitLabel}`
+                meta: `${convNote}Served: ${roundQty(line.servedQuantity).toLocaleString()} ${line.unitLabel}`
             };
         }
         if (acc.evidenceIds.size < 40) {
@@ -758,7 +764,7 @@ export function buildForecastAnalytics(params: {
     for (const [rowKey, acc] of leafMap.entries()) {
         const pooledCV = productPooledCVMap.get(acc.productId) ?? null;
         const res = runWalkForwardHoltForecast(acc.bucketActuals, horizonSteps, pooledCV);
-        const rowActual = Math.round(acc.bucketActuals.reduce((a, b) => a + b, 0));
+        const rowActual = roundQty(acc.bucketActuals.reduce((a, b) => a + b, 0));
 
         let rowEvalActual = 0;
         let rowEvalForecast = 0;
@@ -795,7 +801,7 @@ export function buildForecastAnalytics(params: {
                     aggFutureBucketVar[idx] += res.residualStd * res.residualStd * h;
                 }
             });
-            rowFc = fcSum;
+            rowFc = roundQty(fcSum);
         }
 
         // Compute aggregate horizon prediction interval BEFORE clamping to 0 (prevents inflated lower floor)
@@ -812,12 +818,12 @@ export function buildForecastAnalytics(params: {
             totalHorizonVar += leafHorizonVar;
             hasAnyHorizonUncertainty = true;
 
-            l80 = Math.max(0, Math.round(rowFc - 1.2816 * leafHorizonSigma));
-            u80 = Math.round(rowFc + 1.2816 * leafHorizonSigma);
-            l90 = Math.max(0, Math.round(rowFc - 1.6449 * leafHorizonSigma));
-            u90 = Math.round(rowFc + 1.6449 * leafHorizonSigma);
-            l95 = Math.max(0, Math.round(rowFc - 1.96 * leafHorizonSigma));
-            u95 = Math.round(rowFc + 1.96 * leafHorizonSigma);
+            l80 = Math.max(0, roundQty(rowFc - 1.2816 * leafHorizonSigma));
+            u80 = roundQty(rowFc + 1.2816 * leafHorizonSigma);
+            l90 = Math.max(0, roundQty(rowFc - 1.6449 * leafHorizonSigma));
+            u90 = roundQty(rowFc + 1.6449 * leafHorizonSigma);
+            l95 = Math.max(0, roundQty(rowFc - 1.96 * leafHorizonSigma));
+            u95 = roundQty(rowFc + 1.96 * leafHorizonSigma);
         }
 
         const rowWape =
@@ -842,8 +848,8 @@ export function buildForecastAnalytics(params: {
             regionLabel: acc.regionLabel,
             regionSource: acc.regionSource,
             historicalActualUnits: rowActual,
-            evaluatedActualUnits: Math.round(rowEvalActual),
-            backtestForecastUnits: Math.round(rowEvalForecast),
+            evaluatedActualUnits: roundQty(rowEvalActual),
+            backtestForecastUnits: roundQty(rowEvalForecast),
             forecastUnits: rowFc,
             piLower80: l80,
             piUpper80: u80,
@@ -851,7 +857,7 @@ export function buildForecastAnalytics(params: {
             piUpper90: u90,
             piLower95: l95,
             piUpper95: u95,
-            absErrorUnits: Math.round(rowAbsError),
+            absErrorUnits: roundQty(rowAbsError),
             wapePct: rowWape,
             biasPct: rowBias,
             trendPct: res.trendPct,
@@ -944,17 +950,17 @@ export function buildForecastAnalytics(params: {
     let evaluatedBacktestPeriods = 0;
 
     historical.forEach((b, idx) => {
-        const actual = Math.round(totalBucketActuals[idx]);
+        const actual = roundQty(totalBucketActuals[idx]);
         const hasBt = aggBacktestBucketHasAny[idx];
-        const btForecast = hasBt ? Math.round(aggBacktestBucketSum[idx]) : null;
-        const bucketEvalActual = Math.round(aggBacktestEvalActualBucketSum[idx]);
+        const btForecast = hasBt ? roundQty(aggBacktestBucketSum[idx]) : null;
+        const bucketEvalActual = roundQty(aggBacktestEvalActualBucketSum[idx]);
         let absError: number | null = null;
         let wapePct: number | null = null;
         let biasPct: number | null = null;
 
         if (btForecast !== null) {
             // Reconcile bucket-level error consistently using aggregate backtest vs evaluated actual
-            absError = Math.abs(bucketEvalActual - btForecast);
+            absError = roundQty(Math.abs(bucketEvalActual - btForecast));
             evalActualSum += bucketEvalActual;
             evalForecastSum += btForecast;
             evalAbsErrorSum += absError;
@@ -991,30 +997,30 @@ export function buildForecastAnalytics(params: {
     let totalForecastUnits = 0;
     let hasAnyFutureForecast = false;
     future.forEach((b, idx) => {
-        const fc = Math.round(aggFutureBucketForecast[idx]);
+        const fc = roundQty(aggFutureBucketForecast[idx]);
         if (fc > 0) hasAnyFutureForecast = true;
         const stepSigma = hasAnyHorizonUncertainty ? Math.sqrt(aggFutureBucketVar[idx]) : 0;
 
         const piLower80 =
             hasAnyHorizonUncertainty && fc > 0
-                ? Math.max(0, Math.round(fc - 1.2816 * stepSigma))
+                ? Math.max(0, roundQty(fc - 1.2816 * stepSigma))
                 : null;
         const piUpper80 =
-            hasAnyHorizonUncertainty && fc > 0 ? Math.round(fc + 1.2816 * stepSigma) : null;
+            hasAnyHorizonUncertainty && fc > 0 ? roundQty(fc + 1.2816 * stepSigma) : null;
         const piLower90 =
             hasAnyHorizonUncertainty && fc > 0
-                ? Math.max(0, Math.round(fc - 1.6449 * stepSigma))
+                ? Math.max(0, roundQty(fc - 1.6449 * stepSigma))
                 : null;
         const piUpper90 =
-            hasAnyHorizonUncertainty && fc > 0 ? Math.round(fc + 1.6449 * stepSigma) : null;
+            hasAnyHorizonUncertainty && fc > 0 ? roundQty(fc + 1.6449 * stepSigma) : null;
         const piLower95 =
             hasAnyHorizonUncertainty && fc > 0
-                ? Math.max(0, Math.round(fc - 1.96 * stepSigma))
+                ? Math.max(0, roundQty(fc - 1.96 * stepSigma))
                 : null;
         const piUpper95 =
-            hasAnyHorizonUncertainty && fc > 0 ? Math.round(fc + 1.96 * stepSigma) : null;
+            hasAnyHorizonUncertainty && fc > 0 ? roundQty(fc + 1.96 * stepSigma) : null;
 
-        totalForecastUnits += fc;
+        totalForecastUnits = roundQty(totalForecastUnits + fc);
 
         timeSeries.push({
             bucketKey: b.key,
@@ -1036,7 +1042,7 @@ export function buildForecastAnalytics(params: {
         });
     });
 
-    const historicalActualTotal = Math.round(totalBucketActuals.reduce((a, b) => a + b, 0));
+    const historicalActualTotal = roundQty(totalBucketActuals.reduce((a, b) => a + b, 0));
     const historicalPeriodsWithData = totalBucketActuals.filter((v) => v > 0).length;
     const totalHorizonSigma = hasAnyHorizonUncertainty ? Math.sqrt(totalHorizonVar) : 0;
     const hasAnyValidForecast = matrixRows.some((r) => r.forecastUnits !== null);
@@ -1064,32 +1070,32 @@ export function buildForecastAnalytics(params: {
     const kpis: KpiSummaryMetrics = {
         forecastUnits: hasAnyValidForecast ? totalForecastUnits : null,
         historicalActualUnits: historicalActualTotal,
-        evaluatedActualUnits: Math.round(evalActualSum),
-        backtestForecastUnits: Math.round(evalForecastSum),
-        sumAbsoluteErrorUnits: Math.round(evalAbsErrorSum),
+        evaluatedActualUnits: roundQty(evalActualSum),
+        backtestForecastUnits: roundQty(evalForecastSum),
+        sumAbsoluteErrorUnits: roundQty(evalAbsErrorSum),
         piLower80:
             hasAnyValidForecast && hasAnyHorizonUncertainty
-                ? Math.max(0, Math.round(totalForecastUnits - 1.2816 * totalHorizonSigma))
+                ? Math.max(0, roundQty(totalForecastUnits - 1.2816 * totalHorizonSigma))
                 : null,
         piUpper80:
             hasAnyValidForecast && hasAnyHorizonUncertainty
-                ? Math.round(totalForecastUnits + 1.2816 * totalHorizonSigma)
+                ? roundQty(totalForecastUnits + 1.2816 * totalHorizonSigma)
                 : null,
         piLower90:
             hasAnyValidForecast && hasAnyHorizonUncertainty
-                ? Math.max(0, Math.round(totalForecastUnits - 1.6449 * totalHorizonSigma))
+                ? Math.max(0, roundQty(totalForecastUnits - 1.6449 * totalHorizonSigma))
                 : null,
         piUpper90:
             hasAnyValidForecast && hasAnyHorizonUncertainty
-                ? Math.round(totalForecastUnits + 1.6449 * totalHorizonSigma)
+                ? roundQty(totalForecastUnits + 1.6449 * totalHorizonSigma)
                 : null,
         piLower95:
             hasAnyValidForecast && hasAnyHorizonUncertainty
-                ? Math.max(0, Math.round(totalForecastUnits - 1.96 * totalHorizonSigma))
+                ? Math.max(0, roundQty(totalForecastUnits - 1.96 * totalHorizonSigma))
                 : null,
         piUpper95:
             hasAnyValidForecast && hasAnyHorizonUncertainty
-                ? Math.round(totalForecastUnits + 1.96 * totalHorizonSigma)
+                ? roundQty(totalForecastUnits + 1.96 * totalHorizonSigma)
                 : null,
         wapePct: overallWapePct,
         biasPct: overallBiasPct,
