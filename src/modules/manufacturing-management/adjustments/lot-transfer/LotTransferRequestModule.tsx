@@ -80,6 +80,7 @@ import {
   type LotTransferLotStats,
   type LotProductWithBatches,
 } from "./services/lot-tracking.service";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import type { BranchOption, LotTransfer, LotTransferDetail, LotTransferFormLine, LotTransferFormValues, LotTransferStatus, ProductTypeOption } from "./types";
 
 function formatNumberTruncated(val: number | string | null | undefined, maxDecimals = 4): string {
@@ -123,6 +124,7 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
   transferId,
   initialCreating = false,
 }) => {
+  const { formatDateTime } = useTimeZone();
   // View state: 'list' | 'create' | 'view'
   const [viewState, setViewState] = useState<"list" | "create" | "view">(
     initialCreating ? "create" : transferId ? "view" : "list"
@@ -253,11 +255,24 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
     (dateStr?: string | null): boolean => {
       if (datePreset === "ALL") return true;
       if (!dateStr) return false;
-      const d = String(dateStr).slice(0, 10);
+      const trimmed = String(dateStr).trim();
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+        ? trimmed
+        : (() => {
+            const formatted = formatDateTime(trimmed);
+            return formatted !== "-" ? formatted.slice(0, 10) : "";
+          })();
       if (!d || d.length < 10) return false;
 
-      const now = new Date();
-      const todayStr = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Manila" });
+      if (datePreset === "CUSTOM") {
+        if (dateFrom && d < dateFrom) return false;
+        if (dateTo && d > dateTo) return false;
+        return true;
+      }
+
+      const todayFmt = formatDateTime(new Date());
+      if (todayFmt === "-") return false;
+      const todayStr = todayFmt.slice(0, 10);
 
       if (datePreset === "TODAY") {
         return d === todayStr;
@@ -265,15 +280,15 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
 
       if (datePreset === "THIS_WEEK") {
         const parts = todayStr.split("-").map(Number);
-        const curr = new Date(parts[0], parts[1] - 1, parts[2]);
-        const day = curr.getDay();
+        const curr = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+        const day = curr.getUTCDay();
         const diffToMon = (day === 0 ? -6 : 1) - day;
-        const monday = new Date(curr);
-        monday.setDate(curr.getDate() + diffToMon);
-        const sunday = new Date(monday);
-        sunday.setDate(monday.getDate() + 6);
-        const monStr = monday.toLocaleDateString("sv-SE");
-        const sunStr = sunday.toLocaleDateString("sv-SE");
+        const monday = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + diffToMon));
+        const sunday = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + diffToMon + 6));
+        const toYmd = (dt: Date) =>
+          `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        const monStr = toYmd(monday);
+        const sunStr = toYmd(sunday);
         return d >= monStr && d <= sunStr;
       }
 
@@ -282,15 +297,9 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
         return d.startsWith(monthPrefix);
       }
 
-      if (datePreset === "CUSTOM") {
-        if (dateFrom && d < dateFrom) return false;
-        if (dateTo && d > dateTo) return false;
-        return true;
-      }
-
       return true;
     },
-    [datePreset, dateFrom, dateTo]
+    [datePreset, dateFrom, dateTo, formatDateTime]
   );
 
   const filteredTransfers = useMemo(() => {
@@ -390,7 +399,7 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
   const [sourceLotId, setSourceLotId] = useState<number | null>(null);
   const [targetLotId, setTargetLotId] = useState<number | null>(null);
   const [transferDate, setTransferDate] = useState<string>(
-    new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Manila" })
+    () => formatDateTime(new Date()).slice(0, 10)
   );
   const [reason, setReason] = useState<string>("");
   const [lines, setLines] = useState<LotTransferFormLine[]>([]);
@@ -727,7 +736,7 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
     setFormProductTypeId(null);
     setSourceLotId(null);
     setTargetLotId(null);
-    setTransferDate(new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Manila" }));
+    setTransferDate(formatDateTime(new Date()).slice(0, 10));
     setReason("");
     setLines([]);
   };
@@ -806,7 +815,18 @@ export const LotTransferRequestModule: React.FC<LotTransferRequestModuleProps> =
       setEditingTransferId(full.id);
       setEditingRequestNo(full.requestNo || transfer.requestNo || null);
       setFormBranchId(full.branchId);
-      setTransferDate(full.transferDate ? full.transferDate.slice(0, 10) : new Date().toISOString().slice(0, 10));
+      const fallbackTodayFmt = formatDateTime(new Date());
+      const fallbackToday = fallbackTodayFmt !== "-" ? fallbackTodayFmt.slice(0, 10) : "";
+      const rawTransferDate = full.transferDate ? full.transferDate.trim() : "";
+      const resolvedTransferDate = rawTransferDate
+        ? (/^\d{4}-\d{2}-\d{2}$/.test(rawTransferDate)
+            ? rawTransferDate
+            : (() => {
+                const formatted = formatDateTime(rawTransferDate);
+                return formatted !== "-" ? formatted.slice(0, 10) : fallbackToday;
+              })())
+        : fallbackToday;
+      setTransferDate(resolvedTransferDate);
       setSourceLotId(full.sourceLotId);
       setTargetLotId(full.targetLotId);
       setReason(full.reason || "");

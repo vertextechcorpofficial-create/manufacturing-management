@@ -1,29 +1,27 @@
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
+
 /**
  * Date formatting utilities for Dispatch Plan module
  * Formats dates to standard 24h format: "YYYY-MM-DD HH:mm" (e.g. 2026-11-19 13:25)
  */
 
-export function formatDateTime24h(value: Date | string | null | undefined): string {
+export function formatDateTime24h(
+  value: Date | string | null | undefined,
+  timeZone?: string | null
+): string {
   if (!value) return "-";
-  const d = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(d.getTime())) {
-    if (typeof value === "string") {
-      const normalized = value.replace("T", " ");
-      const parts = normalized.split(":");
-      if (parts.length >= 2) return `${parts[0]}:${parts[1]}`;
-      return normalized;
-    }
-    return String(value);
+  if (timeZone) {
+    const formatted = formatInZone(value, timeZone);
+    return formatted === "-" ? "-" : formatted.slice(0, 16);
   }
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const yyyy = d.getFullYear();
-  const mm = pad(d.getMonth() + 1);
-  const dd = pad(d.getDate());
-  const hh = pad(d.getHours());
-  const min = pad(d.getMinutes());
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  const d = value instanceof Date ? value : parseUtc(value);
+  if (!d || Number.isNaN(d.getTime())) return "-";
+  return nowUtcSql(d).slice(0, 16);
 }
 
-export function formatDateTime(value: Date | string | null | undefined): string {
-  return formatDateTime24h(value);
+export function formatDateTime(
+  value: Date | string | null | undefined,
+  timeZone?: string | null
+): string {
+  return formatDateTime24h(value, timeZone);
 }

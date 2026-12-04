@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,9 +64,9 @@ export async function GET(request: NextRequest) {
             if (erData?.result === "success" && erData.rates) {
                 secondaryRates = erData.rates;
                 if (erData.time_last_update_utc) {
-                    const parsed = new Date(erData.time_last_update_utc);
-                    if (!isNaN(parsed.getTime())) {
-                        secondaryDate = parsed.toISOString().split("T")[0];
+                    const parsed = parseUtc(erData.time_last_update_utc);
+                    if (parsed) {
+                        secondaryDate = nowUtcSql(parsed).slice(0, 10);
                     }
                 }
             }
@@ -115,7 +116,7 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        let date = secondaryDate || new Date().toISOString().split("T")[0];
+        let date = secondaryDate || nowUtcSql().slice(0, 10);
 
         // Overlay Frankfurter ECB rates so primary source takes precedence for ECB currencies
         if (hasFrankfurter && frankfurterRes) {

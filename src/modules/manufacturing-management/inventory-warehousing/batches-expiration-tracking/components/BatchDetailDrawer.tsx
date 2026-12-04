@@ -20,6 +20,7 @@ import {
 import { Badge } from "@/components/ui/badge";
  
 import { Separator } from "@/components/ui/separator";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { BatchExpirationItem, ExpirationStatus } from "../types";
 
 interface BatchDetailDrawerProps {
@@ -35,21 +36,6 @@ function formatCurrency(amount: number): string {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     }).format(amount);
-}
-
-function formatDate(dateStr: string | null): string {
-    if (!dateStr) return "-";
-    try {
-        const d = new Date(dateStr);
-        if (isNaN(d.getTime())) return "-";
-        return d.toLocaleDateString("en-US", {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-        });
-    } catch {
-        return "-";
-    }
 }
 
 function getStatusBadge(status: ExpirationStatus, daysRemaining: number | null) {
@@ -123,6 +109,7 @@ export default function BatchDetailDrawer({
     open,
     onClose,
 }: BatchDetailDrawerProps) {
+    const { formatDateTime: formatDate } = useTimeZone();
     if (!batch) return null;
 
     const copyBatchNo = () => {

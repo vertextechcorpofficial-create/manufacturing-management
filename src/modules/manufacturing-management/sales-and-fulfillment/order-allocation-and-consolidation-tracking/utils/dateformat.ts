@@ -1,11 +1,14 @@
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
+
 export function formatDateTime(
-  date: string | Date | null | undefined
+  date: string | Date | null | undefined,
+  timeZone?: string | null
 ): string {
-  if (!date) return "";
-
-  const d = new Date(date);
-
-  if (Number.isNaN(d.getTime())) return "";
-
-  return d.toISOString().slice(0, 19).replace("T", " ");
+  if (!date) return "-";
+  if (timeZone) {
+    return formatInZone(date, timeZone);
+  }
+  const d = parseUtc(date);
+  if (!d) return "-";
+  return nowUtcSql(d);
 }

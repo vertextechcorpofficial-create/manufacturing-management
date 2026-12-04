@@ -1,5 +1,6 @@
 // src/app/api/scm/physical-inventory/header/[id]/cancel/route.ts
 import { NextRequest, NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 
 const DIRECTUS_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const DIRECTUS_TOKEN =
@@ -127,7 +128,7 @@ export async function POST(_req: NextRequest, context: RouteContext) {
             {
                 isCancelled: 1,
                 isComitted: 0,
-                cancelled_at: new Date().toISOString(),
+                cancelled_at: nowUtcSql(),
             },
         );
 

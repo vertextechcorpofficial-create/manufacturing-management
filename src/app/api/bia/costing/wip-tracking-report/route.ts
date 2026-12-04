@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import {
     WipJobOrder,
     WipRouteStage,
@@ -1130,7 +1131,7 @@ export async function GET(req: NextRequest) {
                 if (m.staged_quantity > 0 || m.issued_to_wip_quantity > 0) {
                     transactions.push({
                         id: `mat-${m.jo_materials_reservation_id || idx}`,
-                        timestamp: m.wip_started_at || jo.production_started_at || jo.created_at || new Date().toISOString(),
+                        timestamp: m.wip_started_at || jo.production_started_at || jo.created_at || nowUtcSql(),
                         type: m.issued_to_wip_quantity > 0 ? "Raw Material Issue (Floor Feed)" : "Material Staged to Line Buffer",
                         material_name: m.product_name,
                         material_code: m.product_code,

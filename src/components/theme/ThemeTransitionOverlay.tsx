@@ -2,7 +2,107 @@
 
 import * as React from "react"
 import { useTheme } from "next-themes"
-import { motion, AnimatePresence } from "framer-motion"
+import { motion, AnimatePresence, animate } from "framer-motion"
+
+// ─────────────────────────────────────────────
+// Cross-route topbar FLIP morph snapshot store
+// ─────────────────────────────────────────────
+export interface TopbarRectSnapshot {
+    top: number
+    left: number
+    width: number
+    height: number
+    borderRadius: number
+    timestamp: number
+}
+
+let pendingTopbarSnapshot: TopbarRectSnapshot | null = null
+
+export function captureActiveTopbarRect() {
+    if (typeof document === "undefined") return
+    const shell = document.querySelector<HTMLElement>("[data-topbar-shell]")
+    if (!shell) return
+    const rect = shell.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+
+    const radiusAttr = Number(shell.dataset.topbarRadius)
+    const borderRadius = Number.isFinite(radiusAttr)
+        ? radiusAttr
+        : parseFloat(getComputedStyle(shell).borderRadius) || 24
+
+    pendingTopbarSnapshot = {
+        top: rect.top,
+        left: rect.left,
+        width: rect.width,
+        height: rect.height,
+        borderRadius,
+        timestamp: Date.now(),
+    }
+}
+
+export function peekTopbarSnapshot(): TopbarRectSnapshot | null {
+    if (!pendingTopbarSnapshot) return null
+    if (Date.now() - pendingTopbarSnapshot.timestamp > 6000) {
+        pendingTopbarSnapshot = null
+        return null
+    }
+    return pendingTopbarSnapshot
+}
+
+export function clearTopbarSnapshot() {
+    pendingTopbarSnapshot = null
+}
+
+export function morphTopbarFromSnapshot(
+    el: HTMLElement | null,
+    targetRadius: number
+): (() => void) | undefined {
+    if (!el) return
+    const snap = peekTopbarSnapshot()
+    if (!snap) return
+
+    el.style.maxWidth = ""
+    el.style.transform = ""
+    el.style.borderRadius = ""
+
+    const targetRect = el.getBoundingClientRect()
+    const deltaY = snap.top - targetRect.top
+
+    if (
+        Math.abs(snap.width - targetRect.width) < 1 &&
+        Math.abs(deltaY) < 1 &&
+        Math.abs(snap.borderRadius - targetRadius) < 1
+    ) {
+        clearTopbarSnapshot()
+        return
+    }
+
+    const controls = animate(
+        el,
+        {
+            maxWidth: [`${snap.width}px`, `${targetRect.width}px`],
+            y: [deltaY, 0],
+            borderRadius: [`${snap.borderRadius}px`, `${targetRadius}px`],
+        },
+        {
+            duration: 0.72,
+            ease: [0.22, 1, 0.36, 1],
+            onComplete: () => {
+                el.style.maxWidth = ""
+                el.style.transform = ""
+                el.style.borderRadius = ""
+                clearTopbarSnapshot()
+            },
+        }
+    )
+
+    return () => {
+        controls.stop()
+        el.style.maxWidth = ""
+        el.style.transform = ""
+        el.style.borderRadius = ""
+    }
+}
 
 // ─────────────────────────────────────────────
 // Context so ModeToggle can trigger the animation

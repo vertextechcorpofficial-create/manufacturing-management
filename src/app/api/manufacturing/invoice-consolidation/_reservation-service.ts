@@ -2,6 +2,7 @@ import { DIRECTUS_URL, headers as directusHeaders } from "../directus-api";
 import { resolveVersions } from "./version-resolver";
 import { SPRING_API_BASE, getSpringAuthHeaders } from "./_auth";
 import { getPhTimestamp } from "./_time-utils";
+import { nowUtcSql } from "@/lib/datetime";
 import type { MovementRow } from "./inventory-movements-client";
 
 type ReservationStatus = "Pending" | "Reserved" | "Consumed" | "Released";
@@ -1763,7 +1764,10 @@ export async function releaseInvoiceReservations(invoiceId: number, userId: numb
         `${DIRECTUS_URL}/items/sales_invoice_reservation?filter=${filter}&fields=id&limit=-1`
     );
     const rows: { id: number }[] = reservationJson.data || [];
-    const now = new Date().toISOString();
+    const now = nowUtcSql();
+    if (!now) {
+        throw new Error("Failed to generate UTC timestamp.");
+    }
     await Promise.all(rows.map((row) => directusJson(`${DIRECTUS_URL}/items/sales_invoice_reservation/${row.id}`, {
         method: "PATCH",
         body: JSON.stringify({ status: "Released", updated_by: userId, updated_at: now }),

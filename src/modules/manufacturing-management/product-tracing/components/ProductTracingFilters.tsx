@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { format, subDays, startOfMonth, endOfDay } from "date-fns";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     RotateCcw,
     Search,
@@ -51,6 +52,7 @@ export function ProductTracingFilters({
     onSearch,
     isLoading
 }: Props) {
+    const { timeZone } = useTimeZone();
     const branchOptions = React.useMemo(() => [
         { value: null as unknown as number, label: "All Branches / Warehouses" },
         ...branches.map(b => ({
@@ -81,15 +83,22 @@ export function ProductTracingFilters({
         }))
     ], [products]);
 
-    const toDateInputValue = (isoString?: string | null) => {
-        if (!isoString) return "";
-        try {
-            const d = new Date(isoString);
-            if (isNaN(d.getTime())) return "";
-            return format(d, "yyyy-MM-dd");
-        } catch {
-            return "";
-        }
+    const toDateInputValue = (dateVal?: string | null) => {
+        if (!dateVal) return "";
+        const trimmed = dateVal.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+        const formatted = formatInZone(trimmed, timeZone);
+        return formatted === "-" ? "" : formatted.slice(0, 10);
+    };
+
+    const resolveTodayYmd = () => {
+        const formatted = formatInZone(new Date(), timeZone);
+        return formatted !== "-" ? formatted.slice(0, 10) : nowUtcSql().slice(0, 10);
+    };
+
+    const shiftYmd = (ymd: string, deltaDays: number) => {
+        const [y, m, d] = ymd.split("-").map(Number);
+        return nowUtcSql(new Date(Date.UTC(y, m - 1, d + deltaDays))).slice(0, 10);
     };
 
     const handleStartDateChange = (val: string) => {
@@ -100,10 +109,8 @@ export function ProductTracingFilters({
             });
             return;
         }
-        const [year, month, day] = val.split("-").map(Number);
-        const d = new Date(year, month - 1, day, 0, 0, 0, 0);
         onFilterChange({
-            startDate: d.toISOString(),
+            startDate: val,
             datePreset: "custom"
         });
     };
@@ -116,16 +123,14 @@ export function ProductTracingFilters({
             });
             return;
         }
-        const [year, month, day] = val.split("-").map(Number);
-        const d = new Date(year, month - 1, day, 23, 59, 59, 999);
         onFilterChange({
-            endDate: d.toISOString(),
+            endDate: val,
             datePreset: "custom"
         });
     };
 
     const handleDatePreset = (preset: "all" | "today" | "7days" | "month") => {
-        const now = new Date();
+        const todayYmd = resolveTodayYmd();
         if (preset === "all") {
             onFilterChange({
                 startDate: null,
@@ -133,29 +138,22 @@ export function ProductTracingFilters({
                 datePreset: "all"
             });
         } else if (preset === "today") {
-            const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-            const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
             onFilterChange({
-                startDate: start.toISOString(),
-                endDate: end.toISOString(),
+                startDate: todayYmd,
+                endDate: todayYmd,
                 datePreset: "today"
             });
         } else if (preset === "7days") {
-            const start = subDays(now, 7);
-            start.setHours(0, 0, 0, 0);
-            const end = endOfDay(now);
             onFilterChange({
-                startDate: start.toISOString(),
-                endDate: end.toISOString(),
+                startDate: shiftYmd(todayYmd, -7),
+                endDate: todayYmd,
                 datePreset: "7days"
             });
         } else if (preset === "month") {
-            const start = startOfMonth(now);
-            start.setHours(0, 0, 0, 0);
-            const end = endOfDay(now);
+            const [y, m] = todayYmd.split("-");
             onFilterChange({
-                startDate: start.toISOString(),
-                endDate: end.toISOString(),
+                startDate: `${y}-${m}-01`,
+                endDate: todayYmd,
                 datePreset: "month"
             });
         }

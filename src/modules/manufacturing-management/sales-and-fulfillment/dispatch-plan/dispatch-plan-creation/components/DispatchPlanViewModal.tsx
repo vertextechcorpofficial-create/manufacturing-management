@@ -39,7 +39,7 @@ export const DispatchPlanViewModal: React.FC<DispatchPlanViewModalProps> = ({
   plan,
   masterData,
 }) => {
-  const { formatDateTime } = useTimeZone();
+  const { formatDateTime, timeZone } = useTimeZone();
   const [orderSearch, setOrderSearch] = useState("");
 
   const orderCards: EligibleSalesOrder[] = useMemo(() => {
@@ -114,7 +114,11 @@ export const DispatchPlanViewModal: React.FC<DispatchPlanViewModalProps> = ({
             </Badge>
           </div>
 
-          {plan.status === "Approved" && plan.approved_at && (
+          {(plan.status === "For Clearance" ||
+            plan.status === "Posted" ||
+            plan.status === "For Dispatch" ||
+            plan.status === "For Inbound") &&
+            plan.approved_at && (
             <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/30 dark:border-emerald-900 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>
@@ -124,12 +128,12 @@ export const DispatchPlanViewModal: React.FC<DispatchPlanViewModalProps> = ({
             </div>
           )}
 
-          {plan.status === "Rejected" && (
+          {plan.status === "Reject" && (
             <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <div>
                 <span>
-                  Returned by <strong>{plan.rejected_by_name || "-"}</strong> on{" "}
+                  Rejected by <strong>{plan.rejected_by_name || "-"}</strong> on{" "}
                   <span className="font-mono">{formatDateTime(plan.rejected_at)}</span>
                 </span>
                 {plan.rejection_reason && (
@@ -162,8 +166,8 @@ export const DispatchPlanViewModal: React.FC<DispatchPlanViewModalProps> = ({
                 vehicle_id: plan.vehicle_id,
                 driver_id: plan.driver_id,
                 helper_id: plan.helper_id,
-                departure_date: toDateTimeLocalValue(plan.departure_date),
-                arrival_date: toDateTimeLocalValue(plan.arrival_date),
+                departure_date: toDateTimeLocalValue(plan.departure_date, timeZone),
+                arrival_date: toDateTimeLocalValue(plan.arrival_date, timeZone),
                 remarks: plan.remarks || "",
               }}
               branches={masterData.branches}
@@ -197,8 +201,8 @@ export const DispatchPlanViewModal: React.FC<DispatchPlanViewModalProps> = ({
 
         <div className="px-6 py-3.5 border-t bg-background shrink-0 flex items-center justify-between gap-4">
           <p className="text-xs text-muted-foreground">
-            {plan.status === "Pending" || plan.status === "Rejected"
-              ? "Use Edit / Revise from the list to modify this dispatch trip."
+            {plan.status === "For Approval"
+              ? "Use Edit from the list to modify this dispatch trip."
               : `This dispatch trip is in ${statusBadge.label} status and cannot be modified.`}
           </p>
           <Button type="button" onClick={() => onOpenChange(false)}>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 
@@ -131,7 +132,7 @@ export async function POST(req: NextRequest) {
       remarks: String(body.remarks || ""),
       status: "PENDING",
       requested_by: requested_by,
-      created_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T")
+      created_at: nowUtcSql()
     };
 
     const directusRes = await fetch(`${DIRECTUS_BASE}/items/invoice_cancellation_requests`, {

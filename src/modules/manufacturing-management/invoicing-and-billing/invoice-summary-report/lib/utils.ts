@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import { formatInZone } from "@/lib/datetime";
 
 /*
  * START: FIlter helpers
@@ -65,27 +66,20 @@ export const getFilterValueLabel = (id: string, value: unknown): string | null =
  */
 export function formatDate(
   date?: string | Date,
-  locale: string = "en-PH",
+  timeZone?: string | null,
 ): string {
-  if (!date) return "N/A";
-
-  return new Date(date).toLocaleDateString(locale, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  if (!date) return "-";
+  const formatted = formatInZone(date, timeZone);
+  return formatted === "-" ? "-" : formatted.split(" ")[0] || formatted;
 }
 
 export function formatTime(
   date?: string | Date,
-  locale: string = "en-PH",
+  timeZone?: string | null,
 ): string {
-  if (!date) return "N/A";
-
-  return new Date(date).toLocaleTimeString(locale, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  if (!date) return "-";
+  const formatted = formatInZone(date, timeZone);
+  return formatted === "-" ? "-" : formatted.split(" ")[1] || "-";
 }
 /*
  * END: Column date time helpers

@@ -5,6 +5,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     ConsolidatedSalesOrderRecord,
     ClearanceLineItem,
@@ -444,6 +445,7 @@ export default function ProductReconciliationModal({
     onSave,
     onRefresh,
 }: ProductReconciliationModalProps) {
+    const { formatDateTime } = useTimeZone();
     const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
     const [orderRemarks, setOrderRemarks] = useState<string>(() => order?.remarks || "");
     const [prevOrder, setPrevOrder] = useState<typeof order>(order);
@@ -924,14 +926,8 @@ export default function ProductReconciliationModal({
 
             const isCustMatch = Boolean(rCustCode && currentCustCode && rCustCode === currentCustCode);
 
-            const dateStr =
-                r.return_date && !isNaN(new Date(r.return_date).getTime())
-                    ? new Date(r.return_date).toLocaleDateString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                    })
-                    : "";
+            const formattedReturnDate = r.return_date ? formatDateTime(r.return_date) : "-";
+            const dateStr = formattedReturnDate !== "-" ? formattedReturnDate : "";
             const amountStr =
                 r.total_amount !== null && r.total_amount !== undefined
                     ? `₱${Number(r.total_amount).toLocaleString(undefined, {
@@ -977,7 +973,7 @@ export default function ProductReconciliationModal({
         }
 
         return opts;
-    }, [availableReturns, selectedLinkedReturn, order]);
+    }, [availableReturns, selectedLinkedReturn, order, formatDateTime]);
 
     const handleSelectReturn = (val: string) => {
         if (val === "none" || !val) {
@@ -1526,15 +1522,9 @@ export default function ProductReconciliationModal({
                                     Invoice Date
                                 </span>
                                 <div className="font-black text-sm text-foreground">
-                                    {order.invoice_date &&
-                                        order.invoice_date !== "---" &&
-                                        !isNaN(new Date(order.invoice_date).getTime())
-                                        ? new Date(order.invoice_date).toLocaleDateString(undefined, {
-                                            month: "short",
-                                            day: "numeric",
-                                            year: "numeric",
-                                        })
-                                        : "---"}
+                                    {order.invoice_date && order.invoice_date !== "---"
+                                        ? formatDateTime(order.invoice_date)
+                                        : "-"}
                                 </div>
                                 <div className="text-[10px] text-muted-foreground">
                                     {order.invoice_no && order.invoice_no !== "---" ? "Sales Invoice" : "No Sales Invoice"}

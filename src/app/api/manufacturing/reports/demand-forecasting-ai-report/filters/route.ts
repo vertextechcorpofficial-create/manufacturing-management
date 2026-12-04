@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { authorizeDemandForecastingReport } from "../auth";
+import { aiJsonError } from "@/lib/ai";
 import { classifyInventoryPolicy, resolveCustomerRegion } from "../_forecast-engine";
 import type {
     FilterBranchOption,
     FilterCatalogPayload,
     FilterProductOption,
+    FilterProductTypeOption,
     FilterRegionOption
 } from "@/modules/manufacturing-management/demand-forecasting-ai-report/types";
 
@@ -25,9 +27,18 @@ function parseParentId(val: unknown): number | null {
     return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-function parsePositiveMultiplier(val: unknown): number {
+function parseRelationId(val: unknown, keys: string[] = ["id"]): number | null {
+    if (val === null || val === undefined || val === "") return null;
+    if (typeof val === "object" && val !== null) {
+        const rec = val as Record<string, unknown>;
+        for (const k of keys) {
+            const n = Number(rec[k]);
+            if (Number.isSafeInteger(n) && n > 0) return n;
+        }
+        return null;
+    }
     const n = Number(val);
-    return Number.isFinite(n) && n > 0 ? n : 1;
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 async function fetchDirectusStrict(
@@ -52,7 +63,7 @@ export async function GET(request: Request) {
     }
 
     try {
-        const [branchRows, productRows, categoryRows, unitRows, customerRows] =
+        const [branchRows, productRows, productTypeRows, categoryRows, unitRows, customerRows] =
             await Promise.all([
                 fetchDirectusStrict(
                     "branches",
@@ -68,9 +79,18 @@ export async function GET(request: Request) {
                     "products",
                     new URLSearchParams({
                         "filter[isActive][_eq]": "1",
-                        fields: "product_id,parent_id,product_code,product_name,product_category,unit_of_measurement,unit_of_measurement_count,inventory_type,product_shelf_life",
+                        fields: "product_id,parent_id,product_code,product_name,product_category,product_type,unit_of_measurement,unit_of_measurement_count,inventory_type,product_shelf_life",
                         limit: "-1",
                         sort: "product_name"
+                    }),
+                    request.signal
+                ),
+                fetchDirectusStrict(
+                    "product_type",
+                    new URLSearchParams({
+                        fields: "id,name",
+                        limit: "-1",
+                        sort: "name"
                     }),
                     request.signal
                 ),
@@ -105,6 +125,14 @@ export async function GET(request: Request) {
             categoryMap.set(Number(c.category_id), String(c.category_name || "Uncategorized"));
         }
 
+        const productTypeNameById = new Map<number, string>();
+        for (const pt of productTypeRows) {
+            const id = parseRelationId(pt.id, ["id"]);
+            if (id !== null) {
+                productTypeNameById.set(id, String(pt.name || `Type #${id}`).trim());
+            }
+        }
+
         const unitMap = new Map<number, string>();
         for (const u of unitRows) {
             unitMap.set(
@@ -125,60 +153,63 @@ export async function GET(request: Request) {
                 name: String(b.branch_name || `Branch ${b.id}`)
             }));
 
-        // Resolve base unit label per family solely for UOM conversion hints, while listing every parent & child product individually
-        const baseUnitByFamily = new Map<number, string>();
-        const nameCounts = new Map<string, number>();
-
-        for (const p of productRows) {
-            const pid = Number(p.product_id);
-            if (!pid) continue;
-            const parentId = parseParentId(p.parent_id);
-            const familyId = parentId && parentId !== pid ? parentId : pid;
-            const mult = parsePositiveMultiplier(p.unit_of_measurement_count);
-            const uLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
-            if (mult === 1 || !baseUnitByFamily.has(familyId)) {
-                baseUnitByFamily.set(familyId, uLabel);
-            }
-            const rawName = String(p.product_name || `Product #${pid}`).trim();
-            nameCounts.set(rawName.toLowerCase(), (nameCounts.get(rawName.toLowerCase()) || 0) + 1);
-        }
-
+        // Consolidate Product dropdown to Parent products only, showing base UOM (child UOM variants are aggregated into their parent)
+        const parentCountByType = new Map<number, number>();
         const products: FilterProductOption[] = productRows
             .map((p): FilterProductOption | null => {
                 const pid = Number(p.product_id);
                 if (!pid) return null;
                 const parentId = parseParentId(p.parent_id);
                 const isChild = Boolean(parentId && parentId !== pid);
-                const familyId = isChild ? parentId! : pid;
-                const mult = parsePositiveMultiplier(p.unit_of_measurement_count);
+                if (isChild) return null;
+
                 const unitLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
-                const baseUnitLabel = baseUnitByFamily.get(familyId) || "PCS";
                 const catName = categoryMap.get(Number(p.product_category)) || "General";
+                const productTypeId = parseRelationId(p.product_type, ["id", "product_type"]);
+                const productTypeName =
+                    productTypeId !== null ? productTypeNameById.get(productTypeId) ?? null : null;
+
+                if (productTypeId !== null) {
+                    parentCountByType.set(
+                        productTypeId,
+                        (parentCountByType.get(productTypeId) || 0) + 1
+                    );
+                }
+
                 const rawName = String(p.product_name || `Product #${pid}`).trim();
                 const code = String(p.product_code || `SKU-${pid}`);
-
-                const hasDuplicateName = (nameCounts.get(rawName.toLowerCase()) || 0) > 1;
-                const displayName = hasDuplicateName
-                    ? `${rawName} (${unitLabel}${mult > 1 ? ` ×${mult}` : ""})`
-                    : rawName;
-
-                const uomDetail =
-                    mult > 1
-                        ? `${unitLabel} (1=${mult} ${baseUnitLabel})`
-                        : unitLabel;
+                const unitSuffix = `(${unitLabel})`;
+                const displayName = rawName.toLowerCase().endsWith(unitSuffix.toLowerCase())
+                    ? rawName
+                    : `${rawName} ${unitSuffix}`;
 
                 return {
                     id: pid,
                     code,
                     name: displayName,
-                    categoryName: `${catName} · ${isChild ? "Child" : "Parent"} · ${uomDetail}`,
-                    unitLabel: mult > 1 ? baseUnitLabel : unitLabel,
+                    categoryName: productTypeName ? `${catName} · ${productTypeName}` : catName,
+                    unitLabel,
                     inventoryPolicy: classifyInventoryPolicy(
                         p.product_shelf_life ? Number(p.product_shelf_life) : null
-                    )
+                    ),
+                    productTypeId,
+                    productTypeName
                 };
             })
             .filter((item): item is FilterProductOption => item !== null)
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+        const productTypes: FilterProductTypeOption[] = productTypeRows
+            .map((pt): FilterProductTypeOption | null => {
+                const id = parseRelationId(pt.id, ["id"]);
+                if (id === null) return null;
+                return {
+                    id,
+                    name: String(pt.name || `Type #${id}`).trim(),
+                    productCount: parentCountByType.get(id) || 0
+                };
+            })
+            .filter((item): item is FilterProductTypeOption => item !== null)
             .sort((a, b) => a.name.localeCompare(b.name));
 
         const regionCounts = new Map<string, FilterRegionOption>();
@@ -206,11 +237,12 @@ export async function GET(request: Request) {
                 return a.label.localeCompare(b.label);
             });
 
-        const payload: FilterCatalogPayload = { branches, products, regions };
+        const payload: FilterCatalogPayload = { branches, productTypes, products, regions };
         return NextResponse.json(payload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to load demand forecast filter catalogs.";
-        return NextResponse.json({ error: message }, { status: 503 });
+        return aiJsonError(error, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "filters"
+        });
     }
 }

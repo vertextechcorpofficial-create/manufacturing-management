@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
+import { nowUtcSql } from "@/lib/datetime";
 import type {
     SalesmanWithRelations,
     User,
@@ -274,7 +275,7 @@ export function SalesmanDialog({
                     data.isInventory && data.inventory_day
                         ? parseInt(data.inventory_day, 10)
                         : null,
-                modified_date: new Date().toISOString(),
+                modified_date: nowUtcSql(),
             };
 
             await onSubmit(payload);

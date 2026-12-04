@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeDemandForecastingReport } from "./auth";
 import { buildDemandForecastReport } from "./_report-service";
+import { aiJsonError } from "@/lib/ai";
 import type {
     DemandForecastFilters,
     ForecastCadence,
@@ -38,6 +39,7 @@ export async function GET(request: Request) {
         dateFrom,
         dateTo,
         branchId: searchParams.get("branchId") || "all",
+        productTypeId: searchParams.get("productTypeId") || "all",
         productId: searchParams.get("productId") || "all",
         regionKey: searchParams.get("regionKey") || "all",
         forecastHorizon: (searchParams.get("forecastHorizon") ||
@@ -53,8 +55,9 @@ export async function GET(request: Request) {
         });
         return NextResponse.json(payload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to compute demand forecasting report.";
-        return NextResponse.json({ error: message }, { status: 503 });
+        return aiJsonError(error, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "report"
+        });
     }
 }

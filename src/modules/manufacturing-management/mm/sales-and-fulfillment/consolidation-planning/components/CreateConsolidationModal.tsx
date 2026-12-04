@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { getPhIsoDate, getPhIsoTimestamp } from "../utils/date-utils";
+import { formatInZone, parseUtc } from "@/lib/datetime";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -149,7 +150,7 @@ export default function CreateConsolidationModal({
     loading,
     onSubmit,
 }: Props) {
-    const { timeZone } = useTimeZone();
+    const { timeZone, formatDateTime } = useTimeZone();
     const [step, setStep] = useState<ModalStep>(1);
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
     const [expandedInvoiceIds, setExpandedInvoiceIds] = useState<Set<number>>(new Set());
@@ -312,12 +313,24 @@ export default function CreateConsolidationModal({
     }, [customerOptions]);
 
     const filtered = useMemo(() => {
+        const resolveInvoiceDay = (raw?: string | null): string | null => {
+            if (!raw) return null;
+            const trimmed = raw.trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+            const formatted = formatInZone(trimmed, timeZone);
+            return formatted !== "-" ? formatted.slice(0, 10) : null;
+        };
+
         return candidates
             .filter((c) => {
                 if (c.documentType === "JOB_ORDER") return false;
                 if (selectedCustomer !== "ALL" && c.customerCode !== selectedCustomer) return false;
-                if (dateFrom && c.invoiceDate && c.invoiceDate < dateFrom) return false;
-                if (dateTo && c.invoiceDate && c.invoiceDate > dateTo) return false;
+                if (dateFrom || dateTo) {
+                    const invDay = resolveInvoiceDay(c.invoiceDate);
+                    if (!invDay) return false;
+                    if (dateFrom && invDay < dateFrom) return false;
+                    if (dateTo && invDay > dateTo) return false;
+                }
 
                 if (search.trim()) {
                     const q = search.toLowerCase();
@@ -337,12 +350,12 @@ export default function CreateConsolidationModal({
                 return true;
             })
             .sort((a, b) => {
-                const dateA = a.invoiceDate ? new Date(a.invoiceDate).getTime() : 0;
-                const dateB = b.invoiceDate ? new Date(b.invoiceDate).getTime() : 0;
+                const dateA = parseUtc(a.invoiceDate)?.getTime() ?? 0;
+                const dateB = parseUtc(b.invoiceDate)?.getTime() ?? 0;
                 if (dateB !== dateA) return dateB - dateA;
                 return b.invoiceId - a.invoiceId;
             });
-    }, [candidates, search, selectedCustomer, dateFrom, dateTo]);
+    }, [candidates, search, selectedCustomer, dateFrom, dateTo, timeZone]);
 
     const toggleAll = () => {
         if (selectedIds.size === filtered.length) {
@@ -599,12 +612,17 @@ export default function CreateConsolidationModal({
 
     const isBatchExpired = useCallback((expiryDate?: string | null) => {
         if (!expiryDate) return false;
-        const exp = new Date(expiryDate).getTime();
-        if (isNaN(exp)) return false;
-        const now = new Date();
-        now.setHours(0, 0, 0, 0);
-        return exp < now.getTime();
-    }, []);
+        const todayFormatted = formatInZone(new Date(), timeZone);
+        if (todayFormatted === "-") return false;
+        const trimmed = expiryDate.trim();
+        const expYmd = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+            ? trimmed
+            : (() => {
+                const formatted = formatInZone(trimmed, timeZone);
+                return formatted !== "-" ? formatted.slice(0, 10) : null;
+            })();
+        return expYmd !== null && expYmd < todayFormatted.slice(0, 10);
+    }, [timeZone]);
 
     const handleResetToAutoFEFO = useCallback(() => {
         if (!allocationPreview) return;
@@ -650,7 +668,7 @@ export default function CreateConsolidationModal({
         unexpiredBatchesByProduct.forEach((batches) => {
             batches.sort((a, b) => {
                 if (a.expiryDate && b.expiryDate) {
-                    return new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime();
+                    return (parseUtc(a.expiryDate)?.getTime() ?? Infinity) - (parseUtc(b.expiryDate)?.getTime() ?? Infinity);
                 }
                 if (a.expiryDate) return -1;
                 if (b.expiryDate) return 1;
@@ -1463,7 +1481,7 @@ export default function CreateConsolidationModal({
                                                                             </span>
                                                                         </td>
                                                                         <td className="p-3 text-muted-foreground font-medium">
-                                                                            {inv.invoiceDate ? new Date(inv.invoiceDate).toLocaleDateString() : "-"}
+                                                                            {inv.invoiceDate ? formatDateTime(inv.invoiceDate) : "-"}
                                                                         </td>
                                                                         <td className="p-3 text-right font-black text-foreground">
                                                                             ₱{(inv.netAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -2752,7 +2770,7 @@ export default function CreateConsolidationModal({
                                                                                                                     </div>
                                                                                                                     <p className="text-[10px] text-muted-foreground">
                                                                                                                         {b.expiryDate
-                                                                                                                            ? `Exp: ${new Date(b.expiryDate).toLocaleDateString()}`
+                                                                                                                            ? `Exp: ${formatDateTime(b.expiryDate)}`
                                                                                                                             : "No expiration"}
                                                                                                                     </p>
                                                                                                                 </div>

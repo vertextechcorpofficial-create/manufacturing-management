@@ -59,11 +59,19 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
 }) => {
     const productOptions = useMemo<ComboboxOption[]>(
         () => [
-            { value: "all", label: "All Products", sublabel: `${catalog.products.length} SKUs` },
+            {
+                value: "all",
+                label: "All Products",
+                sublabel: `${catalog.products.length} parent products`
+            },
             ...catalog.products.map((p) => ({
                 value: String(p.id),
                 label: p.name,
-                sublabel: p.code ? `Code: ${p.code}` : undefined
+                sublabel: p.code
+                    ? `Code: ${p.code}${p.baseUnitLabel ? ` · Base: ${p.baseUnitLabel}` : ""}`
+                    : p.baseUnitLabel
+                    ? `Base unit: ${p.baseUnitLabel}`
+                    : undefined
             }))
         ],
         [catalog.products]
@@ -213,13 +221,13 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
                 </div>
 
                 <div className={FIELD_CLASS}>
-                    <label className={LABEL_CLASS}>Product SKU</label>
+                    <label className={LABEL_CLASS}>Product</label>
                     <FilterCombobox
                         options={productOptions}
                         value={draftFilters.productId}
                         onValueChange={(val) => onDraftChange({ productId: val })}
                         placeholder="All Products"
-                        searchPlaceholder="Search product SKU..."
+                        searchPlaceholder="Search parent product..."
                         disabled={catalogLoading}
                     />
                 </div>

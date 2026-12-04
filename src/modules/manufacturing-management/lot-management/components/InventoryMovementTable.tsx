@@ -34,6 +34,7 @@ import {
     SelectValue
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface InventoryMovementTableProps {
     movements: InventoryMovement[];
@@ -82,6 +83,7 @@ export default function InventoryMovementTable({
     onResetFilters,
     stats
 }: InventoryMovementTableProps) {
+    const { formatDateTime } = useTimeZone();
     const [currentPage, setCurrentPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
 
@@ -313,11 +315,7 @@ export default function InventoryMovementTable({
                                     matchedProduct?.description ||
                                     m.productName ||
                                     "-";
-                                const formattedDate = m.transactionDate
-                                    ? m.transactionDate.replace("T", " ")
-                                    : m.postedAt
-                                    ? m.postedAt.replace("T", " ")
-                                    : "-";
+                                const formattedDate = formatDateTime(m.transactionDate || m.postedAt);
 
                                 return (
                                     <motion.tr
@@ -442,7 +440,7 @@ export default function InventoryMovementTable({
                                             </div>
                                         </TableCell>
                                         <TableCell className="text-xs text-muted-foreground whitespace-nowrap" title={`Timestamp: ${formattedDate}`}>
-                                            {m.transactionDate ? m.transactionDate.replace("T", " ").slice(0, 19) : (m.postedAt ? m.postedAt.replace("T", " ").slice(0, 19) : "-")}
+                                            {formattedDate}
                                         </TableCell>
                                         <TableCell className="min-w-[220px] max-w-[380px] py-2.5" title={m.remarks ? `Remarks: ${m.remarks}` : "No remarks provided"}>
                                             {m.remarks ? (

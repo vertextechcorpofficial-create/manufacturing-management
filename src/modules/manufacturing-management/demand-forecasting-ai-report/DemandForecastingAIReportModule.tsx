@@ -28,14 +28,20 @@ import {
 } from "./components/EvidenceDrilldownModal";
 import {
     DEFAULT_SCENARIO_ASSUMPTIONS,
-    getManilaDateString
+    getManilaDateString,
+    getMatrixPredictionBounds
 } from "./utils/scenarioMath";
+import {
+    resolveAiToastFeedback,
+    sanitizeUserErrorMessage
+} from "@/lib/ai/user-friendly-errors";
 import type {
     DemandAICommentaryPayload,
     DemandForecastFilters,
     DemandForecastReportPayload,
     FilterCatalogPayload,
     ForecastCadence,
+    KpiMetricKey,
     ScenarioAssumptions,
     TabKey
 } from "./types";
@@ -46,6 +52,7 @@ const INITIAL_FILTERS: DemandForecastFilters = {
     dateFrom: "",
     dateTo: "",
     branchId: "all",
+    productTypeId: "all",
     productId: "all",
     regionKey: "all",
     forecastHorizon: "6m",
@@ -72,6 +79,7 @@ export default function DemandForecastingAIReportModule() {
 
     const [catalog, setCatalog] = useState<FilterCatalogPayload>({
         branches: [],
+        productTypes: [],
         products: [],
         regions: []
     });
@@ -109,21 +117,18 @@ export default function DemandForecastingAIReportModule() {
                 );
                 if (!res.ok) {
                     const errJson = await res.json().catch(() => ({}));
-                    throw new Error(
-                        errJson.error || `Failed to load filter options (HTTP ${res.status}).`
-                    );
+                    throw new Error(sanitizeUserErrorMessage(errJson.error, "filters"));
                 }
                 const data = (await res.json()) as FilterCatalogPayload;
                 setCatalog({
                     branches: Array.isArray(data.branches) ? data.branches : [],
+                    productTypes: Array.isArray(data.productTypes) ? data.productTypes : [],
                     products: Array.isArray(data.products) ? data.products : [],
                     regions: Array.isArray(data.regions) ? data.regions : []
                 });
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                const msg =
-                    err instanceof Error ? err.message : "Unable to load filter dropdown options.";
-                toast.error(msg);
+                toast.error(sanitizeUserErrorMessage(err, "filters"));
             } finally {
                 setCatalogLoading(false);
             }
@@ -148,6 +153,7 @@ export default function DemandForecastingAIReportModule() {
                     dateFrom: appliedFilters.dateFrom,
                     dateTo: appliedFilters.dateTo,
                     branchId: appliedFilters.branchId,
+                    productTypeId: appliedFilters.productTypeId,
                     productId: appliedFilters.productId,
                     regionKey: appliedFilters.regionKey,
                     forecastHorizon: appliedFilters.forecastHorizon,
@@ -160,9 +166,7 @@ export default function DemandForecastingAIReportModule() {
                 );
                 if (!res.ok) {
                     const errJson = await res.json().catch(() => ({}));
-                    throw new Error(
-                        errJson.error || `Failed to load demand forecast (HTTP ${res.status}).`
-                    );
+                    throw new Error(sanitizeUserErrorMessage(errJson.error, "report"));
                 }
 
                 const data = (await res.json()) as DemandForecastReportPayload;
@@ -178,7 +182,7 @@ export default function DemandForecastingAIReportModule() {
                 }
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                const msg = err instanceof Error ? err.message : "Failed to compute demand forecast.";
+                const msg = sanitizeUserErrorMessage(err, "report");
                 setError(msg);
                 toast.error(msg);
             } finally {
@@ -282,18 +286,22 @@ export default function DemandForecastingAIReportModule() {
             );
             if (!res.ok) {
                 const errJson = await res.json().catch(() => ({}));
-                throw new Error(errJson.error || `AI commentary failed (HTTP ${res.status}).`);
+                throw new Error(sanitizeUserErrorMessage(errJson.error, "ai"));
             }
             const data = (await res.json()) as DemandAICommentaryPayload;
             setAiCommentary(data);
             setReviewedCommentaryIds({});
-            if (data.meta.governance.isFallback) {
-                toast.info("Commentary generated using deterministic advisory mode.");
+            const feedback = resolveAiToastFeedback(
+                data.meta?.governance,
+                "Reviewable AI demand commentary is ready."
+            );
+            if (feedback.level === "warning") {
+                toast.warning(feedback.message);
             } else {
-                toast.success("Reviewable AI demand commentary is ready.");
+                toast.success(feedback.message);
             }
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : "Failed to generate AI commentary.";
+            const msg = sanitizeUserErrorMessage(err, "ai");
             setAiError(msg);
             toast.error(msg);
         } finally {
@@ -332,7 +340,7 @@ export default function DemandForecastingAIReportModule() {
                 );
                 if (!res.ok) {
                     const errJson = await res.json().catch(() => ({}));
-                    throw new Error(errJson.error || `Export failed (HTTP ${res.status}).`);
+                    throw new Error(sanitizeUserErrorMessage(errJson.error, "export"));
                 }
                 const blob = await res.blob();
                 const url = window.URL.createObjectURL(blob);
@@ -346,7 +354,7 @@ export default function DemandForecastingAIReportModule() {
                 window.URL.revokeObjectURL(url);
                 toast.success(`Exported ${format.toUpperCase()} demand forecasting report.`);
             } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : "Export failed.";
+                const msg = sanitizeUserErrorMessage(err, "export");
                 toast.error(msg);
             } finally {
                 setExportingFormat(null);
@@ -376,65 +384,340 @@ export default function DemandForecastingAIReportModule() {
     );
 
     const handleInspectMetric = useCallback(
-        (metricKey: "forecast" | "interval" | "wape" | "bias" | "trend") => {
+        (metricKey: KpiMetricKey) => {
             if (!payload) return;
-            // Collect real metric-relevant evidence sorted by top volume / error impact
-            const topRows =
-                metricKey === "wape" || metricKey === "bias"
-                    ? [...payload.matrixRows].sort((a, b) => b.absErrorUnits - a.absErrorUnits)
-                    : payload.matrixRows;
-            const relevantEvidenceIds = Array.from(
-                new Set(topRows.flatMap((r) => r.evidenceIds))
-            ).slice(0, 60);
-
             const k = payload.kpis;
+            const multiplier = Math.max(0, 1 + assumptions.demandAdjustmentPct / 100);
+            const hasScenarioShift = assumptions.demandAdjustmentPct !== 0;
+            const unitSuffix =
+                !k.isMixedUnits && k.activeUnits.length === 1 ? ` ${k.activeUnits[0]}` : "";
+
+            const activeFilters = [
+                payload.meta.periodLabel,
+                payload.meta.forecastHorizonLabel,
+                payload.meta.branchLabel,
+                payload.meta.productTypeLabel,
+                payload.meta.productLabel,
+                payload.meta.regionLabel
+            ].filter(Boolean);
 
             if (metricKey === "wape") {
-                handleOpenEvidence(
-                    "Forecast Error (WAPE) Audit",
-                    `Evaluated across ${k.evaluatedBacktestPeriods} out-of-sample period(s) · ${k.evaluatedActualUnits.toLocaleString()} evaluated actual units`,
-                    relevantEvidenceIds,
-                    k.totalEvidenceCount,
-                    `WAPE = ${k.sumAbsoluteErrorUnits.toLocaleString()} (abs error) ÷ ${k.evaluatedActualUnits.toLocaleString()} (evaluated actual) × 100 = ${k.wapePct !== null ? `${k.wapePct}%` : "-"}`
+                const evaluatedRows = payload.matrixRows
+                    .filter((r) => r.evaluatedActualUnits > 0 && r.wapePct !== null)
+                    .sort((a, b) => b.absErrorUnits - a.absErrorUnits);
+                const relevantIds = Array.from(
+                    new Set(
+                        evaluatedRows.flatMap((r) =>
+                            r.evaluatedEvidenceIds.length > 0 ? r.evaluatedEvidenceIds : r.evidenceIds
+                        )
+                    )
+                ).slice(0, 60);
+                const scopedTotal = evaluatedRows.reduce(
+                    (sum, r) =>
+                        sum + (r.evaluatedEvidenceCount > 0 ? r.evaluatedEvidenceCount : r.totalEvidenceCount),
+                    0
                 );
+
+                setEvidenceContext({
+                    metricKey: "wape",
+                    title: "Forecast Error (WAPE) Audit",
+                    subtitle: `Evaluated across ${k.evaluatedBacktestPeriods} out-of-sample period(s) · ${evaluatedRows.length} evaluated product-region series`,
+                    activeFilters,
+                    summaryStats: [
+                        {
+                            label: "WAPE",
+                            value: k.wapePct !== null ? `${k.wapePct}%` : "-",
+                            tone:
+                                k.wapePct === null
+                                    ? "default"
+                                    : k.wapePct <= 15
+                                    ? "positive"
+                                    : k.wapePct <= 25
+                                    ? "warning"
+                                    : "negative"
+                        },
+                        {
+                            label: "Total Abs Error",
+                            value: `${k.sumAbsoluteErrorUnits.toLocaleString()}${unitSuffix}`
+                        },
+                        {
+                            label: "Evaluated Actuals",
+                            value: `${k.evaluatedActualUnits.toLocaleString()}${unitSuffix}`
+                        },
+                        {
+                            label: "Evaluated Series",
+                            value: `${evaluatedRows.length} of ${payload.matrixRows.length}`
+                        }
+                    ],
+                    formulaNote: `WAPE = ${k.sumAbsoluteErrorUnits.toLocaleString()} (abs error) ÷ ${k.evaluatedActualUnits.toLocaleString()} (evaluated actual) × 100 = ${k.wapePct !== null ? `${k.wapePct}%` : "-"}`,
+                    evidenceIds: relevantIds,
+                    totalEvidenceCount: scopedTotal
+                });
+                setEvidenceModalOpen(true);
                 return;
             }
+
             if (metricKey === "bias") {
-                handleOpenEvidence(
-                    "Forecast Bias Audit",
-                    `Out-of-sample Backtest (${k.backtestForecastUnits.toLocaleString()}) vs Evaluated Actual (${k.evaluatedActualUnits.toLocaleString()})`,
-                    relevantEvidenceIds,
-                    k.totalEvidenceCount,
-                    `Forecast Bias = (${k.backtestForecastUnits.toLocaleString()} − ${k.evaluatedActualUnits.toLocaleString()}) ÷ ${k.evaluatedActualUnits.toLocaleString()} × 100 = ${k.biasPct !== null ? `${k.biasPct > 0 ? "+" : ""}${k.biasPct}%` : "-"}`
+                const overallBias = k.biasPct ?? 0;
+                const evaluatedRows = payload.matrixRows
+                    .filter((r) => r.evaluatedActualUnits > 0 && r.biasPct !== null)
+                    .sort((a, b) => {
+                        const diffA = a.backtestForecastUnits - a.evaluatedActualUnits;
+                        const diffB = b.backtestForecastUnits - b.evaluatedActualUnits;
+                        return overallBias >= 0 ? diffB - diffA : diffA - diffB;
+                    });
+                const overCount = evaluatedRows.filter(
+                    (r) => r.backtestForecastUnits > r.evaluatedActualUnits
+                ).length;
+                const underCount = evaluatedRows.filter(
+                    (r) => r.backtestForecastUnits < r.evaluatedActualUnits
+                ).length;
+                const relevantIds = Array.from(
+                    new Set(
+                        evaluatedRows.flatMap((r) =>
+                            r.evaluatedEvidenceIds.length > 0 ? r.evaluatedEvidenceIds : r.evidenceIds
+                        )
+                    )
+                ).slice(0, 60);
+                const scopedTotal = evaluatedRows.reduce(
+                    (sum, r) =>
+                        sum + (r.evaluatedEvidenceCount > 0 ? r.evaluatedEvidenceCount : r.totalEvidenceCount),
+                    0
                 );
+
+                setEvidenceContext({
+                    metricKey: "bias",
+                    title: "Forecast Bias Audit",
+                    subtitle: `Out-of-sample Backtest (${k.backtestForecastUnits.toLocaleString()}) vs Evaluated Actual (${k.evaluatedActualUnits.toLocaleString()}) · sorted by ${overallBias >= 0 ? "over-forecasting" : "under-forecasting"} impact`,
+                    activeFilters,
+                    summaryStats: [
+                        {
+                            label: "Forecast Bias",
+                            value:
+                                k.biasPct !== null
+                                    ? `${k.biasPct > 0 ? "+" : ""}${k.biasPct}%`
+                                    : "-",
+                            tone:
+                                k.biasPct === null
+                                    ? "default"
+                                    : Math.abs(k.biasPct) <= 5
+                                    ? "positive"
+                                    : Math.abs(k.biasPct) <= 15
+                                    ? "warning"
+                                    : "negative"
+                        },
+                        {
+                            label: "Backtest Forecast",
+                            value: `${k.backtestForecastUnits.toLocaleString()}${unitSuffix}`
+                        },
+                        {
+                            label: "Evaluated Actuals",
+                            value: `${k.evaluatedActualUnits.toLocaleString()}${unitSuffix}`
+                        },
+                        {
+                            label: "Over / Under Series",
+                            value: `${overCount} high / ${underCount} low`
+                        }
+                    ],
+                    formulaNote: `Forecast Bias = (${k.backtestForecastUnits.toLocaleString()} − ${k.evaluatedActualUnits.toLocaleString()}) ÷ ${k.evaluatedActualUnits.toLocaleString()} × 100 = ${k.biasPct !== null ? `${k.biasPct > 0 ? "+" : ""}${k.biasPct}%` : "-"}`,
+                    evidenceIds: relevantIds,
+                    totalEvidenceCount: scopedTotal
+                });
+                setEvidenceModalOpen(true);
                 return;
             }
+
             if (metricKey === "interval") {
-                handleOpenEvidence(
-                    `Expected Range (${assumptions.confidenceLevel}% Confidence)`,
-                    `Calibrated from out-of-sample walk-forward forecast errors across ${payload.meta.forecastHorizonLabel}`,
-                    relevantEvidenceIds,
-                    k.totalEvidenceCount
+                const cl = assumptions.confidenceLevel;
+                const zScore = cl === 80 ? "1.28" : cl === 95 ? "1.96" : "1.64";
+                const rawLower =
+                    cl === 80 ? k.piLower80 : cl === 95 ? k.piLower95 : k.piLower90;
+                const rawUpper =
+                    cl === 80 ? k.piUpper80 : cl === 95 ? k.piUpper95 : k.piUpper90;
+                const activeLower = rawLower !== null ? Math.round(rawLower * multiplier) : null;
+                const activeUpper = rawUpper !== null ? Math.round(rawUpper * multiplier) : null;
+                const activeForecast =
+                    k.forecastUnits !== null ? Math.round(k.forecastUnits * multiplier) : null;
+
+                const intervalRows = payload.matrixRows
+                    .map((r) => ({
+                        row: r,
+                        bounds: getMatrixPredictionBounds(r, cl)
+                    }))
+                    .filter((item) => item.bounds.lower !== null && item.bounds.upper !== null)
+                    .sort(
+                        (a, b) =>
+                            (b.bounds.upper! - b.bounds.lower!) -
+                            (a.bounds.upper! - a.bounds.lower!)
+                    )
+                    .map((item) => item.row);
+
+                const relevantIds = Array.from(
+                    new Set(intervalRows.flatMap((r) => r.evidenceIds))
+                ).slice(0, 60);
+                const scopedTotal = intervalRows.reduce(
+                    (sum, r) => sum + r.totalEvidenceCount,
+                    0
                 );
+                const swingPct =
+                    activeLower !== null && activeUpper !== null && activeForecast
+                        ? Math.round(
+                              ((activeUpper - activeLower) / 2 / Math.max(1, activeForecast)) * 100
+                          )
+                        : null;
+
+                setEvidenceContext({
+                    metricKey: "interval",
+                    title: `Expected Range (${cl}% Confidence) Audit`,
+                    subtitle: `Calibrated from out-of-sample forecast errors across ${intervalRows.length} series (ranked by widest uncertainty spread)`,
+                    activeFilters,
+                    summaryStats: [
+                        {
+                            label: `Low (${cl}%)`,
+                            value:
+                                activeLower !== null
+                                    ? `${activeLower.toLocaleString()}${unitSuffix}`
+                                    : "-"
+                        },
+                        {
+                            label: `High (${cl}%)`,
+                            value:
+                                activeUpper !== null
+                                    ? `${activeUpper.toLocaleString()}${unitSuffix}`
+                                    : "-"
+                        },
+                        {
+                            label: "Typical Swing",
+                            value: swingPct !== null ? `±${swingPct}%` : "-"
+                        },
+                        {
+                            label: "Calibrated Series",
+                            value: `${intervalRows.length} of ${payload.matrixRows.length}`
+                        }
+                    ],
+                    formulaNote: `Range (${cl}%) = Forecast ± ${zScore} × σ_horizon = ${
+                        activeLower !== null && activeUpper !== null
+                            ? `${activeLower.toLocaleString()} – ${activeUpper.toLocaleString()}${unitSuffix}`
+                            : "Insufficient history"
+                    }`,
+                    evidenceIds: relevantIds,
+                    totalEvidenceCount: scopedTotal
+                });
+                setEvidenceModalOpen(true);
                 return;
             }
+
             if (metricKey === "trend") {
-                handleOpenEvidence(
-                    "Demand Trend Evidence",
-                    `Direction: ${k.trendDirection} (${k.trendPct !== null ? `${k.trendPct > 0 ? "+" : ""}${k.trendPct}%` : "-"} average change per period)`,
-                    relevantEvidenceIds,
-                    k.totalEvidenceCount
+                const trendingRows = payload.matrixRows
+                    .filter((r) => r.trendPct !== null && r.trendDirection !== "Insufficient Data")
+                    .sort((a, b) => {
+                        const aMatch = a.trendDirection === k.trendDirection ? 1 : 0;
+                        const bMatch = b.trendDirection === k.trendDirection ? 1 : 0;
+                        if (aMatch !== bMatch) return bMatch - aMatch;
+                        return Math.abs(b.trendPct ?? 0) - Math.abs(a.trendPct ?? 0);
+                    });
+
+                const relevantIds = Array.from(
+                    new Set(trendingRows.flatMap((r) => r.evidenceIds))
+                ).slice(0, 60);
+                const scopedTotal = trendingRows.reduce(
+                    (sum, r) => sum + r.totalEvidenceCount,
+                    0
                 );
+
+                setEvidenceContext({
+                    metricKey: "trend",
+                    title: "Demand Trend Audit",
+                    subtitle: `Direction: ${k.trendDirection} across ${k.historicalPeriodsWithData} active period(s) · ranked by strongest period-over-period momentum`,
+                    activeFilters,
+                    summaryStats: [
+                        {
+                            label: "Trend Direction",
+                            value: k.trendDirection === "Insufficient Data" ? "-" : k.trendDirection,
+                            tone:
+                                k.trendDirection === "Rising"
+                                    ? "positive"
+                                    : k.trendDirection === "Cooling"
+                                    ? "warning"
+                                    : k.trendDirection === "Volatile"
+                                    ? "negative"
+                                    : "default"
+                        },
+                        {
+                            label: "Avg Change / Period",
+                            value:
+                                k.trendPct !== null
+                                    ? `${k.trendPct > 0 ? "+" : ""}${k.trendPct.toFixed(1)}%`
+                                    : "-"
+                        },
+                        {
+                            label: "Active Periods",
+                            value: `${k.historicalPeriodsWithData}`
+                        },
+                        {
+                            label: "Trending Series",
+                            value: `${trendingRows.length} of ${payload.matrixRows.length}`
+                        }
+                    ],
+                    formulaNote: `Demand Trend = Linear regression slope across ${k.historicalPeriodsWithData} active period(s) = ${
+                        k.trendPct !== null ? `${k.trendPct > 0 ? "+" : ""}${k.trendPct.toFixed(1)}%` : "-"
+                    } per period (${k.trendDirection})`,
+                    evidenceIds: relevantIds,
+                    totalEvidenceCount: scopedTotal
+                });
+                setEvidenceModalOpen(true);
                 return;
             }
-            handleOpenEvidence(
-                "Expected Demand Supporting Orders",
-                `${payload.meta.branchLabel} · ${payload.meta.forecastHorizonLabel} · ${payload.matrixRows.length} product-region series (reconciled bottom-up)`,
-                relevantEvidenceIds,
-                k.totalEvidenceCount
-            );
+
+            // Default: Expected Demand / Scenario Demand ("forecast")
+            const forecastRows = payload.matrixRows
+                .filter((r) => r.forecastUnits !== null && r.forecastUnits > 0)
+                .sort((a, b) => (b.forecastUnits ?? 0) - (a.forecastUnits ?? 0));
+            const relevantIds = Array.from(
+                new Set(forecastRows.flatMap((r) => r.evidenceIds))
+            ).slice(0, 60);
+            const scopedTotal = forecastRows.reduce((sum, r) => sum + r.totalEvidenceCount, 0);
+            const baseForecast = k.forecastUnits;
+            const activeForecast =
+                baseForecast !== null ? Math.round(baseForecast * multiplier) : null;
+
+            setEvidenceContext({
+                metricKey: "forecast",
+                title: hasScenarioShift
+                    ? "Scenario Demand Supporting Orders"
+                    : "Expected Demand Supporting Orders",
+                subtitle: `${payload.meta.branchLabel} · ${payload.meta.forecastHorizonLabel} · ${forecastRows.length} forecasted product-region series (ranked by expected volume)`,
+                activeFilters,
+                summaryStats: [
+                    {
+                        label: hasScenarioShift ? "Scenario Demand" : "Expected Demand",
+                        value:
+                            activeForecast !== null
+                                ? `${activeForecast.toLocaleString()}${unitSuffix}`
+                                : "-"
+                    },
+                    {
+                        label: "Historical Actuals",
+                        value: `${k.historicalActualUnits.toLocaleString()}${unitSuffix}`
+                    },
+                    {
+                        label: "Forecasted Series",
+                        value: `${forecastRows.length} of ${payload.matrixRows.length}`
+                    },
+                    {
+                        label: "Horizon",
+                        value: `${k.horizonPeriods} period${k.horizonPeriods === 1 ? "" : "s"}`
+                    }
+                ],
+                formulaNote: hasScenarioShift && baseForecast !== null
+                    ? `Scenario Demand = Σ(${forecastRows.length} reconciled series: ${baseForecast.toLocaleString()}${unitSuffix}) × (1 ${assumptions.demandAdjustmentPct >= 0 ? "+" : "−"} ${Math.abs(assumptions.demandAdjustmentPct)}%) = ${activeForecast?.toLocaleString() ?? "-"}${unitSuffix}`
+                    : `Expected Demand = Σ(${forecastRows.length} bottom-up reconciled Product × Region forecasts) = ${baseForecast !== null ? `${baseForecast.toLocaleString()}${unitSuffix}` : "-"}`,
+                evidenceIds: relevantIds,
+                totalEvidenceCount: scopedTotal
+            });
+            setEvidenceModalOpen(true);
         },
-        [payload, assumptions.confidenceLevel, handleOpenEvidence]
+        [payload, assumptions.confidenceLevel, assumptions.demandAdjustmentPct]
     );
 
     const handleToggleReviewed = useCallback((id: string) => {

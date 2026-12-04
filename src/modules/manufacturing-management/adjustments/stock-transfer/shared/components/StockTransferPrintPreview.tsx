@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Printer, Download, X, Loader2, FileText } from 'lucide-react';
 import { ScannedItem, CompanyData } from '../../types/stock-transfer.types';
 import { generateStockTransferPDF } from '../../utils/generate-stock-transfer-pdf';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 
 interface StockTransferPrintPreviewProps {
   open: boolean;
@@ -38,6 +39,7 @@ export function StockTransferPrintPreview({
   salesmanName,
   documentTitle,
 }: StockTransferPrintPreviewProps) {
+  const { timeZone } = useTimeZone();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [generating, setGenerating] = useState(open);
   const [companyData, setCompanyData] = useState<CompanyData | null>(null);
@@ -79,6 +81,7 @@ export function StockTransferPrintPreview({
         companyData,
         salesmanName,
         documentTitle,
+        timeZone,
       });
 
       const blob = doc.output('blob');
@@ -88,7 +91,7 @@ export function StockTransferPrintPreview({
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [open, orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle]);
+  }, [open, orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle, timeZone]);
 
   const handleClose = useCallback(() => {
     if (pdfUrl) {
@@ -109,13 +112,14 @@ export function StockTransferPrintPreview({
       companyData,
       salesmanName,
       documentTitle,
+      timeZone,
     });
     doc.autoPrint();
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }, [orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle]);
+  }, [orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle, timeZone]);
 
   const handleSave = useCallback(() => {
     const doc = generateStockTransferPDF({
@@ -128,11 +132,12 @@ export function StockTransferPrintPreview({
       companyData,
       salesmanName,
       documentTitle,
+      timeZone,
     });
     const prefix = documentTitle ? documentTitle.replace(/\s+/g, '-') : 'ST-SLIP';
     const filename = `${prefix}-${orderNo || 'UNSAVED'}.pdf`;
     doc.save(filename);
-  }, [orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle]);
+  }, [orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle, timeZone]);
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) handleClose(); }}>

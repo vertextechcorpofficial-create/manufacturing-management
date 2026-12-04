@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { stockAdjustmentSummaryApi } from "../api/stock-adjustment-summary-api";
 import { stockAdjustmentSummaryService } from "../services/stock-adjustment-summary-service";
 import {
@@ -55,6 +56,7 @@ interface StockAdjustmentSummaryContextType {
 const StockAdjustmentSummaryContext = createContext<StockAdjustmentSummaryContextType | undefined>(undefined);
 
 export function StockAdjustmentSummaryProvider({ children }: { children: React.ReactNode }) {
+  const { timeZone } = useTimeZone();
   const [rawData, setRawData] = useState<StockAdjustmentHeader[]>([]);
   const [branches, setBranches] = useState<BranchLookup[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierLookup[]>([]);
@@ -145,12 +147,12 @@ export function StockAdjustmentSummaryProvider({ children }: { children: React.R
       status,
       fromDate,
       toDate
-    });
-  }, [rawData, search, branchId, supplierId, type, status, fromDate, toDate]);
+    }, timeZone);
+  }, [rawData, search, branchId, supplierId, type, status, fromDate, toDate, timeZone]);
 
   // Calculations
   const kpis = useMemo(() => stockAdjustmentSummaryService.computeKPIs(filteredData), [filteredData]);
-  const trendData = useMemo(() => stockAdjustmentSummaryService.computeTrendData(filteredData), [filteredData]);
+  const trendData = useMemo(() => stockAdjustmentSummaryService.computeTrendData(filteredData, timeZone), [filteredData, timeZone]);
   const branchData = useMemo(() => stockAdjustmentSummaryService.computeBranchData(filteredData), [filteredData]);
   const productData = useMemo(() => stockAdjustmentSummaryService.computeProductData(filteredData), [filteredData]);
   const supplierData = useMemo(() => stockAdjustmentSummaryService.computeSupplierData(filteredData), [filteredData]);

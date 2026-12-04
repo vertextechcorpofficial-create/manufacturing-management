@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 
@@ -202,7 +203,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     const results = [];
-    const now = new Date().toISOString();
+    const now = nowUtcSql();
+    if (!now) {
+      return NextResponse.json({ ok: false, message: "Failed to generate UTC timestamp" }, { status: 500 });
+    }
 
     for (const update of updates) {
       const requestId = update.requestId || update.id;

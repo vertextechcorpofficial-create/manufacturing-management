@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { DIRECTUS_URL, headers as directusHeaders } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, getGeneralSetting, headers as directusHeaders } from "@/app/api/manufacturing/directus-api";
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
     BatchExpirationItem,
     ExpirationStatus,
@@ -18,17 +19,28 @@ const SPRING_API_BASE =
     process.env.NEXT_PUBLIC_SPRING_API_URL?.trim().replace(/\/+$/, "") ||
     "";
 
-function getDiffDays(expiryDateStr: string | null): number | null {
+function toUtcDayMs(ymd: string): number {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+}
+
+function getDiffDays(expiryDateStr: string | null, timeZone?: string | null): number | null {
     if (!expiryDateStr) return null;
-    const target = new Date(expiryDateStr);
-    if (isNaN(target.getTime())) return null;
+    const trimmed = expiryDateStr.trim();
+    let expYmd: string | null = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        expYmd = trimmed;
+    } else {
+        const parsed = parseUtc(trimmed);
+        if (!parsed) return null;
+        const formattedExp = timeZone ? formatInZone(parsed, timeZone) : "-";
+        expYmd = formattedExp !== "-" ? formattedExp.slice(0, 10) : nowUtcSql(parsed).slice(0, 10);
+    }
 
-    // Reset to start of day for comparison
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const expDate = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+    const formattedToday = timeZone ? formatInZone(new Date(), timeZone) : "-";
+    const todayYmd = formattedToday !== "-" ? formattedToday.slice(0, 10) : nowUtcSql().slice(0, 10);
 
-    const diffTime = expDate.getTime() - today.getTime();
+    const diffTime = toUtcDayMs(expYmd) - toUtcDayMs(todayYmd);
     return Math.round(diffTime / (1000 * 60 * 60 * 24));
 }
 
@@ -117,6 +129,7 @@ export async function GET(req: NextRequest) {
             directusMovementsRes,
             springOnhandRes,
             springMovementsRes,
+            configuredTimeZone,
         ] = await Promise.all([
             fetch(
                 `${DIRECTUS_URL}/items/mm_inventory_lots?limit=-1&sort=-expiry_date,-created_at&_t=${timestamp}`,
@@ -156,6 +169,7 @@ export async function GET(req: NextRequest) {
             SPRING_API_BASE
                 ? fetch(`${SPRING_API_BASE}/api/mm-inventory-movements/all`, { headers: springHeaders, cache: "no-store" }).catch(() => null)
                 : Promise.resolve(null),
+            getGeneralSetting("time_zone").catch(() => null),
         ]);
 
         if (!invLotsRes.ok) {
@@ -407,7 +421,7 @@ export async function GET(req: NextRequest) {
             const inventoryValue = Math.max(0, onHandQty) * unitCost;
 
             const categoryThreshold = resolveCategoryThreshold();
-            const daysRemaining = getDiffDays(expiryDateStr);
+            const daysRemaining = getDiffDays(expiryDateStr, configuredTimeZone);
             const expirationStatus = computeExpirationStatus(daysRemaining, categoryThreshold);
 
             const item: BatchExpirationItem = {
@@ -665,7 +679,7 @@ export async function GET(req: NextRequest) {
             timeline,
             branches: uniqueBranches,
             product_types: uniqueProductTypes,
-            timestamp: new Date().toISOString(),
+            timestamp: nowUtcSql(),
         });
     } catch (err: unknown) {
         console.error("[BatchesExpiration] Unexpected API error:", err);

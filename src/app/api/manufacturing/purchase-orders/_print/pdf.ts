@@ -654,7 +654,7 @@ async function renderLandedCostDocument(doc: PdfDocument, data: PurchaseOrderPri
     if (!landedCost) return y;
     y = drawSectionTitle(doc, "Landed-cost computation", y);
     y = await renderTable(doc, y, ["Computation", "Status", "Allocation rule", "Total landed fee", "Rounding variance", "Finalized"], [[
-        `#${landedCost.computationId}`,
+        `${landedCost.computationReference}\n${data.purchaseOrder.purchaseOrderNumber}`,
         landedCost.status,
         landedCost.allocationRule,
         money(landedCost.totalLandedFee, "PHP", doc),

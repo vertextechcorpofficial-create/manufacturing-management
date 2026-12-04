@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { safeFormatNumber } from "../utils/qualityMath";
+import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
 import type { QualityJobOrderDetail } from "../types";
 
 interface BatchTraceDetailModalProps {
@@ -53,13 +54,13 @@ export const BatchTraceDetailModal: React.FC<BatchTraceDetailModalProps> = ({
                 );
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${res.status}`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "detail"));
                 }
                 const data = (await res.json()) as QualityJobOrderDetail;
                 setDetail(data);
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                const msg = (err as Error)?.message || "Failed to load Job Order details.";
+                const msg = sanitizeUserErrorMessage(err, "detail");
                 setError(msg);
                 toast.error(msg);
             } finally {
@@ -86,16 +87,25 @@ export const BatchTraceDetailModal: React.FC<BatchTraceDetailModalProps> = ({
                                         {detail.status}
                                     </Badge>
                                 )}
+                                {detail?.isRework && (
+                                    <Badge
+                                        variant="outline"
+                                        className="text-xs border-amber-500/40 text-amber-700 dark:text-amber-300 bg-amber-500/10"
+                                    >
+                                        Rework · Excluded from FPY
+                                    </Badge>
+                                )}
                             </div>
                             <DialogDescription className="text-xs text-muted-foreground mt-0.5">
                                 {detail?.productName || "Finished Goods SKU"} • Quality & Genealogy Deep Dive
+                                {detail?.sourceUnitLabel ? ` · Converted from ${detail.sourceUnitLabel}` : ""}
                             </DialogDescription>
                         </div>
                         {detail && (
                             <div className="text-right text-xs">
                                 <span className="text-muted-foreground">Target: </span>
                                 <span className="font-bold text-foreground">
-                                    {safeFormatNumber(detail.targetQty)} units
+                                    {safeFormatNumber(detail.targetQty)} {detail.baseUnitLabel || "units"}
                                 </span>
                                 {detail.actualQtyProduced !== null && (
                                     <span className="ml-2 text-muted-foreground">

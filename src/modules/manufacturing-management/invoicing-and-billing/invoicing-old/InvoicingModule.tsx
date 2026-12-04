@@ -9,6 +9,7 @@ import { InvoicingCandidate } from "./types";
 import { fetchBranches } from "./services/invoicing-api";
 import type { Branch } from "./types";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 function formatCurrency(amount: number) {
     return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", minimumFractionDigits: 2 }).format(amount);
@@ -22,6 +23,7 @@ const FM = {
 };
 
 export default function InvoicingModule() {
+    const { formatDateTime } = useTimeZone();
     const { groups, filters, loading, submitting, customerCount, orderCount, totalInvoiceValue, refresh, applyFilters, resetFilters, submit } = useInvoicing();
     const [selected, setSelected] = useState<InvoicingCandidate | null>(null);
     const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -259,7 +261,7 @@ export default function InvoicingModule() {
                                                                                     className="hover:bg-muted/20 transition-colors"
                                                                                 >
                                                                                     <td className="truncate p-2.5 text-muted-foreground">
-                                                                                        {new Date(order.order_date).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "2-digit" })}
+                                                                                        {formatDateTime(order.order_date)}
                                                                                     </td>
                                                                                     <td className="truncate p-2.5 font-bold text-foreground">
                                                                                         {order.order_no}
@@ -309,7 +311,7 @@ export default function InvoicingModule() {
                                                                             </div>
                                                                             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
                                                                                 <span>PO: {order.po_no || "—"}</span>
-                                                                                <span className="text-right">{new Date(order.order_date).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}</span>
+                                                                                <span className="text-right">{formatDateTime(order.order_date)}</span>
                                                                                 <span>{order.branch_name || `Branch #${order.branch_id}`}</span>
                                                                                 <span className="text-right font-black text-foreground">{formatCurrency(Number(order.net_amount || order.total_amount || 0))}</span>
                                                                             </div>

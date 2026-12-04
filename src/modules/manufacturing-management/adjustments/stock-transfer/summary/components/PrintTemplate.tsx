@@ -5,6 +5,7 @@ import { SummaryOrderGroup } from '../hooks/use-stock-transfer-summary';
 import { CompanyData, ProductRow } from '../../types/stock-transfer.types';
 import { calculateUnitPrice, formatQuantity } from '../../services/stock-transfer.helpers';
 import { formatPhDateTime } from '../../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 
 interface PrintTemplateProps {
   group: SummaryOrderGroup;
@@ -25,6 +26,7 @@ export const PrintTemplate = React.forwardRef<HTMLDivElement, PrintTemplateProps
   salesmanName,
   documentTitle,
 }, ref) => {
+  const { timeZone, formatDateTime } = useTimeZone();
   return (
     <div 
       ref={ref}
@@ -95,7 +97,7 @@ export const PrintTemplate = React.forwardRef<HTMLDivElement, PrintTemplateProps
         </div>
         <div style={{ padding: '8px', borderRight: '1px solid #ccc' }}>
           <label style={{ fontSize: '9px', color: '#666', fontWeight: 'bold', display: 'block', textTransform: 'uppercase' }}>Date Requested</label>
-          <span style={{ fontSize: '13px', fontWeight: 'bold' }}>{formatPhDateTime(group.dateRequested, { formatType: 'dateOnly' })}</span>
+          <span style={{ fontSize: '13px', fontWeight: 'bold' }}>{formatPhDateTime(group.dateRequested, { formatType: 'dateOnly', timeZone })}</span>
         </div>
         <div style={{ padding: '8px' }}>
           <label style={{ fontSize: '9px', color: '#666', fontWeight: 'bold', display: 'block', textTransform: 'uppercase' }}>Status</label>
@@ -144,7 +146,7 @@ export const PrintTemplate = React.forwardRef<HTMLDivElement, PrintTemplateProps
                                 const bNo = String(b.batch_no || 'N/A').replace(/^batch\s*[:#-]?\s*/i, '').trim();
                                 return (
                                   <div key={bIdx} style={{ marginLeft: '6px', color: '#555' }}>
-                                    - Batch: <span style={{ fontFamily: 'monospace', fontWeight: 'bold' }}>{bNo}</span> | Qty: {formatQuantity(b.quantity)} {b.manufacturing_date ? `| Mfg: ${formatPhDateTime(b.manufacturing_date, { formatType: 'dateOnly' })}` : ''} {b.expiry_date ? `| Exp: ${formatPhDateTime(b.expiry_date, { formatType: 'dateOnly' })}` : ''}
+                                    - Batch: <span style={{ fontFamily: 'monospace', fontWeight: 'bold' }}>{bNo}</span> | Qty: {formatQuantity(b.quantity)} {b.manufacturing_date ? `| Mfg: ${formatPhDateTime(b.manufacturing_date, { formatType: 'dateOnly', timeZone })}` : ''} {b.expiry_date ? `| Exp: ${formatPhDateTime(b.expiry_date, { formatType: 'dateOnly', timeZone })}` : ''}
                                   </div>
                                 );
                               })}
@@ -156,8 +158,8 @@ export const PrintTemplate = React.forwardRef<HTMLDivElement, PrintTemplateProps
                       <div style={{ marginTop: '2px', fontSize: '9px', color: '#555' }}>
                         {(item.source_lot_id || item.destination_lot_id) ? <span>Lot {item.source_lot_id || item.destination_lot_id} </span> : ''}
                         {item.batch_no ? <span>- Batch: <b style={{ fontFamily: 'monospace' }}>{String(item.batch_no).replace(/^batch\s*[:#-]?\s*/i, '').trim()}</b> </span> : ''}
-                        {item.manufacturing_date ? <span>| Mfg: <b>{formatPhDateTime(item.manufacturing_date, { formatType: 'dateOnly' })}</b> </span> : ''}
-                        {item.expiry_date ? <span>| Exp: <b>{formatPhDateTime(item.expiry_date, { formatType: 'dateOnly' })}</b></span> : ''}
+                        {item.manufacturing_date ? <span>| Mfg: <b>{formatPhDateTime(item.manufacturing_date, { formatType: 'dateOnly', timeZone })}</b> </span> : ''}
+                        {item.expiry_date ? <span>| Exp: <b>{formatPhDateTime(item.expiry_date, { formatType: 'dateOnly', timeZone })}</b></span> : ''}
                       </div>
                     ) : null}
                   </td>
@@ -203,14 +205,14 @@ export const PrintTemplate = React.forwardRef<HTMLDivElement, PrintTemplateProps
               {sig.value}
             </div>
             <div style={{ fontSize: '9px', fontWeight: 'bold', marginTop: '5px' }}>{sig.label}</div>
-            <div style={{ fontSize: '8px', color: '#666', marginTop: '2px' }}>Date: {sig.date ? formatPhDateTime(sig.date, { formatType: 'dateOnly' }) : '—'}</div>
+            <div style={{ fontSize: '8px', color: '#666', marginTop: '2px' }}>Date: {sig.date ? formatPhDateTime(sig.date, { formatType: 'dateOnly', timeZone }) : '—'}</div>
           </div>
         ))}
       </div>
 
       {/* Footer */}
       <div style={{ position: 'absolute', bottom: '10mm', left: '15mm', right: '15mm', borderTop: '1px solid #eee', paddingTop: '5mm', textAlign: 'center', fontSize: '9px', color: '#999' }}>
-        Printed: {new Date().toLocaleString('en-PH')} · VOS Web Supply Chain Management System
+        Printed: {formatDateTime(new Date())} · VOS Web Supply Chain Management System
       </div>
     </div>
   );

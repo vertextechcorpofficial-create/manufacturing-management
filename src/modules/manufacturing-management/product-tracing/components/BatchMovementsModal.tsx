@@ -20,7 +20,8 @@ import {
     Eye
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatPhtDate, formatPhtTime } from "../../shared/pht-date";
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 export interface BatchGroupData {
     key: string;
@@ -49,6 +50,7 @@ export function BatchMovementsModal({
     products = [],
     lots = []
 }: Props) {
+    const { timeZone } = useTimeZone();
     if (!batchGroup) return null;
 
     const main = batchGroup.main;
@@ -187,12 +189,19 @@ export function BatchMovementsModal({
                                                     onClick={() => onSelectMovement(row)}
                                                 >
                                                     <td className="py-3 pl-4">
-                                                        <span className="font-bold text-foreground">
-                                                            {formatPhtDate(row.transactionDate)}
-                                                        </span>
-                                                        <span className="text-[10px] text-muted-foreground block">
-                                                            {formatPhtTime(row.transactionDate)}
-                                                        </span>
+                                                        {(() => {
+                                                            const formatted = formatInZone(row.transactionDate, timeZone);
+                                                            return (
+                                                                <>
+                                                                    <span className="font-bold text-foreground">
+                                                                        {formatted === "-" ? "-" : formatted.slice(0, 10)}
+                                                                    </span>
+                                                                    <span className="text-[10px] text-muted-foreground block">
+                                                                        {formatted === "-" ? "-" : formatted.slice(11)}
+                                                                    </span>
+                                                                </>
+                                                            );
+                                                        })()}
                                                     </td>
                                                     <td className="py-3 font-mono font-bold text-foreground">
                                                         {row.referenceNo || "—"}

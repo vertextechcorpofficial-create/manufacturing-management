@@ -5,6 +5,24 @@ import { Badge } from "@/components/ui/badge";
 import { CircleCheck } from "lucide-react";
 import { InvoiceRow } from "@/modules/manufacturing-management/invoicing-and-billing/invoice-cancellation-approval/types";
 import { DataTableColumnHeader } from "./table-column-header";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+
+function DateApprovedCell({ date }: { date: string | null | undefined }) {
+  const { formatDateTime } = useTimeZone();
+  if (!date) {
+    return <span className="text-muted-foreground italic text-xs">-</span>;
+  }
+  const formatted = formatDateTime(date);
+  const [datePart, timePart] = formatted.split(" ");
+  return (
+    <div className="flex flex-col">
+      <span className="text-xs font-medium">{datePart || formatted}</span>
+      {timePart && (
+        <span className="text-[10px] text-muted-foreground">{timePart}</span>
+      )}
+    </div>
+  );
+}
 
 export const approvedColumns: ColumnDef<InvoiceRow>[] = [
   {
@@ -120,30 +138,6 @@ export const approvedColumns: ColumnDef<InvoiceRow>[] = [
       <DataTableColumnHeader column={column} label="Date Approved" />
     ),
     meta: { label: "Date Approved" },
-    cell: ({ row }) => {
-      const date = row.original.date_approved;
-      if (!date)
-        return (
-          <span className="text-muted-foreground italic text-xs">—</span>
-        );
-
-      return (
-        <div className="flex flex-col">
-          <span className="text-xs font-medium">
-            {new Date(date).toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })}
-          </span>
-          <span className="text-[10px] text-muted-foreground">
-            {new Date(date).toLocaleTimeString("en-US", {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </span>
-        </div>
-      );
-    },
+    cell: ({ row }) => <DateApprovedCell date={row.original.date_approved} />,
   },
 ];

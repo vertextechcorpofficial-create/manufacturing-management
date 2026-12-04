@@ -1,8 +1,11 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
+import { parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { InventoryMovement } from "../types";
 import { fetchInventoryMovements } from "../services/lot-management-api";
 import { resolveProductClassification } from "../services/lot-tracking.service";
+import { isCalendarDayExpired } from "../utils/fefoEngine";
 
 export function useInventoryMovements(
     selectedProductId: number | "ALL" = "ALL",
@@ -14,6 +17,7 @@ export function useInventoryMovements(
     selectedUomId: number | "ALL" = "ALL",
     selectedStatusFilter: string | "ALL" = "ALL"
 ) {
+    const { timeZone } = useTimeZone();
     const [movements, setMovements] = useState<InventoryMovement[]>([]);
     const [loadingMovements, setLoadingMovements] = useState(true);
     const [movementError, setMovementError] = useState<string | null>(null);
@@ -132,7 +136,7 @@ export function useInventoryMovements(
 
                     const cond = String(m.inventoryCondition || m.inventory_condition || m.sourceStatus || m.source_status || "").toUpperCase();
                     const expDate = m.expirationDate || m.expiration_date || m.expiryDate || m.expiry_date;
-                    const isExpired = expDate ? new Date(expDate).getTime() < Date.now() : false;
+                    const isExpired = isCalendarDayExpired(expDate ? String(expDate) : null, timeZone, true);
 
                     if (isNeg) {
                         const qIn = Number(m.quantityIn || m.quantity_in || 0);
@@ -209,8 +213,8 @@ export function useInventoryMovements(
             })
             .sort((a, b) => {
                 // Sort by postedAt / transactionDate desc
-                const timeA = new Date(a.postedAt || a.transactionDate || 0).getTime();
-                const timeB = new Date(b.postedAt || b.transactionDate || 0).getTime();
+                const timeA = parseUtc(a.postedAt || a.transactionDate)?.getTime() ?? 0;
+                const timeB = parseUtc(b.postedAt || b.transactionDate)?.getTime() ?? 0;
                 return timeB - timeA;
             })
             .map((m, idx) => ({
@@ -229,7 +233,8 @@ export function useInventoryMovements(
         selectedBranchId,
         selectedProductType,
         selectedUomId,
-        selectedStatusFilter
+        selectedStatusFilter,
+        timeZone
     ]);
 
     // Aggregate summary stats

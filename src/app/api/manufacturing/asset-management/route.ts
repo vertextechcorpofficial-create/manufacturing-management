@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers, getISOStringInConfiguredTimezone } from "@/app/api/manufacturing/directus-api";
 import { decodeJwtPayload } from "@/lib/auth-utils";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,25 +72,18 @@ function formatSqlDateTime(val: string | Date | null | undefined): string | null
     if (!val) return null;
     if (typeof val === "string") {
         const trimmed = val.trim();
-        if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/.test(trimmed)) {
-            return trimmed;
-        }
-        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(trimmed)) {
-            return trimmed.replace("T", " ").split(".")[0].substring(0, 19);
-        }
+        if (!trimmed) return null;
         if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
             return `${trimmed} 00:00:00`;
         }
-        const d = new Date(trimmed.includes(" ") ? trimmed.replace(" ", "T") : trimmed);
-        if (!isNaN(d.getTime())) {
-            const pad = (n: number) => String(n).padStart(2, "0");
-            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        const parsed = parseUtc(trimmed);
+        if (parsed) {
+            return nowUtcSql(parsed);
         }
         return trimmed;
     }
     if (val instanceof Date && !isNaN(val.getTime())) {
-        const pad = (n: number) => String(n).padStart(2, "0");
-        return `${val.getFullYear()}-${pad(val.getMonth() + 1)}-${pad(val.getDate())} ${pad(val.getHours())}:${pad(val.getMinutes())}`;
+        return nowUtcSql(val);
     }
     return null;
 }

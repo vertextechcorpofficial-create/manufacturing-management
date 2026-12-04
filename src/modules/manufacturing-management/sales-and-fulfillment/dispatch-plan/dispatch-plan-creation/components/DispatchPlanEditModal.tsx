@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
+import { parseUtc } from "@/lib/datetime";
 import { Loader2, Save, AlertTriangle, RotateCcw } from "lucide-react";
 import {
   Dialog,
@@ -33,11 +34,13 @@ import {
   updateDispatchPlan,
 } from "../services/dispatch-plan-creation-api";
 import {
+  dateTimeLocalToUtcIso,
   formatCurrency,
-  formatDateTime,
+  formatDateTimeDisplay,
   getDispatchStatusBadgeStyle,
   toDateTimeLocalValue,
 } from "../../shared.utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { SalesOrderInvoicePanel } from "./SalesOrderInvoicePanel";
 import { TripConfigPanel, type TripConfigFormValues } from "./TripConfigPanel";
 import { BudgetSection, type BudgetRowDraft } from "./BudgetSection";
@@ -58,6 +61,7 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
   masterData,
   onSuccess,
 }) => {
+  const { timeZone } = useTimeZone();
   const [eligibleOrders, setEligibleOrders] = useState<EligibleSalesOrder[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
   const [orderSearch, setOrderSearch] = useState("");
@@ -86,8 +90,8 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
         vehicle_id: vId,
         driver_id: plan.driver_id,
         helper_id: plan.helper_id,
-        departure_date: toDateTimeLocalValue(plan.departure_date),
-        arrival_date: toDateTimeLocalValue(plan.arrival_date),
+        departure_date: toDateTimeLocalValue(plan.departure_date, timeZone),
+        arrival_date: toDateTimeLocalValue(plan.arrival_date, timeZone),
         remarks: plan.remarks || "",
       });
 
@@ -127,7 +131,7 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
       setOrderSearch("");
       setIsConfirmOpen(false);
     }
-  }, [open, plan]);
+  }, [open, plan, timeZone]);
 
   // Radix Dialog scroll-lock mitigation: ensure wheel & touch scrolling always passes to dropdown popovers
   useEffect(() => {
@@ -210,9 +214,19 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
     );
   }, [unifiedStops]);
 
+  const poStops = useMemo(
+    () => unifiedStops.filter((s) => s.type === "PO"),
+    [unifiedStops]
+  );
+
+  const manualStops = useMemo(
+    () => unifiedStops.filter((s) => s.type === "MANUAL"),
+    [unifiedStops]
+  );
+
   if (!plan) return null;
 
-  const isRejected = plan.status === "Rejected";
+  const isRejected = plan.status === "Reject";
   const statusStyle = getDispatchStatusBadgeStyle(plan.status);
 
   const handleToggleOrder = (order: EligibleSalesOrder) => {
@@ -326,7 +340,9 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
       });
       return false;
     }
-    if (new Date(config.arrival_date).getTime() < new Date(config.departure_date).getTime()) {
+    const depMs = parseUtc(config.departure_date)?.getTime();
+    const arrMs = parseUtc(config.arrival_date)?.getTime();
+    if (depMs !== undefined && arrMs !== undefined && arrMs < depMs) {
       toast.error("Validation Error", {
         description: "Arrival (ETDA) must be at or after Departure (ETD).",
       });
@@ -344,6 +360,15 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
     if (!config.branch_id) return;
     if (!isThirdParty && (!config.driver_id || !config.helper_id)) return;
 
+    const departureUtcIso = dateTimeLocalToUtcIso(config.departure_date, timeZone);
+    const arrivalUtcIso = dateTimeLocalToUtcIso(config.arrival_date, timeZone);
+    if (!departureUtcIso || !arrivalUtcIso) {
+      toast.error("Timezone Error", {
+        description: "Unable to convert Departure (ETD) or Arrival (ETDA) using configured timezone.",
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await updateDispatchPlan(plan.dispatch_id, {
@@ -351,8 +376,8 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
         vehicle_id: config.vehicle_id ?? 0,
         driver_id: isThirdParty ? null : config.driver_id,
         helper_id: isThirdParty ? null : config.helper_id,
-        departure_date: config.departure_date,
-        arrival_date: config.arrival_date,
+        departure_date: departureUtcIso,
+        arrival_date: arrivalUtcIso,
         remarks: config.remarks,
         total_amount: totalRouteValue,
         sales_order_ids: selectedOrderIds,
@@ -401,7 +426,7 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
               <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-semibold">Returned Reason: </span>
+                  <span className="font-semibold">Rejection Reason: </span>
                   {plan.rejection_reason}
                 </div>
               </div>
@@ -507,8 +532,32 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
                     <strong>Dispatch No:</strong> {plan.dispatch_no}
                   </li>
                   <li>
-                    <strong>Stops:</strong> {unifiedStops.length} stop(s) ({selectedOrderIds.length} Sales Order(s))
+                    <strong>Stops:</strong> {unifiedStops.length} stop(s) (
+                    {[
+                      selectedOrderIds.length > 0 ? `${selectedOrderIds.length} Sales Order(s)` : null,
+                      poStops.length > 0 ? `${poStops.length} PO Stop(s)` : null,
+                      manualStops.length > 0 ? `${manualStops.length} Manual Stop(s)` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "0"}
+                    )
                   </li>
+                  {poStops.length > 0 && (
+                    <li>
+                      <strong>Linked PO Stop(s):</strong>{" "}
+                      {poStops
+                        .map((s) =>
+                          s.supplier_name ? `${s.po_no || `PO #${s.po_id}`} (${s.supplier_name})` : (s.po_no || `PO #${s.po_id}`)
+                        )
+                        .join(", ")}
+                    </li>
+                  )}
+                  {manualStops.length > 0 && (
+                    <li>
+                      <strong>Manual Stop(s):</strong>{" "}
+                      {manualStops.map((s) => s.remarks || "Manual Stop").join(", ")}
+                    </li>
+                  )}
                   <li>
                     <strong>Vehicle:</strong> {selectedVehicle?.vehicle_plate || "3rd Party Logistics"} {isThirdParty ? "(3PL)" : ""}
                   </li>
@@ -516,7 +565,10 @@ export const DispatchPlanEditModal: React.FC<DispatchPlanEditModalProps> = ({
                     <strong>Value:</strong> {formatCurrency(totalRouteValue)}
                   </li>
                   <li>
-                    <strong>Schedule:</strong> ETD {formatDateTime(config.departure_date)} &rarr; ETDA {formatDateTime(config.arrival_date)}
+                    <strong>Schedule:</strong> ETD{" "}
+                    {formatDateTimeDisplay(dateTimeLocalToUtcIso(config.departure_date, timeZone), timeZone)}{" "}
+                    &rarr; ETDA{" "}
+                    {formatDateTimeDisplay(dateTimeLocalToUtcIso(config.arrival_date, timeZone), timeZone)}
                   </li>
                 </ul>
               </div>

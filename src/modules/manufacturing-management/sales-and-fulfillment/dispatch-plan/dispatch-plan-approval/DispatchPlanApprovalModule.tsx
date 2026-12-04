@@ -78,7 +78,7 @@ export default function DispatchPlanApprovalModule() {
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Review submitted trips (For Shipping) and authorize release to Dispatched or return for correction.
+              Review submitted trips (For Shipping) and authorize release to For Clearance or reject.
             </p>
           </div>
         </div>
@@ -122,7 +122,7 @@ export default function DispatchPlanApprovalModule() {
               </Badge>
             </TabsTrigger>
             <TabsTrigger value="Rejected" className="text-xs gap-1.5">
-              Returned
+              Rejected
               <Badge variant="secondary" className="px-1.5 py-0 text-[10px] h-4">
                 {counts.Rejected}
               </Badge>

@@ -5,13 +5,14 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { ColumnFiltersState } from "@tanstack/react-table";
 import { Bookmark, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { startOfDay, endOfDay, parseISO } from "date-fns";
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { useSummaryData } from "./hooks/use-summary-data";
 import { InvoiceSummaryBarChart } from "./components/charts/invoice-summary-report-bar";
 import { InvoiceSummaryPieChart } from "./components/charts/invoice-summary-report-pie";
 import { Button } from "@/components/ui/button";
 import { InvoiceReportTable } from "./components/data-table";
-import { columns } from "./components/data-table/column";
+import { createColumns } from "./components/data-table/column";
 import { InvoiceSummaryCard } from "./components/card/InvoiceSummaryReportCard";
 import {
   Popover,
@@ -39,7 +40,16 @@ type SavedView = {
   filters: ColumnFiltersState;
 };
 
+function toCalendarDay(date: Date): string {
+  const y = String(date.getFullYear()).padStart(4, "0");
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export default function InvoiceSummaryReportPage() {
+  const { timeZone } = useTimeZone();
+  const reportColumns = useMemo(() => createColumns(timeZone), [timeZone]);
   const { rawData, isLoading, refresh } = useSummaryData();
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [savedViews, setSavedViews] = useState<SavedView[]>([]);
@@ -110,20 +120,22 @@ export default function InvoiceSummaryReportPage() {
 
         // 2. Handle Date/Time logic
         if (id === "date_time" && Array.isArray(value)) {
-          const itemDate = parseISO(item.date_time ?? "");
+          const formatted = formatInZone(item.date_time, timeZone);
+          if (formatted === "-") return false;
 
           // Date Range (Calendar)
-          if (value[0] instanceof Date) {
+          if (value[0] instanceof Date || value[1] instanceof Date) {
             const [start, end] = value as [Date | null, Date | null];
-            if (start && itemDate < startOfDay(start)) return false;
-            if (end && itemDate > endOfDay(end)) return false;
+            const itemDay = formatted.slice(0, 10);
+            if (start && itemDay < toCalendarDay(start)) return false;
+            if (end && itemDay > toCalendarDay(end)) return false;
             return true;
           }
 
           // Hour Range (Slider)
           if (typeof value[0] === "number") {
             const [startHour, endHour] = value as [number, number];
-            const itemHour = itemDate.getHours();
+            const itemHour = Number(formatted.slice(11, 13));
             return startHour > endHour
               ? itemHour >= startHour || itemHour <= endHour
               : itemHour >= startHour && itemHour <= endHour;
@@ -139,7 +151,7 @@ export default function InvoiceSummaryReportPage() {
         return true;
       });
     });
-  }, [rawData, columnFilters]);
+  }, [rawData, columnFilters, timeZone]);
 
   // 2. DYNAMIC ANALYTICS CALCULATIONS
   const dynamicStats = useMemo(() => {
@@ -315,7 +327,7 @@ export default function InvoiceSummaryReportPage() {
         transition={{ duration: 0.35, delay: 0.22, ease: "easeOut" }}
       >
         <InvoiceReportTable
-          columns={columns}
+          columns={reportColumns}
           data={filteredData}
           columnFilters={columnFilters}
           setColumnFilters={setColumnFilters}

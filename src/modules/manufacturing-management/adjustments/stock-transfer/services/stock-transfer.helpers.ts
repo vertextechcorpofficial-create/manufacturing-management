@@ -1,14 +1,15 @@
 // ─── Stock Transfer Module — Pure Helpers ───────────────────
 // No I/O — only pure functions that produce values.
 
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import type { BranchRow, OrderGroup, OrderGroupItem, StockTransferRow, ProductRow } from "../types/stock-transfer.types";
 
 /**
  * Generates a unique order number: ST-YYYYMMDDHHMMSS-{src}-{tgt}
  */
 export function generateOrderNo(sourceBranch: string, targetBranch: string): string {
-  const now = new Date().toISOString();
-  const datePart = now.replace(/[-:.TZ]/g, "").slice(0, 14);
+  const now = nowUtcSql();
+  const datePart = now.replace(/[- :]/g, "").slice(0, 14);
   return `ST-${datePart}-${sourceBranch ?? "0"}-${targetBranch ?? "0"}`;
 }
 
@@ -128,7 +129,7 @@ export function groupByOrderNo(transfers: StockTransferRow[]): OrderGroup[] {
   // Sort by date encoded descending (newest first)
   return Object.values(groups).sort(
     (a, b) =>
-      new Date(b.dateEncoded).getTime() - new Date(a.dateEncoded).getTime(),
+      (parseUtc(b.dateEncoded)?.getTime() ?? 0) - (parseUtc(a.dateEncoded)?.getTime() ?? 0),
   );
 }
 

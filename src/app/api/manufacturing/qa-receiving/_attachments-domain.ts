@@ -1,10 +1,15 @@
 import { procurementDirectusFetch } from "../procurement/_directus";
 import { formatPhtDateTime } from "../services/core-api.service";
+import {
+    QA_ATTACHMENT_MAX_FILE_SIZE,
+    QA_ATTACHMENT_MAX_FILES,
+    validateQaAttachmentFile
+} from "./_attachment-validation";
 
 export const ATTACHMENT_COLLECTION = "purchase_order_receiving_attachments";
 export const DIRECTUS_QA_RECEIVING_FOLDER_ID = "f127ca8c-7127-4260-a82c-ad6c5ff21330";
-export const MAX_ATTACHMENT_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
-export const MAX_ATTACHMENTS_PER_RECEIPT = 20;
+export const MAX_ATTACHMENT_FILE_SIZE = QA_ATTACHMENT_MAX_FILE_SIZE; // 20 MB
+export const MAX_ATTACHMENTS_PER_RECEIPT = QA_ATTACHMENT_MAX_FILES;
 
 export interface QaReceivingAttachment {
     id: number;
@@ -97,16 +102,9 @@ export async function uploadQaReceivingAttachment(input: {
         throw new QaAttachmentError("No valid file provided.", 400, "FILE_REQUIRED");
     }
 
-    if (file.size <= 0) {
-        throw new QaAttachmentError("File is empty (0 bytes).", 400, "FILE_EMPTY");
-    }
-
-    if (file.size > MAX_ATTACHMENT_FILE_SIZE) {
-        throw new QaAttachmentError(
-            `File size exceeds the 20 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB uploaded).`,
-            413,
-            "FILE_TOO_LARGE"
-        );
+    const validation = validateQaAttachmentFile(file);
+    if (!validation.ok) {
+        throw new QaAttachmentError(validation.message, validation.status, validation.code);
     }
 
     // Check count constraint
@@ -161,7 +159,7 @@ export async function uploadQaReceivingAttachment(input: {
         purchase_order_product_id: purchaseOrderProductId && purchaseOrderProductId > 0 ? purchaseOrderProductId : null,
         directus_file_id: directusFileId,
         file_name: file.name,
-        mime_type: file.type || "application/octet-stream",
+        mime_type: validation.canonicalMimeType,
         file_size: file.size,
         remarks: remarks?.trim() || null,
         created_by: actorId ?? null,

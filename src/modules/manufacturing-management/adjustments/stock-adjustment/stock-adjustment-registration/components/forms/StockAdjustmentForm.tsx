@@ -34,6 +34,7 @@ import {
 import { useStockAdjustmentForm } from "../../hooks/useStockAdjustmentForm";
 import { isPostedStatus } from "../../utils/status-utils";
 import { formatPhDateTime } from "../../utils/date-utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -405,6 +406,7 @@ export function StockAdjustmentForm({
   onSuccess,
   mode = "creation",
 }: StockAdjustmentFormProps) {
+  const { timeZone } = useTimeZone();
 
   const {
     fetchById,
@@ -1169,7 +1171,7 @@ export function StockAdjustmentForm({
             <div className="flex items-center gap-2 bg-blue-50/50 dark:bg-blue-900/10 px-3 py-1.5 rounded-lg border border-blue-100 dark:border-blue-800/30">
               <span className="text-[10px] uppercase font-black text-blue-400">Posted At:</span>
               <span className="text-xs font-bold text-blue-700 dark:text-blue-300">
-                {watchedPostedAt ? formatPhDateTime(watchedPostedAt) : "-"}
+                {watchedPostedAt ? formatPhDateTime(watchedPostedAt, { timeZone }) : "-"}
               </span>
             </div>
             <div className="flex items-center gap-2 bg-blue-50/50 dark:bg-blue-900/10 px-3 py-1.5 rounded-lg border border-blue-100 dark:border-blue-800/30">
@@ -1552,7 +1554,7 @@ export function StockAdjustmentForm({
                               </span>
                             </div>
                             <span className="text-[9px] text-muted-foreground/50 shrink-0 pl-2">
-                              {log.timestamp.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                              {formatPhDateTime(log.timestamp, { formatType: "timeOnly", timeZone })}
                             </span>
                           </div>
                         ))}

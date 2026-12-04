@@ -4,7 +4,8 @@ import * as React from "react";
 import { MMInventoryMovement } from "../types";
 import { Card, CardContent } from "@/components/ui/card";
 import { PackageSearch as PHIcon } from "lucide-react";
-import { formatPhtDate } from "../../shared/pht-date";
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface Props {
     movements: MMInventoryMovement[];
@@ -17,6 +18,7 @@ export const PhysicalInventorySummary: React.FC<Props> = ({
     movements,
     costPerUnit = null,
 }) => {
+    const { timeZone } = useTimeZone();
     const phMovements = movements.filter(m =>
         m.transactionType === "PHYSICAL_INVENTORY" ||
         m.referenceNo?.toUpperCase().startsWith("PH")
@@ -58,7 +60,10 @@ export const PhysicalInventorySummary: React.FC<Props> = ({
                                     <tr key={idx} className="hover:bg-muted/20">
                                         <td className="py-2.5 font-mono font-bold">{row.referenceNo}</td>
                                         <td className="py-2.5 text-muted-foreground">
-                                            {formatPhtDate(row.transactionDate)}
+                                            {(() => {
+                                                const formatted = formatInZone(row.transactionDate, timeZone);
+                                                return formatted === "-" ? "-" : formatted.slice(0, 10);
+                                            })()}
                                         </td>
                                         <td className="py-2.5">{row.productName || "Product"}</td>
                                         <td className="py-2.5 font-mono">{row.batchNo || "—"}</td>

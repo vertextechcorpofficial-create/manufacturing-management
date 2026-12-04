@@ -196,7 +196,9 @@ export const QualityAICopilotDrawer: React.FC<QualityAICopilotDrawerProps> = ({
                                                             variant="outline"
                                                             className="text-[9px] bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/40"
                                                         >
-                                                            Rule-based summary — no AI used
+                                                            {aiCommentary.meta.modelUsed.toLowerCase().includes("deterministic")
+                                                                ? "Standard summary — AI temporarily busy"
+                                                                : `Fallback model (${aiCommentary.meta.modelUsed})`}
                                                         </Badge>
                                                     ) : (
                                                         <Badge

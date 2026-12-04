@@ -15,6 +15,9 @@ import {
     TableHead
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import { parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { isCalendarDayExpired } from "../utils/fefoEngine";
 import { Batch, InventoryMovement, Lot, Branch, ProductItem, UnitOfMeasure } from "../types";
 import {
     ArrowDownLeft,
@@ -73,10 +76,8 @@ interface ConflictingMovement {
     reasons: string[];
 }
 
-function isExpired(expirationDate?: string | null): boolean {
-    if (!expirationDate) return false;
-    const expTime = new Date(expirationDate).getTime();
-    return !isNaN(expTime) && expTime <= new Date().setHours(23, 59, 59, 999);
+function isExpired(expirationDate?: string | null, timeZone?: string | null): boolean {
+    return isCalendarDayExpired(expirationDate, timeZone, true);
 }
 
 export default function BatchMovementsDialog({
@@ -90,6 +91,7 @@ export default function BatchMovementsDialog({
     uoms = [],
     loading = false
 }: BatchMovementsDialogProps) {
+    const { timeZone, formatDateTime } = useTimeZone();
     const [showMismatches, setShowMismatches] = React.useState(false);
 
     const matchedLot = React.useMemo(() => {
@@ -109,9 +111,13 @@ export default function BatchMovementsDialog({
             if (!d) return "";
             const str = String(d).trim();
             if (!str) return "";
-            if (str.length >= 10 && str.includes("-")) return str.slice(0, 10);
-            const dt = new Date(str);
-            if (!isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+            const dt = parseUtc(str);
+            if (dt) {
+                const formatted = formatDateTime(dt);
+                if (formatted !== "-") return formatted.slice(0, 10);
+                return str.slice(0, 10);
+            }
             return str.slice(0, 10);
         };
 
@@ -153,11 +159,11 @@ export default function BatchMovementsDialog({
         }).sort((a, b) => {
             const dateA = (a.postedAt || a.posted_at || a.transactionDate || a.transaction_date || 0) as string | number;
             const dateB = (b.postedAt || b.posted_at || b.transactionDate || b.transaction_date || 0) as string | number;
-            const timeA = new Date(dateA).getTime();
-            const timeB = new Date(dateB).getTime();
+            const timeA = parseUtc(dateA)?.getTime() ?? 0;
+            const timeB = parseUtc(dateB)?.getTime() ?? 0;
             return timeB - timeA;
         });
-    }, [batch, movements, targetBranchId]);
+    }, [batch, movements, targetBranchId, formatDateTime]);
 
     const classification = React.useMemo(() => {
         if (!batch) return { code: "OTHER", label: "General", className: "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20" };
@@ -563,7 +569,7 @@ export default function BatchMovementsDialog({
                             <Layers className="h-4 w-4 text-amber-500 shrink-0" />
                             <div className="truncate min-w-0" title={batch.expirationDate ? String(batch.expirationDate).substring(0, 10) : "N/A"}>
                                 <p className="text-[10px] text-muted-foreground uppercase font-semibold" title="Expiration Date">Expiry Date</p>
-                                <p className={`text-xs font-bold truncate ${isExpired(batch.expirationDate) ? "text-rose-600 dark:text-rose-400 font-black" : "text-foreground"}`} title={batch.expirationDate ? String(batch.expirationDate).substring(0, 10) : "N/A"}>
+                                <p className={`text-xs font-bold truncate ${isExpired(batch.expirationDate, timeZone) ? "text-rose-600 dark:text-rose-400 font-black" : "text-foreground"}`} title={batch.expirationDate ? String(batch.expirationDate).substring(0, 10) : "N/A"}>
                                     {batch.expirationDate ? String(batch.expirationDate).substring(0, 10) : "N/A"}
                                 </p>
                             </div>
@@ -809,8 +815,8 @@ export default function BatchMovementsDialog({
                                                                                 )}
                                                                                 {cm.qtyIn === 0 && cm.qtyOut === 0 && "-"}
                                                                             </TableCell>
-                                                                            <TableCell className="py-2.5 text-[11px] text-muted-foreground whitespace-nowrap" title={`Timestamp: ${cm.date ? String(cm.date).replace("T", " ") : "-"}`}>
-                                                                                {cm.date ? String(cm.date).replace("T", " ").slice(0, 16) : "-"}
+                                                                            <TableCell className="py-2.5 text-[11px] text-muted-foreground whitespace-nowrap" title={`Timestamp: ${cm.date ? formatDateTime(cm.date) : "-"}`}>
+                                                                                {cm.date ? formatDateTime(cm.date) : "-"}
                                                                             </TableCell>
                                                                             <TableCell className="py-2.5" title={cm.reasons.join(" • ")}>
                                                                                 <div className="flex flex-col gap-1">
@@ -922,7 +928,7 @@ export default function BatchMovementsDialog({
                                                     const cost = hasCost ? Number(productCost) : null;
                                                     const cond = (m.inventoryCondition ?? m.inventory_condition ?? "GOOD") as string;
                                                     const dateStr = (m.transactionDate ?? m.transaction_date ?? m.postedAt ?? m.posted_at ?? "") as string;
-                                                    const formattedDate = dateStr ? String(dateStr).replace("T", " ").slice(0, 19) : "-";
+                                                    const formattedDate = dateStr ? formatDateTime(dateStr) : "-";
 
                                                     return (
                                                         <motion.tr

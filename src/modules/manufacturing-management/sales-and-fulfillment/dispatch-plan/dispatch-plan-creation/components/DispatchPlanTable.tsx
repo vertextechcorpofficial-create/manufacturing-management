@@ -31,7 +31,6 @@ import {
   formatCurrency,
   formatDateTimeDisplay,
   getDispatchStatusBadgeStyle,
-  getOrderStatusBadgeStyle,
 } from "../../shared.utils";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 
@@ -64,7 +63,7 @@ export const DispatchPlanTable: React.FC<DispatchPlanTableProps> = ({
   onEdit,
   onRetry,
 }) => {
-  const { formatDateTime } = useTimeZone();
+  const { timeZone } = useTimeZone();
   const totalPages = Math.max(1, Math.ceil(totalPlans / pageSize));
   const startRow = totalPlans === 0 ? 0 : (page - 1) * pageSize + 1;
   const endRow = Math.min(page * pageSize, totalPlans);
@@ -154,11 +153,7 @@ export const DispatchPlanTable: React.FC<DispatchPlanTableProps> = ({
               <AnimatePresence mode="popLayout">
                 {plans.map((plan, index) => {
                   const statusBadge = getDispatchStatusBadgeStyle(plan.status);
-                  const canEdit =
-                    plan.status === "Pending" ||
-                    plan.status === "For Approval" ||
-                    plan.status === "Rejected" ||
-                    plan.status === "Returned for Correction";
+                  const canEdit = plan.status === "For Approval";
                   const isRowLoading = loadingPlanId === plan.dispatch_id;
 
                   return (
@@ -172,9 +167,6 @@ export const DispatchPlanTable: React.FC<DispatchPlanTableProps> = ({
                     >
                       <TableCell className="font-mono font-semibold text-xs text-primary">
                         <div>{plan.dispatch_no}</div>
-                        <div className="text-[11px] font-mono font-normal text-muted-foreground mt-0.5">
-                          {formatDateTime(plan.created_at)}
-                        </div>
                       </TableCell>
 
                       <TableCell className="text-sm font-medium">
@@ -200,10 +192,10 @@ export const DispatchPlanTable: React.FC<DispatchPlanTableProps> = ({
                         <div className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-center gap-1.5 text-foreground">
                             <CalendarClock className="h-3 w-3 text-muted-foreground shrink-0" />
-                            <span>ETD: {formatDateTimeDisplay(plan.departure_date)}</span>
+                            <span>ETD: {formatDateTimeDisplay(plan.departure_date, timeZone)}</span>
                           </div>
                           <div className="pl-4 text-muted-foreground">
-                            ETDA: {formatDateTimeDisplay(plan.arrival_date)}
+                            ETDA: {formatDateTimeDisplay(plan.arrival_date, timeZone)}
                           </div>
                         </div>
                       </TableCell>
@@ -218,38 +210,12 @@ export const DispatchPlanTable: React.FC<DispatchPlanTableProps> = ({
                       </TableCell>
 
                       <TableCell>
-                        <div className="flex flex-col items-start gap-1">
-                          <Badge
-                            variant="outline"
-                            className={cn("text-[11px] font-medium", statusBadge.className)}
-                          >
-                            {statusBadge.label}
-                          </Badge>
-                          {plan.order_statuses && plan.order_statuses.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {plan.order_statuses.map((soStatus) => {
-                                const soStyle = getOrderStatusBadgeStyle(soStatus);
-                                return (
-                                  <Badge
-                                    key={soStatus}
-                                    variant="outline"
-                                    className={cn("text-[10px] font-medium px-1.5 py-0 h-4", soStyle.className)}
-                                  >
-                                    SO: {soStyle.label}
-                                  </Badge>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {plan.status === "Rejected" && plan.rejection_reason && (
-                            <span
-                              className="text-[11px] text-rose-600 dark:text-rose-400 max-w-[180px] truncate"
-                              title={plan.rejection_reason}
-                            >
-                              {plan.rejection_reason}
-                            </span>
-                          )}
-                        </div>
+                        <Badge
+                          variant="outline"
+                          className={cn("text-[11px] font-medium", statusBadge.className)}
+                        >
+                          {statusBadge.label}
+                        </Badge>
                       </TableCell>
 
                       <TableCell className="text-right">
@@ -279,9 +245,7 @@ export const DispatchPlanTable: React.FC<DispatchPlanTableProps> = ({
                               className="h-8 px-2.5 text-xs gap-1"
                             >
                               <Pencil className="h-3.5 w-3.5" />
-                              {plan.status === "Rejected" || plan.status === "Returned for Correction"
-                                ? "Revise"
-                                : "Edit"}
+                              Edit
                             </Button>
                           )}
                         </div>

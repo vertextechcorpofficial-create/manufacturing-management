@@ -1,4 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
+import { formatInZone, parseUtc } from '@/lib/datetime';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { useStockTransferBase } from '../../hooks/use-stock-transfer-base';
 import type { OrderGroup, OrderGroupItem, ProductRow, StockTransferRow } from '../../types/stock-transfer.types';
 import { getSummaryUsers, getSummaryUnits, getSummaryAttachments, UnitRow, SummaryAttachment } from '../actions';
@@ -63,6 +65,7 @@ export interface SummaryFilters {
 }
 
 export function useStockTransferSummary() {
+  const { timeZone } = useTimeZone();
   const base = useStockTransferBase({ statuses: [], autoFetch: true });
   
   const [users, setUsers] = useState<UserRow[]>([]);
@@ -136,39 +139,35 @@ export function useStockTransferSummary() {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const applyDatePreset = (preset: DatePreset) => {
-    const now = new Date();
-    const formatDateLocal = (date: Date) => {
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
+    if (preset === 'custom') return;
+
+    const todayFormatted = formatInZone(new Date(), timeZone);
+    if (todayFormatted === '-') return;
+    const today = todayFormatted.slice(0, 10);
+
+    const shiftCalendarDate = (ymd: string, deltaDays: number, deltaMonths = 0): string => {
+      const [year, month, day] = ymd.split('-').map(Number);
+      const shifted = new Date(Date.UTC(year, month - 1 + deltaMonths, day + deltaDays));
+      return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
     };
 
     let from = '';
-    let to = formatDateLocal(now);
+    let to = today;
 
     switch (preset) {
       case 'today':
-        from = to;
+        from = today;
         break;
       case 'yesterday':
-        const yesterday = new Date(now);
-        yesterday.setDate(now.getDate() - 1);
-        from = formatDateLocal(yesterday);
+        from = shiftCalendarDate(today, -1);
         to = from;
         break;
       case 'week':
-        const lastWeek = new Date(now);
-        lastWeek.setDate(now.getDate() - 7);
-        from = formatDateLocal(lastWeek);
+        from = shiftCalendarDate(today, -7);
         break;
       case 'month':
-        const lastMonth = new Date(now);
-        lastMonth.setMonth(now.getMonth() - 1);
-        from = formatDateLocal(lastMonth);
+        from = shiftCalendarDate(today, 0, -1);
         break;
-      case 'custom':
-        return;
     }
 
     setFilters(prev => ({
@@ -297,17 +296,14 @@ export function useStockTransferSummary() {
       // Target Branch Filter
       if (filters.targetBranch !== 'all' && String(group.targetBranch) !== filters.targetBranch) return false;
 
-      // Date Range Filter
+      // Date Range Filter (evaluated in configured timeZone)
       if (filters.dateFrom) {
-        const from = new Date(filters.dateFrom);
-        const reqDate = new Date(group.dateRequested);
-        if (reqDate < from) return false;
+        const formatted = formatInZone(group.dateRequested, timeZone);
+        if (formatted === '-' || formatted.slice(0, 10) < filters.dateFrom) return false;
       }
       if (filters.dateTo) {
-        const to = new Date(filters.dateTo);
-        to.setHours(23, 59, 59, 999);
-        const reqDate = new Date(group.dateRequested);
-        if (reqDate > to) return false;
+        const formatted = formatInZone(group.dateRequested, timeZone);
+        if (formatted === '-' || formatted.slice(0, 10) > filters.dateTo) return false;
       }
 
       // Search Filter (Reference No or Product Name/Barcode)
@@ -357,8 +353,8 @@ export function useStockTransferSummary() {
             valB = b.totalAmount;
             break;
           case 'dateRequested':
-            valA = new Date(a.dateRequested).getTime();
-            valB = new Date(b.dateRequested).getTime();
+            valA = parseUtc(a.dateRequested)?.getTime() ?? 0;
+            valB = parseUtc(b.dateRequested)?.getTime() ?? 0;
             break;
           case 'status':
             valA = a.status;
@@ -376,7 +372,7 @@ export function useStockTransferSummary() {
     }
 
     return result;
-  }, [base, filters, attachmentsByTransferId]);
+  }, [base, filters, attachmentsByTransferId, timeZone]);
 
   const toggleSort = (key: string) => {
     setFilters((prev) => {

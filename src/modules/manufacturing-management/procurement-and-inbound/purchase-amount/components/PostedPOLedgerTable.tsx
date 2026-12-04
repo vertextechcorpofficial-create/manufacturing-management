@@ -14,6 +14,7 @@ import {
     History,
     Layers,
     Loader2,
+    Paperclip,
     Printer,
     Search,
     ShieldCheck,
@@ -38,6 +39,16 @@ interface AuditExpense {
     amount?: number | string | null;
     amount_php?: number | string | null;
     chart_of_account_id?: number | string | null;
+}
+
+interface AuditAttachment {
+    id: number;
+    directus_file_id: string;
+    document_type: string;
+    expense_type_label?: string | null;
+    file_name: string;
+    file_size?: number | null;
+    uploaded_at?: string | null;
 }
 
 interface AuditPurchaseOrder extends PurchaseOrderOption {
@@ -74,6 +85,7 @@ interface PODetails {
             allocation_rule?: string | null;
             exchange_rate?: number | string | null;
         } | null;
+        attachments?: AuditAttachment[];
         expenses?: AuditExpense[];
     };
 }
@@ -98,6 +110,28 @@ function formatAmount(value: number): string {
 
 function formatQuantity(value: number): string {
     return Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 6 });
+}
+
+function formatFileSize(size: number | null | undefined): string {
+    if (size == null || !Number.isFinite(size) || size <= 0) return "—";
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function auditDocumentTypeLabel(documentType: string): string {
+    switch (documentType) {
+        case "PURCHASE_ORDER": return "Purchase Order";
+        case "QA_GOODS_RECEIPT": return "QA Goods Receipt";
+        case "LANDED_COST": return "Landed-Cost Computation";
+        case "STORAGE_LOT_ALLOCATION": return "Storage-Lot Allocation";
+        case "FINANCE_DECISION": return "Finance Decision";
+        default: return documentType ? documentType.replaceAll("_", " ") : "Document";
+    }
+}
+
+function filePreviewUrl(fileId: string): string {
+    return `/api/manufacturing/files?id=${encodeURIComponent(fileId)}`;
 }
 
 function categoryBadgeClass(categoryType?: string): string {
@@ -327,6 +361,8 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
         try {
             setPrintLoading(true);
             await downloadPurchaseOrderPrintable({ purchaseOrderId, documentType: "LANDED_COST" });
+            const refreshed = await fetchPurchaseOrderArchiveStatus(purchaseOrderId).catch(() => null);
+            if (refreshed) setArchiveStatus(refreshed);
             toast.success("Landed-cost printable downloaded.");
         } catch (error) {
             toast.error((error as Error).message || "Unable to generate the landed-cost printable.");
@@ -342,6 +378,11 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
     const totalForeign = Number(purchaseOrder?.total_foreign_currency) || 0;
     const totalPhp = Number(purchaseOrder?.total_amount ?? purchaseOrder?.total_php_value) || 0;
     const expenses = (poDetails?.landedCost?.expenses?.length ? poDetails.landedCost.expenses : poDetails?.importExpenses) || [];
+    const computationAttachments = poDetails?.landedCost?.attachments || [];
+    const archivedDocuments = archiveStatus?.documents || [];
+    const archivedCoreCount = archiveStatus
+        ? archiveStatus.requiredDocumentTypes.filter(type => archiveStatus.archivedDocumentTypes.includes(type)).length
+        : 0;
 
     return (
         <div className="w-full space-y-5" data-testid="purchase-amount-audit-page">
@@ -369,7 +410,113 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
                                 <div><div className="text-[10px] font-bold text-muted-foreground">Posting Status</div><div className="font-bold text-emerald-600">Posted &amp; Capitalized</div></div>
                             </div>
 
-                            <div className="rounded-xl border bg-muted/20 p-3 text-xs"><div className="flex items-center justify-between gap-3"><div><div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Printable archive</div><div className={`mt-1 font-bold ${archiveStatus?.complete ? "text-emerald-600" : "text-amber-600"}`}>{archiveStatus?.status === "ARCHIVED" ? "Archived and ready for audit" : archiveStatus?.status === "PARTIALLY_ARCHIVED" ? "Partially archived" : "Archive pending"}</div></div><div className="text-right text-[10px] text-muted-foreground">{archiveStatus ? `${archiveStatus.archivedDocumentTypes.length}/${archiveStatus.requiredDocumentTypes.length} core documents` : "Status unavailable"}</div></div>{archiveStatus && archiveStatus.missingDocumentTypes.length > 0 && <div className="mt-2 text-[10px] text-muted-foreground">Missing: {archiveStatus.missingDocumentTypes.join(", ")}</div>}</div>
+                            <div className="rounded-xl border bg-muted/20 p-3 text-xs"><div className="flex items-center justify-between gap-3"><div><div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Printable archive</div><div className={`mt-1 font-bold ${archiveStatus?.complete ? "text-emerald-600" : "text-amber-600"}`}>{archiveStatus?.status === "ARCHIVED" ? "Archived and ready for audit" : archiveStatus?.status === "PARTIALLY_ARCHIVED" ? "Partially archived" : "Archive pending"}</div></div><div className="text-right text-[10px] text-muted-foreground">{archiveStatus ? `${archivedCoreCount}/${archiveStatus.requiredDocumentTypes.length} core documents` : "Status unavailable"}</div></div>{archiveStatus && archiveStatus.missingDocumentTypes.length > 0 && <div className="mt-2 text-[10px] text-muted-foreground">Missing: {archiveStatus.missingDocumentTypes.join(", ")}</div>}</div>
+
+                            <div className="space-y-3 rounded-xl border bg-card p-3 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                                        <Paperclip className="h-3.5 w-3.5 text-primary" />
+                                        Attached Computation &amp; Audit Documents
+                                    </h4>
+                                    <span className="text-[10px] text-muted-foreground">
+                                        {computationAttachments.length} computation {computationAttachments.length === 1 ? "file" : "files"} · {archivedDocuments.length} archived {archivedDocuments.length === 1 ? "document" : "documents"}
+                                    </span>
+                                </div>
+
+                                <div className="space-y-2">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded computation files</div>
+                                    {computationAttachments.length === 0 ? (
+                                        <div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">No computation documents attached.</div>
+                                    ) : (
+                                        <div className="overflow-x-auto rounded-lg border bg-background">
+                                            <table className="w-full min-w-[760px] text-left">
+                                                <thead className="border-b bg-muted/50 text-[10px] font-bold uppercase text-muted-foreground">
+                                                    <tr>
+                                                        <th className="p-2.5">Expense Tag / Category</th>
+                                                        <th className="p-2.5">File</th>
+                                                        <th className="p-2.5 text-right">Size</th>
+                                                        <th className="p-2.5 text-right">Uploaded (PHT)</th>
+                                                        <th className="p-2.5 text-right">Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y">
+                                                    {computationAttachments.map(attachment => (
+                                                        <tr key={`computation-attachment-${attachment.id}`}>
+                                                            <td className="p-2.5">
+                                                                <span className="inline-flex items-center whitespace-nowrap rounded border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-[10px] font-bold uppercase leading-none text-blue-600">
+                                                                    {attachment.expense_type_label || "Unclassified (legacy)"} · {attachment.document_type.replaceAll("_", " ")}
+                                                                </span>
+                                                            </td>
+                                                            <td className="p-2.5 font-semibold">
+                                                                <div className="max-w-[320px] truncate" title={attachment.file_name}>{attachment.file_name}</div>
+                                                            </td>
+                                                            <td className="p-2.5 text-right font-mono tabular-nums">{formatFileSize(attachment.file_size)}</td>
+                                                            <td className="p-2.5 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{formatPhtDateTime(attachment.uploaded_at)}</td>
+                                                            <td className="p-2.5 text-right">
+                                                                <a href={filePreviewUrl(attachment.directus_file_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 text-[10px] font-bold text-primary hover:bg-primary/10" aria-label={`Preview ${attachment.file_name}`}>
+                                                                    <Eye className="h-3 w-3" /> Preview
+                                                                </a>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="space-y-2">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Archived core &amp; audit documents</div>
+                                    {!archiveStatus ? (
+                                        <div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">Archive status unavailable; archived documents cannot be listed.</div>
+                                    ) : archivedDocuments.length === 0 ? (
+                                        <div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">No archived documents yet.</div>
+                                    ) : (
+                                        <div className="overflow-x-auto rounded-lg border bg-background">
+                                            <table className="w-full min-w-[760px] text-left">
+                                                <thead className="border-b bg-muted/50 text-[10px] font-bold uppercase text-muted-foreground">
+                                                    <tr>
+                                                        <th className="p-2.5">Document Category</th>
+                                                        <th className="p-2.5">File</th>
+                                                        <th className="p-2.5 text-right">Size</th>
+                                                        <th className="p-2.5 text-right">Uploaded (PHT)</th>
+                                                        <th className="p-2.5 text-right">Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y">
+                                                    {archivedDocuments.map(document => {
+                                                        const isCore = Boolean(archiveStatus?.requiredDocumentTypes.includes(document.documentType));
+                                                        return (
+                                                            <tr key={`archived-document-${document.archiveId}`}>
+                                                                <td className="p-2.5">
+                                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                                        <span className="inline-flex items-center whitespace-nowrap rounded border border-muted-foreground/20 bg-muted/50 px-2 py-0.5 text-[10px] font-bold uppercase leading-none text-foreground">
+                                                                            {auditDocumentTypeLabel(document.documentType)}
+                                                                        </span>
+                                                                        <span className={`inline-flex items-center whitespace-nowrap rounded border px-2 py-0.5 text-[9px] font-bold uppercase leading-none ${isCore ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-600" : "border-amber-500/20 bg-amber-500/10 text-amber-600"}`}>
+                                                                            {isCore ? "Core" : "Supporting"}
+                                                                        </span>
+                                                                    </div>
+                                                                </td>
+                                                                <td className="p-2.5 font-semibold">
+                                                                    <div className="max-w-[320px] truncate" title={document.fileName}>{document.fileName}</div>
+                                                                </td>
+                                                                <td className="p-2.5 text-right font-mono tabular-nums">{formatFileSize(document.fileSize)}</td>
+                                                                <td className="p-2.5 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{formatPhtDateTime(document.uploadedAt || document.generatedAt)}</td>
+                                                                <td className="p-2.5 text-right">
+                                                                    <a href={filePreviewUrl(document.fileId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 text-[10px] font-bold text-primary hover:bg-primary/10" aria-label={`View ${document.fileName}`}>
+                                                                        <Eye className="h-3 w-3" /> View
+                                                                    </a>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
 
                             {expenses.length > 0 && <div className="space-y-2"><h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground"><Layers className="h-3.5 w-3.5 text-primary" />Capitalized Expenses and GL Mapping</h4><div className="overflow-hidden rounded-xl border bg-background text-xs"><table className="w-full text-left"><thead className="border-b bg-muted/50 text-[10px] font-bold uppercase text-muted-foreground"><tr><th className="p-2.5">Expense Type</th><th className="p-2.5">Chart of Account</th><th className="p-2.5 text-right">Fee Amount (PHP)</th></tr></thead><tbody className="divide-y">{expenses.map((expense, index) => { const coa = poDetails.chartOfAccounts?.find(account => String(account.coa_id ?? account.id) === String(expense.chart_of_account_id)); const coaTitle = coa ? `[${coa.gl_code || "GL"}] ${coa.account_title || coa.account_name || "Unnamed account"}` : expense.chart_of_account_id ? `Account ID #${expense.chart_of_account_id}` : "Mapped by expense type"; return <tr key={`${expense.id ?? expense.overhead_id ?? "expense"}-${index}`}><td className="p-2.5 font-semibold">{expense.expense_type || "Unclassified legacy expense"}</td><td className="p-2.5 text-muted-foreground">{coaTitle}</td><td className="p-2.5 text-right font-mono font-bold text-emerald-600">PHP {Number(expense.amount_php ?? expense.amount ?? 0).toFixed(PROCUREMENT_MONEY_DECIMAL_SCALE)}</td></tr>; })}</tbody></table></div></div>}
 
@@ -380,7 +527,7 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
                                         <thead className="border-b bg-muted/50 text-[10px] font-bold uppercase text-muted-foreground">
                                             <tr>
                                                 <th className="p-2.5">Material</th>
-                                                <th className="p-2.5">Category</th>
+                                                <th className="w-[120px] whitespace-nowrap p-2.5">Product Type</th>
                                                 <th className="p-2.5 text-center">UOM</th>
                                                 <th className="p-2.5 text-right">Received Qty</th>
                                                 <th className="p-2.5 text-right">List Price ({currencyCode})</th>
@@ -407,7 +554,7 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
                                                     <tr key={`${line.purchase_order_product_id}-${index}`}>
                                                         <td className="p-2.5 font-semibold">{productName}</td>
                                                         <td className="p-2.5">
-                                                            <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${categoryBadgeClass(line.category_type)}`}>
+                                                            <span className={`inline-flex items-center whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-bold leading-none ${categoryBadgeClass(line.category_type)}`}>
                                                                 {categoryBadgeLabel(line.category_type)}
                                                             </span>
                                                         </td>

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeDemandForecastingReport } from "../auth";
 import { resolveServerAiTier } from "../_report-service";
-import { runCoreAiAnalysis, parseJsonSafe } from "@/lib/ai";
+import { runCoreAiAnalysis, parseJsonSafe, aiJsonSuccess, aiJsonError } from "@/lib/ai";
 import type { GlobalAiTierSlug } from "@/lib/ai";
 import type {
     AICommentaryItem,
@@ -341,10 +341,11 @@ Rules:
             }
         };
 
-        return NextResponse.json(finalPayload);
+        return aiJsonSuccess(finalPayload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to generate AI demand commentary.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "ai"
+        });
     }
 }

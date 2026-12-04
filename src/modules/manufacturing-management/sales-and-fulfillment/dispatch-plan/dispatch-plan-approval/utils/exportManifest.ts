@@ -39,7 +39,7 @@ export const exportDispatchManifestPDF = (
 
   const driver = plan.driver_name && plan.driver_name !== "-" ? plan.driver_name : "External 3PL Driver";
   const helpers = plan.helper_name && plan.helper_name !== "-" ? plan.helper_name : "None";
-  const depTime = plan.departure_date ? new Date(plan.departure_date).toLocaleString("en-PH") : "TBD";
+  const depTime = plan.departure_date ? formatInZone(plan.departure_date, timeZone) : "TBD";
 
   // --- 1. COMPACT HEADER ---
   doc.setFontSize(14);

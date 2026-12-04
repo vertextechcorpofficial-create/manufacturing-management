@@ -22,10 +22,10 @@ import {
     PROCUREMENT_MONEY_DECIMAL_SCALE
 } from "@/modules/manufacturing-management/decimal";
 import {
-    getActiveExpenseTypeOptions,
     listExpenseTypeRecords,
     type ExpenseTypeRecord,
 } from "@/app/api/manufacturing/expense-types/_domain";
+import { getLandedExpenseTypeOptions } from "@/app/api/manufacturing/procurement-and-inbound/landed-expense-types/_domain";
 
 export const COMPUTATION_COLLECTION = "purchase_order_landed_cost_computations";
 export const ATTACHMENT_COLLECTION = "purchase_order_landed_cost_attachments";
@@ -116,6 +116,7 @@ export interface LandedCostInputLine {
     productId: number;
     productName: string;
     categoryType: "RAW_MATERIAL" | "PACKAGING" | "FINISHED_GOODS";
+    /** Landed-cost base: accepted GOOD plus bad-order DAMAGED received units. */
     quantity: number;
     baseUnitCostPhp: number;
     unitPriceForeign: number;
@@ -129,9 +130,9 @@ export interface LandedCostInputLine {
     unitPriceTransaction: number;
     /** Item discount rate from the purchase-order line. */
     discountPercent: number;
-    /** Discount amount in the purchase-order currency (fixed line discount, or percent applied to the accepted quantity). */
+    /** Discount amount in the purchase-order currency (fixed line discount, or percent applied to the landed-cost quantity). */
     discountAmountTransaction: number;
-    /** Net amount in the purchase-order currency: accepted qty × transaction unit price − discount. */
+    /** Net amount in the purchase-order currency: landed-cost quantity × transaction unit price − discount. */
     netAmountTransaction: number;
     /** Product base unit (e.g. BAG, PKG, KG). */
     uom: string;
@@ -159,6 +160,14 @@ export interface ComputationRecord extends DirectusRecord {
     exchange_rate?: number | string | null;
     fg_value_share?: number | string | null;
     fg_fee_pool?: number | string | null;
+}
+
+export function formatLandedCostComputationReference(
+    computation: Pick<ComputationRecord, "id"> & { finalized_at?: unknown; created_at?: unknown; updated_at?: unknown }
+): string {
+    const source = String(computation.finalized_at || computation.created_at || computation.updated_at || "").trim();
+    const year = /^(\d{4})/.exec(source)?.[1] ?? String(new Date().getFullYear());
+    return `LC-${year}-${String(computation.id).padStart(6, "0")}`;
 }
 
 export class LandedCostDomainError extends Error {
@@ -481,11 +490,19 @@ async function loadOverheadTypeMap(): Promise<Map<number, OverheadTypeRecord>> {
 }
 
 export async function getLandedCostExpenseTypes(): Promise<LandedCostExpenseTypeOption[]> {
-    return getActiveExpenseTypeOptions();
+    try {
+        return await getLandedExpenseTypeOptions();
+    } catch (error) {
+        // A transient catalog failure must not take down the purchase-amount
+        // landing page. The landed-expense dropdown will render its setup link
+        // until the catalog recovers.
+        console.error("[Landed Cost] Unable to load landed expense types:", error);
+        return [];
+    }
 }
 
 async function resolveExpenseInputs(expenses: LandedCostExpenseInput[]): Promise<LandedCostExpenseInput[]> {
-    const expenseTypes = await getActiveExpenseTypeOptions();
+    const expenseTypes = await getLandedExpenseTypeOptions();
     const expenseTypeMap = new Map(expenseTypes.map(option => [option.id, option]));
     const resolved: LandedCostExpenseInput[] = [];
 
@@ -509,14 +526,14 @@ async function resolveExpenseInputs(expenses: LandedCostExpenseInput[]): Promise
             throw new LandedCostDomainError(
                 400,
                 "LANDED_COST_EXPENSE_AMOUNT_REQUIRED",
-                "Enter a positive amount for every selected operational expense type."
+                "Enter a positive amount for every selected landed expense type."
             );
         }
         if (!overheadId) {
             throw new LandedCostDomainError(
                 400,
                 "LANDED_COST_EXPENSE_TYPE_REQUIRED",
-                "Select an operational expense type for every landed-cost expense."
+                "Select a landed expense type for every landed-cost expense."
             );
         }
 
@@ -525,7 +542,7 @@ async function resolveExpenseInputs(expenses: LandedCostExpenseInput[]): Promise
             throw new LandedCostDomainError(
                 409,
                 "LANDED_COST_EXPENSE_TYPE_INVALID",
-                "The selected operational expense type is inactive, unmapped, or no longer available.",
+                "The selected landed expense type is inactive, unmapped, or no longer available.",
                 { overheadId }
             );
         }
@@ -650,11 +667,16 @@ export async function loadLandedCostSnapshot(
         const lineReceipts = activeReceivingRows.filter(row => resolvePurchaseOrderLineId(row, lineRows) === key);
         const quantity = lineReceipts.reduce((sum, row) => {
             const qaStatus = String(row.qa_status || "").toUpperCase();
-            if (qaStatus === "GOOD") {
-                const allocated = asNumber(row.quantity_allocated ?? row.received_quantity);
+            // Landed cost is allocated over all physically received units. Bad-order
+            // (DAMAGED) units still carry supplier cost; quarantined/expired units
+            // stay outside the base until their disposition is resolved.
+            if (qaStatus === "GOOD" || qaStatus === "DAMAGED") {
+                const allocated = qaStatus === "DAMAGED"
+                    ? asNumber(row.quantity_allocated ?? 0)
+                    : asNumber(row.quantity_allocated ?? row.received_quantity);
                 return sum + allocated;
             }
-            if (qaStatus === "DAMAGED" || qaStatus === "QUARANTINED" || qaStatus === "EXPIRED") {
+            if (qaStatus === "QUARANTINED" || qaStatus === "EXPIRED") {
                 return sum;
             }
             const received = asNumber(row.received_quantity);
@@ -696,7 +718,7 @@ export async function loadLandedCostSnapshot(
     }
 
     if (lines.length === 0) {
-        throw new LandedCostDomainError(409, "NO_ACCEPTED_RECEIPTS", "No accepted received quantities are available for landed-cost finalization.");
+        throw new LandedCostDomainError(409, "NO_ACCEPTED_RECEIPTS", "No received quantities are available for landed-cost finalization.");
     }
 
     return {
@@ -768,11 +790,11 @@ export async function uploadLandedCostAttachment(input: {
     actorId?: number | null;
 }) {
     await assertAttachmentDraft(input.purchaseOrderId, input.computationId);
-    const overheadTypes = await loadOverheadTypeMap();
     const expenseTypeId = asPositiveId(input.expenseTypeId);
-    const expenseType = expenseTypeId ? overheadTypes.get(expenseTypeId) : undefined;
+    const landedTypes = await getLandedExpenseTypeOptions();
+    const expenseType = expenseTypeId ? landedTypes.find(type => type.id === expenseTypeId) : undefined;
     if (!expenseTypeId || !expenseType) {
-        throw new LandedCostDomainError(400, "ATTACHMENT_EXPENSE_TYPE_REQUIRED", "Select a valid operational expense type before uploading a computation document.");
+        throw new LandedCostDomainError(400, "ATTACHMENT_EXPENSE_TYPE_REQUIRED", "Select a valid landed expense type before uploading a computation document.");
     }
     if (!isAllowedAttachment(input.file)) {
         throw new LandedCostDomainError(400, "ATTACHMENT_TYPE_INVALID", "Only PDF and XLSX computation files are accepted.");
@@ -823,7 +845,7 @@ export async function uploadLandedCostAttachment(input: {
         return {
             ...metadata,
             expense_type_id: expenseTypeId,
-            expense_type_label: String(expenseType.overhead_name || "")
+            expense_type_label: expenseType.label
         } as unknown as LandedCostAttachment;
     } catch (error) {
         await fetch(`${DIRECTUS_URL}/files/${encodeURIComponent(fileId)}`, {

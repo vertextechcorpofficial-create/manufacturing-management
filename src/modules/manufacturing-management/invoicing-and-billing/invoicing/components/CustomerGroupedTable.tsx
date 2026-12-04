@@ -10,7 +10,7 @@ import {
     TableRow,
 } from "@/components/ui/table";
 import { CustomerGroup, SalesOrder, ReceiptType } from "../types";
-import { formatToPHT } from "../utils/dateUtils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { ChevronDown, ChevronRight, FileText, User, Hash, Calendar, MapPin, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -31,6 +31,7 @@ interface CustomerGroupedTableProps {
 }
 
 export const CustomerGroupedTable: React.FC<CustomerGroupedTableProps> = ({ groups, onUpdateRemarks, onUpdateReceiptType }) => {
+    const { formatDateTime } = useTimeZone();
     const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
     const [selectedOrder, setSelectedOrder] = useState<SalesOrder | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -112,7 +113,7 @@ export const CustomerGroupedTable: React.FC<CustomerGroupedTableProps> = ({ grou
     };
 
     const formatDate = (dateString?: string) => {
-        return formatToPHT(dateString, "MMM dd, yyyy");
+        return formatDateTime(dateString);
     };
 
     const formatCurrency = (amount: number) => {

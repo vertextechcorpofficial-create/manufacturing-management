@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { authorizeProductionPerformanceReport } from "../auth";
 import { buildProductionPerformanceReport } from "../_report-service";
+import { aiJsonError } from "@/lib/ai";
+import { nowUtcSql } from "@/lib/datetime";
 import type {
     ProductionAIAnalysisPayload,
     ProductionPerformanceFilters,
@@ -22,12 +24,7 @@ function buildPrintableHtml(
 
 ): string {
     const kpis = report.kpis;
-    const dateStr = new Date().toLocaleDateString("en-PH", {
-        timeZone: "Asia/Manila",
-        year: "numeric",
-        month: "long",
-        day: "numeric"
-    });
+    const dateStr = nowUtcSql();
 
     const formatPct = (val: number | null) => (val !== null ? `${val.toFixed(1)}%` : "-");
     const formatNum = (val: number | null) => (val !== null ? val.toLocaleString() : "-");
@@ -158,7 +155,7 @@ function buildPrintableHtml(
         </div>
         <div class="kpi-card">
             <div class="kpi-label">Total Downtime</div>
-            <div class="kpi-value">${kpis.totalDowntimeHrs !== null ? `${kpis.totalDowntimeHrs} hrs` : "0.0 hrs"}</div>
+            <div class="kpi-value">${kpis.totalDowntimeHrs !== null ? `${kpis.totalDowntimeHrs} hrs` : "-"}</div>
         </div>
     </div>
 
@@ -173,14 +170,13 @@ function buildPrintableHtml(
                 <th>Target Qty</th>
                 <th>Actual Qty</th>
                 <th>Yield %</th>
-                <th>Scrap %</th>
+                <th>Scrap / Reject %</th>
                 <th>QA Pass %</th>
                 <th>Cycle Time</th>
             </tr>
         </thead>
         <tbody>
             ${report.jobOrders
-                .slice(0, 100)
                 .map(
                     (j) => `<tr>
                 <td><strong>${j.jobOrderNo}</strong></td>
@@ -199,14 +195,14 @@ function buildPrintableHtml(
         </tbody>
     </table>
 
-    <div class="section-title">Top Loss Drivers & Bottlenecks</div>
+    <div class="section-title">Top Scrap & Reject Drivers</div>
     <table>
         <thead>
             <tr>
                 <th>Source / Area</th>
                 <th>Type</th>
-                <th>Loss Volume</th>
-                <th>% of Total Loss</th>
+                <th>Scrap & Reject Volume</th>
+                <th>% of Total</th>
             </tr>
         </thead>
         <tbody>
@@ -255,11 +251,11 @@ async function buildExcelWorkbook(
         { field: "Total Job Orders Evaluated", value: report.kpis.totalJobOrders },
         { field: "Completed Job Orders", value: report.kpis.completedJobOrders },
         { field: "Average Yield Rate", value: report.kpis.avgYieldRatePct !== null ? `${report.kpis.avgYieldRatePct}%` : "-" },
-        { field: "Average Scrap Rate", value: report.kpis.avgScrapRatePct !== null ? `${report.kpis.avgScrapRatePct}%` : "-" },
+        { field: "Average Scrap & Reject Rate", value: report.kpis.avgScrapRatePct !== null ? `${report.kpis.avgScrapRatePct}%` : "-" },
         { field: "Average Rejection Rate", value: report.kpis.avgRejectionRatePct !== null ? `${report.kpis.avgRejectionRatePct}%` : "-" },
         { field: "Overall QA Pass Rate", value: report.kpis.qaPassRatePct !== null ? `${report.kpis.qaPassRatePct}%` : "-" },
         { field: "Average Cycle Time (Hours)", value: report.kpis.avgCycleTimeHrs !== null ? report.kpis.avgCycleTimeHrs : "-" },
-        { field: "Total Downtime (Hours)", value: report.kpis.totalDowntimeHrs !== null ? report.kpis.totalDowntimeHrs : 0 }
+        { field: "Total Downtime (Hours)", value: report.kpis.totalDowntimeHrs !== null ? report.kpis.totalDowntimeHrs : "-" }
     ]);
 
     // Sheet 2: Job Orders
@@ -392,18 +388,17 @@ export async function POST(request: Request) {
                 headers: {
                     "Content-Type":
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "Content-Disposition": `attachment; filename="Production-Performance-Report-${new Date()
-                        .toISOString()
-                        .slice(0, 10)}.xlsx"`,
+                    "Content-Disposition": `attachment; filename="Production-Performance-Report-${nowUtcSql().slice(0, 10)}.xlsx"`,
                     "Cache-Control": "no-cache"
                 }
             });
         }
 
-        return NextResponse.json({ error: "Unsupported export format." }, { status: 400 });
+        return NextResponse.json({ error: "Please choose PDF or Excel export." }, { status: 400 });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to generate report export.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "production-performance-report",
+            context: "export"
+        });
     }
 }

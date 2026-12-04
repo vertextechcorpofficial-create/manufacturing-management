@@ -14,10 +14,10 @@ import { DispatchPlanEditModal } from "./components/DispatchPlanEditModal";
 import { DispatchPlanViewModal } from "./components/DispatchPlanViewModal";
 
 const STATUS_OPTIONS = [
-  { value: "Pending", label: "For Approval" },
-  { value: "Approved", label: "Approved" },
-  { value: "Dispatched", label: "Dispatched" },
-  { value: "Rejected", label: "Returned for Correction" },
+  { value: "For Approval", label: "For Approval" },
+  { value: "For Clearance", label: "For Clearance" },
+  { value: "Posted", label: "Posted" },
+  { value: "Reject", label: "Reject" },
 ];
 
 export default function DispatchPlanCreationModule() {
@@ -194,7 +194,7 @@ export default function DispatchPlanCreationModule() {
           </Badge>
           {counts.Rejected > 0 && (
             <Badge variant="outline" className="bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300">
-              {counts.Rejected} Returned
+              {counts.Rejected} Rejected
             </Badge>
           )}
         </div>

@@ -16,6 +16,7 @@ import { SummaryOrderGroup } from '../hooks/use-stock-transfer-summary';
 import { CompanyData, StockTransferRow } from '../../types/stock-transfer.types';
 import { calculateUnitPrice, formatQuantity } from '../../services/stock-transfer.helpers';
 import { formatPhDateTime } from '../../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { extractLotGroups, formatHierarchicalLotBatches } from '../../utils/generate-stock-transfer-pdf';
 import { PrintTemplate } from './PrintTemplate';
 
@@ -40,6 +41,7 @@ export function SummaryPrintPreview({
   getUnitName,
   salesmanName,
 }: SummaryPrintPreviewProps) {
+  const { timeZone, formatDateTime } = useTimeZone();
   const [generating, setGenerating] = useState(false);
   const [companyData, setCompanyData] = useState<CompanyData | null>(null);
   const templateRef = useRef<HTMLDivElement>(null);
@@ -180,7 +182,7 @@ export function SummaryPrintPreview({
       doc.setFontSize(9);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(0, 0, 0);
-      doc.text(formatPhDateTime(group.dateRequested, { formatType: 'dateOnly' }), margin + 3, y + 22);
+      doc.text(formatPhDateTime(group.dateRequested, { formatType: 'dateOnly', timeZone }), margin + 3, y + 22);
       doc.text((group.status || 'PENDING').toUpperCase(), margin + colW + 3, y + 22);
 
       y += 32;
@@ -198,7 +200,7 @@ export function SummaryPrintPreview({
          let prodDesc = product?.product_name || `ID: ${item.product_id}`;
          const lotGroups = extractLotGroups(item);
          if (lotGroups.length > 0) {
-           const batchDetails = formatHierarchicalLotBatches(lotGroups);
+           const batchDetails = formatHierarchicalLotBatches(lotGroups, timeZone);
            prodDesc += `\n${batchDetails}`;
          }
 
@@ -306,7 +308,7 @@ export function SummaryPrintPreview({
         doc.setFontSize(6);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 100, 100);
-        const dateStr = sig.date ? formatPhDateTime(sig.date, { formatType: 'dateOnly' }) : '—';
+        const dateStr = sig.date ? formatPhDateTime(sig.date, { formatType: 'dateOnly', timeZone }) : '—';
         doc.text(`Date: ${dateStr}`, midX, y + 11, { align: 'center' });
       });
 
@@ -321,7 +323,7 @@ export function SummaryPrintPreview({
         doc.setFontSize(6);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(150, 150, 150);
-        doc.text(`Printed: ${new Date().toLocaleString('en-PH')} · VOS Web Supply Chain Management System`, margin, pageH - 8);
+        doc.text(`Printed: ${formatDateTime(new Date())} · VOS Web Supply Chain Management System`, margin, pageH - 8);
         doc.text(`Page ${i} of ${totalPages}`, pageW - margin, pageH - 8, { align: 'right' });
       }
 
@@ -332,7 +334,7 @@ export function SummaryPrintPreview({
       setGenerating(false);
       return null;
     }
-  }, [group, companyData, getBranchName, getUnitName, getUserName, salesmanName]);
+  }, [group, companyData, getBranchName, getUnitName, getUserName, salesmanName, timeZone, formatDateTime]);
 
   const handlePrint = useCallback(async () => {
     const doc = await generatePDF();

@@ -101,7 +101,7 @@ export const DispatchApprovalDetailModal: React.FC<DispatchApprovalDetailModalPr
   if (!plan) return null;
 
   const statusBadge = getDispatchStatusBadgeStyle(plan.status);
-  const isPending = plan.status === "Pending";
+  const isPending = plan.status === "For Approval";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -125,7 +125,10 @@ export const DispatchApprovalDetailModal: React.FC<DispatchApprovalDetailModalPr
             </Badge>
           </div>
 
-          {plan.status === "Approved" && (
+          {(plan.status === "For Clearance" ||
+            plan.status === "Posted" ||
+            plan.status === "For Dispatch" ||
+            plan.status === "For Inbound") && (
             <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/30 dark:border-emerald-900 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>
@@ -136,12 +139,12 @@ export const DispatchApprovalDetailModal: React.FC<DispatchApprovalDetailModalPr
             </div>
           )}
 
-          {plan.status === "Rejected" && (
+          {plan.status === "Reject" && (
             <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <div>
                 <span>
-                  Returned by <strong>{plan.rejected_by_name || "-"}</strong> on{" "}
+                  Rejected by <strong>{plan.rejected_by_name || "-"}</strong> on{" "}
                   <span className="font-mono">{formatDateTime(plan.rejected_at)}</span>
                 </span>
                 {plan.rejection_reason && (
@@ -174,8 +177,8 @@ export const DispatchApprovalDetailModal: React.FC<DispatchApprovalDetailModalPr
                 vehicle_id: plan.vehicle_id,
                 driver_id: plan.driver_id,
                 helper_id: plan.helper_id,
-                departure_date: toDateTimeLocalValue(plan.departure_date),
-                arrival_date: toDateTimeLocalValue(plan.arrival_date),
+                departure_date: toDateTimeLocalValue(plan.departure_date, timeZone),
+                arrival_date: toDateTimeLocalValue(plan.arrival_date, timeZone),
                 remarks: plan.remarks || "",
               }}
               branches={[]}
@@ -211,6 +214,7 @@ export const DispatchApprovalDetailModal: React.FC<DispatchApprovalDetailModalPr
           <ApprovalDecisionPanel
             dispatchNo={plan.dispatch_no}
             stopCount={plan.sales_orders.length}
+            stops={stops}
             isSubmitting={isSubmitting}
             onDecide={onDecide}
             onClose={() => onOpenChange(false)}

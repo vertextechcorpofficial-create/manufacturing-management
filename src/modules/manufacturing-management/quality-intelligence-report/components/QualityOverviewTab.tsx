@@ -213,8 +213,9 @@ export const QualityOverviewTab: React.FC<QualityOverviewTabProps> = ({ payload 
                                                             {safeFormatPercent(d.scrapRatePct)}
                                                         </span>
                                                     </div>
-                                                    <div className="text-[10px] text-muted-foreground pt-1 border-t border-border/50">
-                                                        Inspected: {d.inspectedQty.toLocaleString()} units
+                                                    <div className="text-[10px] text-muted-foreground pt-1 border-t border-border/50 space-y-0.5">
+                                                        <div>Inspected: {d.inspectedQty.toLocaleString()} units</div>
+                                                        <div>Defective: {d.defectiveQty.toLocaleString()} units</div>
                                                     </div>
                                                 </div>
                                             );
@@ -329,8 +330,13 @@ export const QualityOverviewTab: React.FC<QualityOverviewTabProps> = ({ payload 
                                 Calculated strictly as units that passed all in-process QA checkpoints on the initial run. Batches with QA Hold statuses, dispositions, or replacement job orders are excluded from First Pass Yield.
                             </p>
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-1">
                             <span>Evaluated Job Orders: <strong>{kpis.totalJobOrders}</strong></span>
+                            {(kpis.excludedReworkCount ?? 0) > 0 && (
+                                <span className="text-amber-700 dark:text-amber-400">
+                                    Rework Excluded: <strong>{kpis.excludedReworkCount}</strong>
+                                </span>
+                            )}
                             <span>Repeat Defect Types: <strong>{kpis.repeatDefectCount}</strong></span>
                         </div>
                     </CardContent>

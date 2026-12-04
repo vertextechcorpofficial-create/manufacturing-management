@@ -1,5 +1,6 @@
 // src/app/api/arf/inventory-management/physical-inventory/header/[id]/commit/route.ts
 import { NextRequest, NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 
 const DIRECTUS_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const DIRECTUS_TOKEN =
@@ -196,18 +197,12 @@ export async function POST(_req: NextRequest, context: RouteContext) {
 
         const total_amount = sumHeaderTotalAmount(details);
 
-        const getPhTimeISOString = () => {
-            const d = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" }));
-            const pad = (n: number) => n.toString().padStart(2, "0");
-            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-        };
-
         const updated = await directusPatch<PhysicalInventoryHeaderRow>(
             `/items/${TABLE_PH}/${headerId}`,
             {
                 isComitted: 1,
                 isCancelled: 0,
-                committed_at: getPhTimeISOString(),
+                committed_at: nowUtcSql(),
                 total_amount,
             },
         );

@@ -2,7 +2,9 @@ import React from "react";
 import { motion } from "framer-motion";
 import { Search, Loader2, Layers, ChevronsLeft, ChevronsRight, AlertTriangle, ShieldAlert, History, Building2 } from "lucide-react";
 import { Batch, Lot, type BatchStatus } from "../types";
-import { getFefoPriorityMap } from "../utils/fefoEngine";
+import { getFefoPriorityMap, isCalendarDayExpired } from "../utils/fefoEngine";
+import { parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { SearchableLotSelect } from "./SearchableLotSelect";
 import {
     Table,
@@ -54,6 +56,7 @@ export default function BatchTable({
     onAddClick,
     onViewMovements
 }: BatchTableProps) {
+    const { timeZone } = useTimeZone();
     const [currentPage, setCurrentPage] = React.useState(1);
     const [pageSize, setPageSize] = React.useState(10);
 
@@ -157,7 +160,7 @@ export default function BatchTable({
                         <TableBody>
                             {paginatedBatches.map((batch, idx) => {
                                 const unitLabel = batch.uomShortcut || batch.uomName || "";
-                                const isExpired = checkIsExpired(batch.expirationDate, batch.qaStatus, batch.status);
+                                const isExpired = checkIsExpired(batch.expirationDate, batch.qaStatus, batch.status, timeZone);
                                 const isNearExpiry = !isExpired && checkNearExpiry(batch.expirationDate);
                                 const fefoInfo = fefoMap.get(batch.batchId);
 
@@ -399,16 +402,13 @@ export function getBatchStatusBadge(status: BatchStatus) {
 
 function checkNearExpiry(expDate?: string): boolean {
     if (!expDate) return false;
-    const expTime = new Date(expDate).getTime();
-    if (isNaN(expTime)) return false;
+    const parsed = parseUtc(expDate);
+    if (!parsed) return false;
     const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-    return expTime - Date.now() <= thirtyDaysMs;
+    return parsed.getTime() - Date.now() <= thirtyDaysMs;
 }
 
-function checkIsExpired(expDate?: string, qaStatus?: string, status?: string): boolean {
+function checkIsExpired(expDate?: string, qaStatus?: string, status?: string, timeZone?: string | null): boolean {
     if (qaStatus === "EXPIRED" || status === "EXPIRED") return true;
-    if (!expDate) return false;
-    const expTime = new Date(expDate).getTime();
-    if (isNaN(expTime)) return false;
-    return expTime <= new Date().setHours(23, 59, 59, 999);
+    return isCalendarDayExpired(expDate, timeZone, true);
 }

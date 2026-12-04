@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useTransition } from "react";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 import { 
@@ -24,6 +25,7 @@ const initialFilters: WipFilterState = {
 };
 
 export function useWipTracking() {
+    const { formatDateTime } = useTimeZone();
     const [jobs, setJobs] = useState<WipJobOrder[]>([]);
     const [summary, setSummary] = useState<WipSummaryMetrics | null>(null);
     const [workCenterQueues, setWorkCenterQueues] = useState<WorkCenterQueueSummary[]>([]);
@@ -78,7 +80,7 @@ export function useWipTracking() {
                     if (resp.data.masterData) {
                         setMasterData(resp.data.masterData);
                     }
-                    setLastUpdated(new Date().toLocaleTimeString());
+                    setLastUpdated(formatDateTime(new Date()));
                 });
 
                 if (isManualRefresh) {
@@ -97,7 +99,7 @@ export function useWipTracking() {
             setIsLoading(false);
             setIsRefreshing(false);
         }
-    }, [filters]);
+    }, [filters, formatDateTime]);
 
     // Fetch on filters change
     useEffect(() => {
@@ -225,7 +227,7 @@ export function useWipTracking() {
 
             const metaRows = [
                 [`Work-in-Progress (WIP) Tracking Report`],
-                [`Generated At: ${new Date().toLocaleString()}`],
+                [`Generated At: ${formatDateTime(new Date())}`],
                 [`Total Active Job Orders: ${jobs.length}`],
                 [] // blank row before table header
             ];
@@ -258,7 +260,7 @@ export function useWipTracking() {
             const msg = e instanceof Error ? e.message : "Unknown error";
             toast.error("Failed to generate Excel export: " + msg);
         }
-    }, [jobs]);
+    }, [jobs, formatDateTime]);
 
     // Clean RFC-4180 CSV Export (Starts directly with headers on Row 1)
     const exportCsv = useCallback(() => {

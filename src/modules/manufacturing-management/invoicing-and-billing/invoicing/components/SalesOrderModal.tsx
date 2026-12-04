@@ -16,7 +16,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 
 import { SalesOrder, ReceiptType } from "../types";
-import { formatToPHT } from "../utils/dateUtils";
 import { InvoicingService } from "../services/InvoicingService";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
@@ -304,7 +303,7 @@ export const SalesOrderModal: React.FC<SalesOrderModalProps> = ({ order, open, o
                                             <div className="flex items-center gap-2">
                                                 <div className="h-1 w-1 rounded-full bg-primary/30" />
                                                 <p className="text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
-                                                    Order Date: <span className="text-foreground ml-1">{order.order_date ? formatToPHT(order.order_date, "MMM dd, yyyy") : "—"}</span>
+                                                    Order Date: <span className="text-foreground ml-1">{order.order_date ? formatDateTime(order.order_date) : "-"}</span>
                                                 </p>
                                             </div>
                                             <div className="flex items-center gap-2 mt-1">
@@ -342,7 +341,7 @@ export const SalesOrderModal: React.FC<SalesOrderModalProps> = ({ order, open, o
                                     <div className="md:hidden flex flex-col gap-2 mt-2 pt-2 border-t border-primary/5">
                                         <div className="flex justify-between items-center">
                                             <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                                Date: <span className="text-foreground ml-1">{order.order_date ? formatToPHT(order.order_date, "MMM dd, yyyy") : "—"}</span>
+                                                Date: <span className="text-foreground ml-1">{order.order_date ? formatDateTime(order.order_date) : "-"}</span>
                                             </p>
                                             <Select
                                                 value={selectedTypeId}

@@ -1,3 +1,4 @@
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
   MMInventoryLot,
   StockAllocationPlan,
@@ -8,21 +9,36 @@ import {
 } from "../types/lot-tracking.types";
 import { fetchBatchOnhand, fetchInventoryMovements } from "./lot-tracking.service";
 
+function parseCalendarDayUtcMs(value: string, timeZone?: string | null): number | null {
+  const trimmed = value.trim();
+  let ymd: string | null = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    ymd = trimmed;
+  } else {
+    const parsed = parseUtc(trimmed);
+    if (!parsed) return null;
+    const formatted = timeZone ? formatInZone(parsed, timeZone) : "-";
+    ymd = formatted !== "-" ? formatted.slice(0, 10) : nowUtcSql(parsed).slice(0, 10);
+  }
+  const [y, m, d] = ymd.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
 /**
  * Calculates days remaining until expiration from today.
  * Returns negative numbers for already-expired dates.
  */
-export function getDaysUntilExpiry(expiryDateStr?: string | null): number | null {
+export function getDaysUntilExpiry(expiryDateStr?: string | null, timeZone?: string | null): number | null {
   if (!expiryDateStr) return null;
-  const expiry = new Date(expiryDateStr);
-  if (isNaN(expiry.getTime())) return null;
+  const expiryDayMs = parseCalendarDayUtcMs(expiryDateStr, timeZone);
+  if (expiryDayMs === null) return null;
 
-  const now = new Date();
-  // Reset hours to start of day for clean day comparison
-  now.setHours(0, 0, 0, 0);
-  expiry.setHours(0, 0, 0, 0);
+  const todayFormatted = timeZone ? formatInZone(new Date(), timeZone) : "-";
+  const todayYmd = todayFormatted !== "-" ? todayFormatted.slice(0, 10) : nowUtcSql().slice(0, 10);
+  const [y, m, d] = todayYmd.split("-").map(Number);
+  const todayMs = Date.UTC(y, m - 1, d);
 
-  const diffMs = expiry.getTime() - now.getTime();
+  const diffMs = expiryDayMs - todayMs;
   return Math.round(diffMs / (1000 * 60 * 60 * 24));
 }
 
@@ -90,16 +106,16 @@ export function sortBatchesByStrategy(
   return [...batches].sort((a, b) => {
     if (strategy === "FEFO") {
       // 1. Has expiry date vs no expiry date
-      const aExp = a.expiry_date ? new Date(a.expiry_date).getTime() : Infinity;
-      const bExp = b.expiry_date ? new Date(b.expiry_date).getTime() : Infinity;
+      const aExp = parseUtc(a.expiry_date)?.getTime() ?? Infinity;
+      const bExp = parseUtc(b.expiry_date)?.getTime() ?? Infinity;
 
       if (aExp !== bExp) {
         return aExp - bExp; // Earliest expiry first
       }
 
       // 2. Oldest manufacturing date / receipt date
-      const aMfg = a.manufacturing_date ? new Date(a.manufacturing_date).getTime() : (a.created_at ? new Date(a.created_at).getTime() : Infinity);
-      const bMfg = b.manufacturing_date ? new Date(b.manufacturing_date).getTime() : (b.created_at ? new Date(b.created_at).getTime() : Infinity);
+      const aMfg = parseUtc(a.manufacturing_date || a.created_at)?.getTime() ?? Infinity;
+      const bMfg = parseUtc(b.manufacturing_date || b.created_at)?.getTime() ?? Infinity;
 
       if (aMfg !== bMfg) {
         return aMfg - bMfg; // Oldest receipt first
@@ -111,8 +127,8 @@ export function sortBatchesByStrategy(
 
     if (strategy === "FIFO") {
       // Oldest manufacturing/receipt date first
-      const aMfg = a.manufacturing_date ? new Date(a.manufacturing_date).getTime() : (a.created_at ? new Date(a.created_at).getTime() : Infinity);
-      const bMfg = b.manufacturing_date ? new Date(b.manufacturing_date).getTime() : (b.created_at ? new Date(b.created_at).getTime() : Infinity);
+      const aMfg = parseUtc(a.manufacturing_date || a.created_at)?.getTime() ?? Infinity;
+      const bMfg = parseUtc(b.manufacturing_date || b.created_at)?.getTime() ?? Infinity;
 
       if (aMfg !== bMfg) {
         return aMfg - bMfg;

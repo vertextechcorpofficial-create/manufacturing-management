@@ -108,7 +108,7 @@ export function formatBatchLabel(batchNo?: string | null): string {
   return `Batch: ${withoutBatchPrefix}`;
 }
 
-export function formatHierarchicalLotBatches(lotGroups: FormattedLotGroup[]): string {
+export function formatHierarchicalLotBatches(lotGroups: FormattedLotGroup[], timeZone?: string | null): string {
   const lines: string[] = [];
   lotGroups.forEach((group) => {
     lines.push(`  ${formatLotLabel(group.lotName)}`);
@@ -120,10 +120,10 @@ export function formatHierarchicalLotBatches(lotGroups: FormattedLotGroup[]): st
         parts.push(`Qty: ${b.quantity}`);
       }
       if (b.mfgDate) {
-        parts.push(`Mfg: ${formatPhDateTime(b.mfgDate, { formatType: 'dateOnly' })}`);
+        parts.push(`Mfg: ${formatPhDateTime(b.mfgDate, { formatType: 'dateOnly', timeZone })}`);
       }
       if (b.expDate) {
-        parts.push(`Exp: ${formatPhDateTime(b.expDate, { formatType: 'dateOnly' })}`);
+        parts.push(`Exp: ${formatPhDateTime(b.expDate, { formatType: 'dateOnly', timeZone })}`);
       }
       if (b.qaStatus && b.qaStatus !== 'GOOD') {
         parts.push(`Status: ${b.qaStatus}`);
@@ -153,7 +153,7 @@ export function extractBatchEntries(item: any): FormattedBatchEntry[] {
   return entries;
 }
 
-export function formatBatchEntryLine(entry: FormattedBatchEntry): string {
+export function formatBatchEntryLine(entry: FormattedBatchEntry, timeZone?: string | null): string {
   const parts: string[] = [];
   const batchLabel = formatBatchLabel(entry.batchNo);
   parts.push(`- ${batchLabel}`);
@@ -161,10 +161,10 @@ export function formatBatchEntryLine(entry: FormattedBatchEntry): string {
     parts.push(`Qty: ${entry.quantity}`);
   }
   if (entry.mfgDate) {
-    parts.push(`Mfg: ${formatPhDateTime(entry.mfgDate, { formatType: 'dateOnly' })}`);
+    parts.push(`Mfg: ${formatPhDateTime(entry.mfgDate, { formatType: 'dateOnly', timeZone })}`);
   }
   if (entry.expDate) {
-    parts.push(`Exp: ${formatPhDateTime(entry.expDate, { formatType: 'dateOnly' })}`);
+    parts.push(`Exp: ${formatPhDateTime(entry.expDate, { formatType: 'dateOnly', timeZone })}`);
   }
   if (entry.qaStatus && entry.qaStatus !== 'GOOD') {
     parts.push(`Status: ${entry.qaStatus}`);
@@ -182,6 +182,7 @@ export interface StockTransferPDFData {
   companyData: CompanyData | null;
   salesmanName?: string;
   documentTitle?: string;
+  timeZone?: string | null;
 }
 
 // ── Corporate Header Helper ────────────────────────────────────
@@ -239,7 +240,7 @@ function drawCorporateHeader(doc: jsPDF, companyData: CompanyData | null, margin
 }
 
 export function generateStockTransferPDF(data: StockTransferPDFData): jsPDF {
-  const { orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle } = data;
+  const { orderNo, status, sourceBranchLabel, targetBranchLabel, leadDate, scannedItems, companyData, salesmanName, documentTitle, timeZone } = data;
   // console.log('[generateStockTransferPDF:Debug] Generating PDF with salesmanName:', salesmanName, 'for targetBranchLabel:', targetBranchLabel);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'legal' });
@@ -321,7 +322,7 @@ export function generateStockTransferPDF(data: StockTransferPDFData): jsPDF {
     let productDesc = item.productName;
     const lotGroups = extractLotGroups(item);
     if (lotGroups.length > 0) {
-      const batchDetails = formatHierarchicalLotBatches(lotGroups);
+      const batchDetails = formatHierarchicalLotBatches(lotGroups, timeZone);
       productDesc += `\n${batchDetails}`;
     }
 
@@ -417,7 +418,7 @@ export function generateStockTransferPDF(data: StockTransferPDFData): jsPDF {
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(160, 160, 160);
   doc.text(
-    `Printed: ${new Date().toLocaleString('en-PH')}  ·  VOS Web Supply Chain Management System`,
+    `Printed: ${formatPhDateTime(new Date(), { formatType: 'short', timeZone })}  ·  VOS Web Supply Chain Management System`,
     pageW / 2,
     pageH - 6,
     { align: 'center' },
@@ -438,6 +439,7 @@ export interface PicklistPDFData {
   sourceBranch?: string;
   targetBranch?: string;
   requestedDate?: string;
+  timeZone?: string | null;
 }
 
 export interface ReceivingPDFData {
@@ -450,6 +452,7 @@ export interface ReceivingPDFData {
   targetBranch?: string;
   salesmanName?: string;
   requestedDate?: string;
+  timeZone?: string | null;
 }
 
 /**
@@ -457,7 +460,7 @@ export interface ReceivingPDFData {
  * Grouped by Supplier/Brand and includes checkboxes.
  */
 export function generateStockTransferPicklistPDF(data: PicklistPDFData): jsPDF {
-  const { orderNo, pickerName, date, requestedDate, items, companyData, salesmanName, sourceBranch, targetBranch } = data;
+  const { orderNo, pickerName, date, requestedDate, items, companyData, salesmanName, sourceBranch, targetBranch, timeZone } = data;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'legal' });
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -639,10 +642,10 @@ export function generateStockTransferPicklistPDF(data: PicklistPDFData): jsPDF {
               parts.push(`Qty: ${b.quantity}`);
             }
             if (b.mfgDate) {
-              parts.push(`Mfg: ${formatPhDateTime(b.mfgDate, { formatType: 'dateOnly' })}`);
+              parts.push(`Mfg: ${formatPhDateTime(b.mfgDate, { formatType: 'dateOnly', timeZone })}`);
             }
             if (b.expDate) {
-              parts.push(`Exp: ${formatPhDateTime(b.expDate, { formatType: 'dateOnly' })}`);
+              parts.push(`Exp: ${formatPhDateTime(b.expDate, { formatType: 'dateOnly', timeZone })}`);
             }
             if (b.qaStatus && b.qaStatus !== 'GOOD') {
               parts.push(`Status: ${b.qaStatus}`);
@@ -768,7 +771,7 @@ export function generateStockTransferPicklistPDF(data: PicklistPDFData): jsPDF {
  * Generates a Receiving Checklist PDF.
  */
 export function generateStockTransferReceivingPDF(data: ReceivingPDFData): jsPDF {
-  const { orderNo, checkedBy, date, items, companyData, sourceBranch, targetBranch, salesmanName } = data;
+  const { orderNo, checkedBy, date, items, companyData, sourceBranch, targetBranch, salesmanName, timeZone } = data;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'legal' });
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -811,7 +814,7 @@ export function generateStockTransferReceivingPDF(data: ReceivingPDFData): jsPDF
     let prodDesc = product?.product_name || `ID: ${item.product_id}`;
     const lotGroups = extractLotGroups(item);
     if (lotGroups.length > 0) {
-      const batchDetails = formatHierarchicalLotBatches(lotGroups);
+      const batchDetails = formatHierarchicalLotBatches(lotGroups, timeZone);
       prodDesc += `\n${batchDetails}`;
     }
 

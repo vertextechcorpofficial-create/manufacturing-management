@@ -128,7 +128,7 @@ export function useDispatchPlanCreation() {
     setLoadingPlanId(planId);
     try {
       const detail = await fetchDispatchPlanDetail(planId);
-      if (detail.status !== "Pending" && detail.status !== "Rejected") {
+      if (detail.status !== "For Approval") {
         toast.error("Cannot Edit", {
           description: `Dispatch Plan ${detail.dispatch_no} is ${detail.status} and cannot be modified.`,
         });

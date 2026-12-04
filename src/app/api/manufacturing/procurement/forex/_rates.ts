@@ -1,4 +1,5 @@
 import { procurementDirectusFetch } from "../_directus";
+import { nowUtcSql } from "@/lib/datetime";
 
 export interface ForexConfig {
     forex_id: number;
@@ -53,7 +54,7 @@ function mapForexRateHistory(item: Record<string, unknown>): ForexRateHistory {
         changed_by_user_id: item.changed_by_user_id ? Number(item.changed_by_user_id) : null,
         changed_by_user_name: item.changed_by_user_name ? String(item.changed_by_user_name) : undefined,
         change_reason: String(item.change_reason || "Exchange rate update"),
-        created_at: String(item.created_at || new Date().toISOString())
+        created_at: String(item.created_at || nowUtcSql())
     };
 }
 

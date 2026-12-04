@@ -61,7 +61,8 @@ import {
 } from "../services/lot-tracking.service";
 import { allocateStockSync, sortBatchesByStrategy } from "../services/stock-allocation.engine";
 import { SearchableSelect } from "../components/SearchableSelect";
-import { getPhCurrentTimestamp } from "../utils/date-utils";
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { toast } from "sonner";
 
 export interface OutputBatchDetails {
@@ -109,6 +110,7 @@ export function StockConversionModal({
   onClose,
   onConfirm,
 }: StockConversionModalProps) {
+  const { timeZone } = useTimeZone();
   const [qtyToConvert, setQtyToConvert] = useState<number | "">("");
   const [selectedTargetUnit, setSelectedTargetUnit] = useState<number | null>(null);
 
@@ -186,10 +188,11 @@ export function StockConversionModal({
 
   // Auto-generate batch number helper
   const generateBatchNo = useCallback(() => {
-    const dateStr = getPhCurrentTimestamp().slice(0, 10).replace(/-/g, "");
+    const formatted = formatInZone(new Date(), timeZone);
+    const dateStr = (formatted !== "-" ? formatted.slice(0, 10) : nowUtcSql().slice(0, 10)).replace(/-/g, "");
     const rand = Math.floor(1000 + Math.random() * 9000);
     return `CONV-${dateStr}-${rand}`;
-  }, []);
+  }, [timeZone]);
 
   useEffect(() => {
     if (isOpen && product) {
@@ -479,17 +482,16 @@ export function StockConversionModal({
       ((Number(targetUnit.conversionFactor) || 0) <= 0 || (Number(product?.conversionFactor) || 0) <= 0)
   );
 
-  const todayStr = getPhCurrentTimestamp().substring(0, 10);
+  const formattedToday = formatInZone(new Date(), timeZone);
+  const todayStr = formattedToday !== "-" ? formattedToday.slice(0, 10) : "";
 
   // Helper to check if a batch is expired relative to current system date
   const isBatchExpired = useCallback(
     (expiryDateStr?: string | null) => {
-      if (!expiryDateStr) return false;
-      const exp = new Date(expiryDateStr);
-      if (isNaN(exp.getTime())) return false;
-      const today = new Date(todayStr);
-      today.setHours(0, 0, 0, 0);
-      exp.setHours(0, 0, 0, 0);
+      if (!expiryDateStr || !todayStr) return false;
+      const exp = parseUtc(expiryDateStr);
+      const today = parseUtc(todayStr);
+      if (!exp || !today) return false;
       return exp.getTime() < today.getTime();
     },
     [todayStr]

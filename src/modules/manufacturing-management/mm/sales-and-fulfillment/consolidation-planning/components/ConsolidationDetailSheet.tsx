@@ -626,9 +626,7 @@ export default function ConsolidationDetailSheet({
                                                                                     <p className="text-[9px] text-muted-foreground flex items-center gap-1 font-medium">
                                                                                         <Clock className="h-2.5 w-2.5 text-muted-foreground/60" />
                                                                                         {alloc.expiryDate
-                                                                                            ? `Expiry: ${new Date(
-                                                                                                alloc.expiryDate
-                                                                                            ).toLocaleDateString()}`
+                                                                                            ? `Expiry: ${formatDateTime(alloc.expiryDate)}`
                                                                                             : "No expiration"}
                                                                                     </p>
                                                                                 </div>

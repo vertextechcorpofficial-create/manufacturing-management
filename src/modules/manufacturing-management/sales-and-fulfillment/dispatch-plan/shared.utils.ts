@@ -1,5 +1,6 @@
 import type { DispatchPlanStatus, SalesOrderStatus } from "./shared.types";
 import { formatDateTime, formatDateTime24h } from "./utils/date";
+import { formatInZone, isValidTimeZone } from "@/lib/datetime";
 
 export { formatDateTime, formatDateTime24h };
 
@@ -11,31 +12,73 @@ export function formatCurrency(value: number | null | undefined): string {
   })}`;
 }
 
-export function formatDateTimeDisplay(value: string | null | undefined): string {
-  if (!value) return "-";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("en-PH", {
-    month: "short",
-    day: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+export function formatDateTimeDisplay(
+  value: string | null | undefined,
+  timeZone?: string | null
+): string {
+  return formatInZone(value, timeZone);
 }
 
-export function toDateTimeLocalValue(value: string | null | undefined): string {
-  if (!value) return "";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) {
-    const normalized = value.replace(" ", "T");
-    return normalized.slice(0, 16);
+export function toDateTimeLocalValue(
+  value: string | null | undefined,
+  timeZone?: string | null
+): string {
+  if (!value || !isValidTimeZone(timeZone)) return "";
+  const formatted = formatInZone(value, timeZone);
+  if (!formatted || formatted === "-") return "";
+  return formatted.replace(" ", "T").slice(0, 16);
+}
+
+/**
+ * Converts a `datetime-local` wall-clock value (`YYYY-MM-DDTHH:mm`) in the configured
+ * IANA `timeZone` into a UTC ISO-8601 string for database persistence.
+ * Returns empty string if `localValue` or `timeZone` is invalid.
+ */
+export function dateTimeLocalToUtcIso(
+  localValue: string | null | undefined,
+  timeZone?: string | null
+): string {
+  if (!localValue || !isValidTimeZone(timeZone)) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
+    localValue.trim()
+  );
+  if (!match) return "";
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6] ?? "0");
+
+  const targetAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  if (Number.isNaN(targetAsUtc)) return "";
+
+  const toOffsetMs = (utcMs: number): number | null => {
+    const zonedStr = formatInZone(new Date(utcMs), timeZone);
+    const zm = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(zonedStr);
+    if (!zm) return null;
+    const zonedAsUtc = Date.UTC(
+      Number(zm[1]),
+      Number(zm[2]) - 1,
+      Number(zm[3]),
+      Number(zm[4]),
+      Number(zm[5]),
+      Number(zm[6])
+    );
+    return zonedAsUtc - utcMs;
+  };
+
+  const offset1 = toOffsetMs(targetAsUtc);
+  if (offset1 === null) return "";
+  let candidateMs = targetAsUtc - offset1;
+
+  const offset2 = toOffsetMs(candidateMs);
+  if (offset2 !== null && offset2 !== offset1) {
+    candidateMs = targetAsUtc - offset2;
   }
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
+
+  return new Date(candidateMs).toISOString();
 }
 
 export function formatUserFriendlyError(
@@ -83,31 +126,36 @@ export function getDispatchStatusBadgeStyle(status: DispatchPlanStatus | string)
   className: string;
 } {
   switch (status) {
-    case "Pending":
     case "For Approval":
       return {
         label: "For Approval",
         className:
           "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
       };
-    case "Approved":
+    case "For Clearance":
       return {
-        label: "Approved",
+        label: "For Clearance",
+        className:
+          "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800",
+      };
+    case "For Dispatch":
+    case "For Inbound":
+      return {
+        label: status,
+        className:
+          "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800",
+      };
+    case "Posted":
+      return {
+        label: "Posted",
         className:
           "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
       };
-    case "Rejected":
-    case "Returned for Correction":
+    case "Reject":
       return {
-        label: "Returned for Correction",
+        label: "Reject",
         className:
           "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800",
-      };
-    case "Dispatched":
-      return {
-        label: "Dispatched",
-        className:
-          "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800",
       };
     default:
       return {

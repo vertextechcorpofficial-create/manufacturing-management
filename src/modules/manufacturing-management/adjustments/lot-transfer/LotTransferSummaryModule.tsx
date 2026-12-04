@@ -83,27 +83,10 @@ function buildPageList(current: number, total: number): (number | "ellipsis")[] 
   return pages;
 }
 
-const formatAuditTimestamp = (val?: string | null): string => {
-  if (!val) return "-";
-  const str = String(val).trim();
-  if (!str) return "-";
-
-  const match = str.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
-  if (match) {
-    return `${match[1]} ${match[2]}`;
-  }
-
-  const d = new Date(str);
-  if (!isNaN(d.getTime())) {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  }
-
-  return "-";
-};
-
 type SortField = "requestNo" | "transferDate" | "status" | "sourceLot" | "targetLot" | "quantity";
 type SortDirection = "asc" | "desc";
+
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface LotTransferSummaryModuleProps {
   userBranchId?: number | null;
@@ -113,6 +96,8 @@ interface LotTransferSummaryModuleProps {
 export const LotTransferSummaryModule: React.FC<LotTransferSummaryModuleProps> = ({
   transferId,
 }) => {
+  const { formatDateTime } = useTimeZone();
+  const formatAuditTimestamp = formatDateTime;
   const [activeBranches, setActiveBranches] = useState<BranchOption[]>([]);
   const [filterBranchId, setFilterBranchId] = useState<number | "all" | null>(null);
 
@@ -221,11 +206,24 @@ export const LotTransferSummaryModule: React.FC<LotTransferSummaryModuleProps> =
     (dateStr?: string | null): boolean => {
       if (datePreset === "ALL") return true;
       if (!dateStr) return false;
-      const d = String(dateStr).slice(0, 10);
+      const trimmed = String(dateStr).trim();
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+        ? trimmed
+        : (() => {
+            const formatted = formatDateTime(trimmed);
+            return formatted !== "-" ? formatted.slice(0, 10) : "";
+          })();
       if (!d || d.length < 10) return false;
 
-      const now = new Date();
-      const todayStr = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Manila" });
+      if (datePreset === "CUSTOM") {
+        if (dateFrom && d < dateFrom) return false;
+        if (dateTo && d > dateTo) return false;
+        return true;
+      }
+
+      const todayFmt = formatDateTime(new Date());
+      if (todayFmt === "-") return false;
+      const todayStr = todayFmt.slice(0, 10);
 
       if (datePreset === "TODAY") {
         return d === todayStr;
@@ -233,15 +231,15 @@ export const LotTransferSummaryModule: React.FC<LotTransferSummaryModuleProps> =
 
       if (datePreset === "THIS_WEEK") {
         const parts = todayStr.split("-").map(Number);
-        const curr = new Date(parts[0], parts[1] - 1, parts[2]);
-        const day = curr.getDay();
+        const curr = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+        const day = curr.getUTCDay();
         const diffToMon = (day === 0 ? -6 : 1) - day;
-        const monday = new Date(curr);
-        monday.setDate(curr.getDate() + diffToMon);
-        const sunday = new Date(monday);
-        sunday.setDate(monday.getDate() + 6);
-        const monStr = monday.toLocaleDateString("sv-SE");
-        const sunStr = sunday.toLocaleDateString("sv-SE");
+        const monday = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + diffToMon));
+        const sunday = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + diffToMon + 6));
+        const toYmd = (dt: Date) =>
+          `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        const monStr = toYmd(monday);
+        const sunStr = toYmd(sunday);
         return d >= monStr && d <= sunStr;
       }
 
@@ -250,15 +248,9 @@ export const LotTransferSummaryModule: React.FC<LotTransferSummaryModuleProps> =
         return d.startsWith(monthPrefix);
       }
 
-      if (datePreset === "CUSTOM") {
-        if (dateFrom && d < dateFrom) return false;
-        if (dateTo && d > dateTo) return false;
-        return true;
-      }
-
       return true;
     },
-    [datePreset, dateFrom, dateTo]
+    [datePreset, dateFrom, dateTo, formatDateTime]
   );
 
   // Audit and movement details modal

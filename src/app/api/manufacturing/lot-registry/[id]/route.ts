@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,10 +35,16 @@ export async function PATCH(
             console.error("Error parsing user token in PATCH lot route:", err);
         }
 
-        const utcIsoString = new Date().toISOString();
+        const utcNow = nowUtcSql();
+        if (!utcNow) {
+            return NextResponse.json(
+                { error: "Failed to generate UTC timestamp" },
+                { status: 500 }
+            );
+        }
 
         const updatePayload: Record<string, unknown> = {
-            updated_at: utcIsoString,
+            updated_at: utcNow,
             updated_by: userId ? Number(userId) : 24
         };
 

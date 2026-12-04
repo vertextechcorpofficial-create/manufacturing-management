@@ -11,6 +11,7 @@ import { useBidComparisonStore } from "../../hooks/useBidComparisonState";
 import { evaluateAndCompareSuppliers } from "../../engine/scoring-engine";
 import { ApprovalHistoryEntry, ProjectStatus } from "../../types";
 import { toast } from "sonner";
+import { nowUtcSql } from "@/lib/datetime";
 
 
 export const ApprovalWorkflowCard: React.FC = () => {
@@ -57,7 +58,7 @@ export const ApprovalWorkflowCard: React.FC = () => {
             toStatus,
             actorName: actorName || "-",
             comment,
-            createdAt: new Date().toISOString(),
+            createdAt: nowUtcSql(),
         };
 
         return [...(currentProject.approvalHistory || []), newEntry];

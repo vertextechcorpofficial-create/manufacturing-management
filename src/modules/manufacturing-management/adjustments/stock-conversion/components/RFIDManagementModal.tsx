@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScanLine, X, AlertCircle } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
+import { nowUtcSql } from "@/lib/datetime";
 
 interface RFIDManagementModalProps {
   product: StockConversionProduct | null;
@@ -91,7 +92,7 @@ export function RFIDManagementModal({
         id: uuidv4(),
         rfid_tag: rfidInput.trim(),
         status: "active",
-        assignedDate: new Date().toISOString().split("T")[0],
+        assignedDate: nowUtcSql().slice(0, 10),
       };
 
       setAssignedTags(prev => [...prev, newTag]);

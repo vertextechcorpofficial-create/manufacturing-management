@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { authorizeQualityIntelligenceReport } from "../auth";
 import { buildQualityIntelligenceReport } from "../_report-service";
+import { aiJsonError } from "@/lib/ai";
+import { nowUtcSql } from "@/lib/datetime";
 import type {
     QualityAICommentaryPayload,
     QualityFilters,
@@ -22,12 +24,7 @@ function buildPrintableHtml(
     aiAnalysis?: QualityAICommentaryPayload | null
 ): string {
     const kpis = report.kpis;
-    const dateStr = new Date().toLocaleDateString("en-PH", {
-        timeZone: "Asia/Manila",
-        year: "numeric",
-        month: "long",
-        day: "numeric"
-    });
+    const dateStr = nowUtcSql();
 
     const formatPct = (val: number | null) => (val !== null ? `${val.toFixed(1)}%` : "-");
     const formatNum = (val: number | null) => (val !== null ? val.toLocaleString() : "-");
@@ -422,18 +419,17 @@ export async function POST(request: Request) {
                 headers: {
                     "Content-Type":
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "Content-Disposition": `attachment; filename="Quality-Intelligence-Report-${new Date()
-                        .toISOString()
-                        .slice(0, 10)}.xlsx"`,
+                    "Content-Disposition": `attachment; filename="Quality-Intelligence-Report-${nowUtcSql().slice(0, 10)}.xlsx"`,
                     "Cache-Control": "no-cache"
                 }
             });
         }
 
-        return NextResponse.json({ error: "Unsupported export format." }, { status: 400 });
+        return NextResponse.json({ error: "Please choose PDF or Excel export." }, { status: 400 });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to generate report export.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "quality-intelligence-report",
+            context: "export"
+        });
     }
 }

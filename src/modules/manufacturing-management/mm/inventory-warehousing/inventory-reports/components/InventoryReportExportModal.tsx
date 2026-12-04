@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { motion } from "framer-motion";
 import { FileDown, FileSpreadsheet, FileText, Loader2 } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -36,6 +37,7 @@ export function InventoryReportExportModal({
     branches,
     selectedBranchId,
 }: InventoryReportExportModalProps) {
+    const { formatDateTime } = useTimeZone();
     const [exportFormat, setExportFormat] = useState<"pdf" | "excel">("pdf");
     const [isExporting, setIsExporting] = useState(false);
 
@@ -126,7 +128,7 @@ export function InventoryReportExportModal({
         const metaRows = [
             ["INVENTORY MAINTAINING QUANTITY & LOW STOCK REPORT"],
             [`Scope / Branch: ${activeBranchName}`],
-            [`Generated At: ${new Date().toLocaleString()}`],
+            [`Generated At: ${formatDateTime(new Date())}`],
             [`Total Qualifying Items: ${products.length}`],
             [], // blank row before table header
         ];
@@ -150,7 +152,7 @@ export function InventoryReportExportModal({
 
     const generatePDF = () => {
         const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "letter" });
-        const nowStr = new Date().toLocaleString();
+        const nowStr = formatDateTime(new Date());
 
         // Header Title
         doc.setFontSize(14);

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { Batch, BatchStatus, BatchQaStatus } from "@/modules/manufacturing-management/lot-management/types";
 
 export const runtime = "nodejs";
@@ -733,8 +734,8 @@ export async function GET(request: Request) {
                     remarks,
                     productType,
                     productCategory,
-                    createdAt: String(matchedRaw?.created_at || new Date().toISOString()),
-                    updatedAt: String(matchedRaw?.updated_at || new Date().toISOString()),
+                    createdAt: String(matchedRaw?.created_at || nowUtcSql()),
+                    updatedAt: String(matchedRaw?.updated_at || nowUtcSql()),
                     createdBy: "System",
                     updatedBy: "System"
                 });
@@ -803,8 +804,8 @@ export async function GET(request: Request) {
                     remarks: mv.remarks || "",
                     productType: matchedP?.productType,
                     productCategory: matchedP?.productCategory,
-                    createdAt: mv.postedAt || new Date().toISOString(),
-                    updatedAt: mv.postedAt || new Date().toISOString(),
+                    createdAt: mv.postedAt || nowUtcSql(),
+                    updatedAt: mv.postedAt || nowUtcSql(),
                     createdBy: "System",
                     updatedBy: "System"
                 });
@@ -869,8 +870,8 @@ export async function GET(request: Request) {
                     remarks: mv.remarks || "",
                     productType: matchedP?.productType,
                     productCategory: matchedP?.productCategory,
-                    createdAt: mv.postedAt || new Date().toISOString(),
-                    updatedAt: mv.postedAt || new Date().toISOString(),
+                    createdAt: mv.postedAt || nowUtcSql(),
+                    updatedAt: mv.postedAt || nowUtcSql(),
                     createdBy: "System",
                     updatedBy: "System"
                 });

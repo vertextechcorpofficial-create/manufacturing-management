@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 
 interface DirectusInvoiceDetail {
     detail_id?: number;
@@ -734,7 +735,7 @@ export async function GET(request: Request) {
                     amount: paid,
                     method: "Collection Posting",
                     reference: postedDocNo,
-                    date: inv.invoice_date || inv.created_date || new Date().toISOString(),
+                    date: inv.invoice_date || inv.created_date || nowUtcSql(),
                 });
             }
 

@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { PendingInvoice, Vehicle, User, Branch } from "../types";
 import { X, Truck, ListOrdered, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { CreatableSelect } from "@/modules/manufacturing-management/finished-goods-master/components/CreatableSelect";
 
 const cityCoordinates: Record<string, { lat: number; lng: number }> = {
@@ -69,6 +71,7 @@ export default function CreateDispatchModal({
     pendingInvoices,
     onSubmit
 }: CreateDispatchModalProps) {
+    const { formatDateTime } = useTimeZone();
     const [docNo, setDocNo] = useState("");
     const [driverId, setDriverId] = useState("");
     const [vehicleId, setVehicleId] = useState("");
@@ -270,8 +273,8 @@ export default function CreateDispatchModal({
             starting_point: startingPoint ? parseInt(startingPoint) : null,
             total_distance: totalDistance || computedDistance,
             amount: amount,
-            estimated_time_of_dispatch: estDispatch ? new Date(estDispatch).toISOString() : null,
-            estimated_time_of_arrival: estArrival ? new Date(estArrival).toISOString() : null,
+            estimated_time_of_dispatch: estDispatch ? nowUtcSql(new Date(estDispatch)) || null : null,
+            estimated_time_of_arrival: estArrival ? nowUtcSql(new Date(estArrival)) || null : null,
             remarks: remarks,
             invoices: selectedInvoiceIds.map(id => ({
                 invoice_id: id,
@@ -480,7 +483,7 @@ export default function CreateDispatchModal({
                                                     <span className="font-black text-primary">₱{inv.net_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                                 </div>
                                                 <p className="text-[9px] text-muted-foreground mt-0.5">
-                                                    Customer: {inv.customer_name} ({inv.customer_code}) | Date: {new Date(inv.invoice_date).toLocaleDateString()}
+                                                    Customer: {inv.customer_name} ({inv.customer_code}) | Date: {formatDateTime(inv.invoice_date)}
                                                 </p>
                                             </div>
                                         </div>

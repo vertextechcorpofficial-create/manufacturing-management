@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Pencil, Package, Calendar, AlertCircle, CheckCircle2, ShieldAlert, Boxes, History, ChevronDown, ChevronUp, Building2, AlertTriangle } from "lucide-react";
 import { Lot, Batch, BatchStatus } from "../types";
-import { getFefoPriorityMap, groupAndSumLotBatches, sortBatchesByFefo, sortLotsByFefoExpiry } from "../utils/fefoEngine";
+import { getFefoPriorityMap, groupAndSumLotBatches, isCalendarDayExpired, sortBatchesByFefo, sortLotsByFefoExpiry } from "../utils/fefoEngine";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { resolveProductClassification } from "../services/lot-tracking.service";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -62,6 +63,7 @@ export default function WarehouseRackView({
     onViewBatchMovements,
     onViewLotMovements
 }: WarehouseRackViewProps) {
+    const { timeZone } = useTimeZone();
     const [expandedLots, setExpandedLots] = useState<Record<number, boolean>>({});
     const [isFilteringTransition, setIsFilteringTransition] = useState(false);
 
@@ -213,7 +215,7 @@ export default function WarehouseRackView({
                     const q = Number(b.quantity || 0);
                     const qa = String(b.qaStatus || "").toUpperCase();
                     if (isNegFilter) return q < 0;
-                    if (isExpFilter) return qa === "EXPIRED" || (b.expirationDate && new Date(b.expirationDate).getTime() < Date.now());
+                    if (isExpFilter) return qa === "EXPIRED" || isCalendarDayExpired(b.expirationDate, timeZone, true);
                     if (isQuaFilter) return qa === "QUARANTINED";
                     if (isDamFilter) return qa === "DAMAGED";
                     if (isGoodFilter) return (qa === "GOOD" || !qa) && q > 0;
@@ -241,7 +243,7 @@ export default function WarehouseRackView({
         });
 
         return sortLotsByFefoExpiry(matchingLots, batches, selectedProductId);
-    }, [lots, batches, selectedBranchId, selectedProductType, selectedUomId, selectedLotId, selectedBatchId, selectedStatusFilter, searchQuery, selectedProductId]);
+    }, [lots, batches, selectedBranchId, selectedProductType, selectedUomId, selectedLotId, selectedBatchId, selectedStatusFilter, searchQuery, selectedProductId, timeZone]);
 
     const expectedSkeletonCount = React.useMemo(() => {
         if (Array.isArray(selectedLotId)) {
@@ -593,7 +595,7 @@ export default function WarehouseRackView({
                                                 const fefoInfo = fefoMap.get(batch.batchId);
                                                 const isNegative = batch.quantity < 0;
                                                 const isExpired = batch.expirationDate
-                                                    ? new Date(batch.expirationDate).getTime() <= new Date().setHours(23, 59, 59, 999)
+                                                    ? isCalendarDayExpired(batch.expirationDate, timeZone, true)
                                                     : (batch.qaStatus === "EXPIRED" || batch.status === "EXPIRED");
 
                                                 return (
