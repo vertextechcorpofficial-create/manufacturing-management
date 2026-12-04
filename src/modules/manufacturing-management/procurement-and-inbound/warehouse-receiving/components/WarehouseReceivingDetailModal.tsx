@@ -153,8 +153,11 @@ export default function WarehouseReceivingDetailModal({
     const totalReceivedToDate = selectedLines.reduce((sum, line) => sum + Math.max(0, line.previouslyReceivedQuantity), 0);
     const totalRemaining = selectedLines.reduce((sum, line) => sum + Math.max(0, line.remainingQuantity), 0);
     const hasUnlistedDraft = unlistedLines.length > 0;
-    const canEditReceiptMetadata = !isPendingQa && (isStarted || hasUnlistedDraft);
-    const canEditOriginalQuantities = isStarted && !isPendingQa && !isReceived;
+    const originalReceivingComplete = isReceived || !hasRemainingQuantity;
+    const canEditReceiptMetadata =
+        !isPendingQa && (hasUnlistedDraft || (isStarted && !originalReceivingComplete));
+    const canEditOriginalQuantities =
+        isStarted && !isPendingQa && !originalReceivingComplete;
 
     const selectedDocTypeOption = receiptTypeOptions.find(opt => opt.id === supplierDocumentTypeId) || null;
     const maxReceiptNumberLength = selectedDocTypeOption?.maxLength || 40;
@@ -254,15 +257,17 @@ export default function WarehouseReceivingDetailModal({
                             </div>
 
                             {/* Status Context Banner */}
-                            {isReceived ? (
+                            {!isPendingQa && originalReceivingComplete && !hasUnlistedDraft && (
                                 <Alert className="border-emerald-300 bg-emerald-50 text-emerald-950">
                                     <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                                    <AlertTitle>Purchase order fully received</AlertTitle>
+                                    <AlertTitle>Original PO quantities complete</AlertTitle>
                                     <AlertDescription>
-                                        This purchase order is complete for its original PO lines. You can still add an unlisted or additional delivery with Add Product; it will be recorded and flagged for QA Receiving and Finance review.
+                                        All original PO lines are fully received. Use + Add Product to record an unlisted or late delivery; it will be flagged for QA Receiving and Finance review.
                                     </AlertDescription>
                                 </Alert>
-                            ) : (
+                            )}
+
+                            {!isPendingQa && !originalReceivingComplete && (
                                 <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-4 text-sm text-blue-900">
                                     <div className="flex items-start gap-3">
                                         <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
@@ -286,7 +291,7 @@ export default function WarehouseReceivingDetailModal({
                                 </Alert>
                             )}
 
-                            {isReceived && hasUnlistedDraft && (
+                            {!isPendingQa && originalReceivingComplete && hasUnlistedDraft && (
                                 <Alert className="border-violet-300 bg-violet-50 text-violet-950">
                                     <Plus className="h-4 w-4 text-violet-700" />
                                     <AlertTitle>Late unlisted delivery draft</AlertTitle>
@@ -405,7 +410,13 @@ export default function WarehouseReceivingDetailModal({
                                             size="sm"
                                             onClick={addUnlistedLine}
                                             disabled={actionBusy || isPendingQa || productsLoading}
-                                            title={isPendingQa ? "Unlisted items cannot be added while QA Receiving is in progress." : "Add an unlisted or additional delivered product."}
+                                            title={
+                                                isPendingQa
+                                                    ? "Unlisted items cannot be added while QA Receiving is in progress."
+                                                    : originalReceivingComplete
+                                                        ? "Original PO quantities are complete. Add an unlisted or late delivery."
+                                                        : "Add an unlisted or additional delivered product."
+                                            }
                                         >
                                             {productsLoading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Plus className="mr-1.5 h-3.5 w-3.5" />}
                                             Add Product
@@ -665,9 +676,9 @@ export default function WarehouseReceivingDetailModal({
                                         <Lock className="h-3.5 w-3.5" />
                                         QA inspection in progress — receipt locked.
                                     </span>
-                                ) : isReceived && !hasUnlistedDraft ? (
+                                ) : originalReceivingComplete && !hasUnlistedDraft ? (
                                     <span className="text-xs font-medium text-emerald-700">
-                                        Warehouse receiving is complete for this PO.
+                                        Original PO quantities are complete — use + Add Product to record an unlisted or late delivery.
                                     </span>
                                 ) : !isStarted && !hasUnlistedDraft ? (
                                     <Button
