@@ -22,10 +22,10 @@ import {
     PROCUREMENT_MONEY_DECIMAL_SCALE
 } from "@/modules/manufacturing-management/decimal";
 import {
-    getActiveExpenseTypeOptions,
     listExpenseTypeRecords,
     type ExpenseTypeRecord,
 } from "@/app/api/manufacturing/expense-types/_domain";
+import { getLandedExpenseTypeOptions } from "@/app/api/manufacturing/procurement-and-inbound/landed-expense-types/_domain";
 
 export const COMPUTATION_COLLECTION = "purchase_order_landed_cost_computations";
 export const ATTACHMENT_COLLECTION = "purchase_order_landed_cost_attachments";
@@ -481,11 +481,19 @@ async function loadOverheadTypeMap(): Promise<Map<number, OverheadTypeRecord>> {
 }
 
 export async function getLandedCostExpenseTypes(): Promise<LandedCostExpenseTypeOption[]> {
-    return getActiveExpenseTypeOptions();
+    try {
+        return await getLandedExpenseTypeOptions();
+    } catch (error) {
+        // A transient catalog failure must not take down the purchase-amount
+        // landing page. The landed-expense dropdown will render its setup link
+        // until the catalog recovers.
+        console.error("[Landed Cost] Unable to load landed expense types:", error);
+        return [];
+    }
 }
 
 async function resolveExpenseInputs(expenses: LandedCostExpenseInput[]): Promise<LandedCostExpenseInput[]> {
-    const expenseTypes = await getActiveExpenseTypeOptions();
+    const expenseTypes = await getLandedExpenseTypeOptions();
     const expenseTypeMap = new Map(expenseTypes.map(option => [option.id, option]));
     const resolved: LandedCostExpenseInput[] = [];
 
@@ -509,14 +517,14 @@ async function resolveExpenseInputs(expenses: LandedCostExpenseInput[]): Promise
             throw new LandedCostDomainError(
                 400,
                 "LANDED_COST_EXPENSE_AMOUNT_REQUIRED",
-                "Enter a positive amount for every selected operational expense type."
+                "Enter a positive amount for every selected landed expense type."
             );
         }
         if (!overheadId) {
             throw new LandedCostDomainError(
                 400,
                 "LANDED_COST_EXPENSE_TYPE_REQUIRED",
-                "Select an operational expense type for every landed-cost expense."
+                "Select a landed expense type for every landed-cost expense."
             );
         }
 
@@ -525,7 +533,7 @@ async function resolveExpenseInputs(expenses: LandedCostExpenseInput[]): Promise
             throw new LandedCostDomainError(
                 409,
                 "LANDED_COST_EXPENSE_TYPE_INVALID",
-                "The selected operational expense type is inactive, unmapped, or no longer available.",
+                "The selected landed expense type is inactive, unmapped, or no longer available.",
                 { overheadId }
             );
         }
@@ -768,11 +776,11 @@ export async function uploadLandedCostAttachment(input: {
     actorId?: number | null;
 }) {
     await assertAttachmentDraft(input.purchaseOrderId, input.computationId);
-    const overheadTypes = await loadOverheadTypeMap();
     const expenseTypeId = asPositiveId(input.expenseTypeId);
-    const expenseType = expenseTypeId ? overheadTypes.get(expenseTypeId) : undefined;
+    const landedTypes = await getLandedExpenseTypeOptions();
+    const expenseType = expenseTypeId ? landedTypes.find(type => type.id === expenseTypeId) : undefined;
     if (!expenseTypeId || !expenseType) {
-        throw new LandedCostDomainError(400, "ATTACHMENT_EXPENSE_TYPE_REQUIRED", "Select a valid operational expense type before uploading a computation document.");
+        throw new LandedCostDomainError(400, "ATTACHMENT_EXPENSE_TYPE_REQUIRED", "Select a valid landed expense type before uploading a computation document.");
     }
     if (!isAllowedAttachment(input.file)) {
         throw new LandedCostDomainError(400, "ATTACHMENT_TYPE_INVALID", "Only PDF and XLSX computation files are accepted.");
@@ -823,7 +831,7 @@ export async function uploadLandedCostAttachment(input: {
         return {
             ...metadata,
             expense_type_id: expenseTypeId,
-            expense_type_label: String(expenseType.overhead_name || "")
+            expense_type_label: expenseType.label
         } as unknown as LandedCostAttachment;
     } catch (error) {
         await fetch(`${DIRECTUS_URL}/files/${encodeURIComponent(fileId)}`, {

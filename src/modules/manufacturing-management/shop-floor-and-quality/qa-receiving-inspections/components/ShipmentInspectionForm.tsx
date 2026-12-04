@@ -626,7 +626,7 @@ export default function ShipmentInspectionForm({
                                             ? "bg-primary/10 text-primary"
                                             : "bg-emerald-500/10 text-emerald-700"
                                             }`}>
-                                            {option.isCurrent ? "Awaiting QA" : option.postingStatus || "Posted"}
+                                            {option.isCurrent ? "Awaiting QA" : option.postingStatus || "Posted Inventory"}
                                         </span>
                                     </span>
                                     <span className="text-right text-xs font-semibold text-foreground">{formatQuantity(option.receivedQuantity)}</span>
