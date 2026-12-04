@@ -158,7 +158,7 @@ export async function getAvailableInventoryLots(
 
     const [springMovements, receiptsRes, yieldsRes, reservationsRes, eligibleStorageLots, inventoryLots] = await Promise.all([
         movementRowsPromise,
-        fetch(`${DIRECTUS_URL}/items/purchase_order_receiving?filter[product_id][_eq]=${numericProductId}&filter[branch_id][_eq]=${numericBranchId}&fields=purchase_order_product_id,product_id,batch_no,lot_no,qa_status,is_reverted,received_quantity,mm_lot_id,expiry_date,manufacturing_date,created_at&limit=-1`, { headers, cache: "no-store" }),
+        fetch(`${DIRECTUS_URL}/items/purchase_order_receiving?filter[product_id][_eq]=${numericProductId}&filter[branch_id][_eq]=${numericBranchId}&fields=purchase_order_product_id,product_id,batch_no,qa_status,is_reverted,received_quantity,mm_lot_id,expiry_date&limit=-1`, { headers, cache: "no-store" }),
         fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_yield_ledger?filter[job_order_id][product_id][_eq]=${numericProductId}&fields=lot_number,qa_status,job_order_id.product_id&limit=-1`, { headers, cache: "no-store" }),
         reservationsResPromise,
         loadMmLots({ branchId: numericBranchId, unitId: productUnitId }),
