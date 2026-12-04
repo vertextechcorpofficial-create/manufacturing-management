@@ -28,7 +28,7 @@ interface Props {
     onClose: () => void;
 }
 
-type SortField = "col1" | "col2" | "col3" | "col4" | "status";
+type SortField = "col1" | "col2" | "col3" | "col4" | "col5" | "status";
 
 export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) => {
     const [searchTerm, setSearchTerm] = useState("");
@@ -51,6 +51,7 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                 r.col2.toLowerCase().includes(q) ||
                 r.col3.toLowerCase().includes(q) ||
                 r.col4.toLowerCase().includes(q) ||
+                (r.col5?.toLowerCase().includes(q) ?? false) ||
                 r.status.toLowerCase().includes(q)
             );
         });
@@ -66,13 +67,14 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
         });
     }, [filteredRecords, sortField, sortAsc]);
 
-    // Paginate records
+    // Paginate records (clamp page to valid bounds)
     const totalRecords = sortedRecords.length;
     const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
+    const safePage = Math.min(currentPage, totalPages);
     const paginatedRecords = useMemo(() => {
-        const start = (currentPage - 1) * pageSize;
+        const start = (safePage - 1) * pageSize;
         return sortedRecords.slice(start, start + pageSize);
-    }, [sortedRecords, currentPage, pageSize]);
+    }, [sortedRecords, safePage, pageSize]);
 
     if (!row || !calculationDetails || !recordColumns) return null;
 
@@ -111,7 +113,11 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                 </DialogHeader>
 
                 {/* Calculation Summary Bar */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 my-3 bg-muted/40 p-3 rounded-lg border text-xs">
+                <div
+                    className={`grid grid-cols-2 ${
+                        calculationDetails.extraSummaryMetric ? "sm:grid-cols-4" : "sm:grid-cols-3"
+                    } gap-2.5 my-3 bg-muted/40 p-3 rounded-lg border text-xs`}
+                >
                     <div>
                         <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             {calculationDetails.numeratorLabel}
@@ -128,7 +134,17 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                             {calculationDetails.denominatorValue.toLocaleString()}
                         </p>
                     </div>
-                    <div className="col-span-2 sm:col-span-1">
+                    {calculationDetails.extraSummaryMetric && (
+                        <div>
+                            <span className="text-[10px] text-muted-foreground uppercase font-bold">
+                                {calculationDetails.extraSummaryMetric.label}
+                            </span>
+                            <p className="text-sm sm:text-base font-black text-foreground mt-0.5">
+                                {calculationDetails.extraSummaryMetric.value.toLocaleString()}
+                            </p>
+                        </div>
+                    )}
+                    <div className={calculationDetails.extraSummaryMetric ? "" : "col-span-2 sm:col-span-1"}>
                         <span className="text-[10px] text-muted-foreground uppercase font-bold">Total Scope</span>
                         <p className="text-sm sm:text-base font-bold text-foreground mt-0.5">
                             {calculationDetails.sourceRecordsCount} Transactions
@@ -179,6 +195,14 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                                 >
                                     {recordColumns.col4} {renderSortIcon("col4")}
                                 </TableHead>
+                                {recordColumns.col5 && (
+                                    <TableHead
+                                        onClick={() => handleSort("col5")}
+                                        className="font-bold text-right cursor-pointer select-none hover:text-foreground"
+                                    >
+                                        {recordColumns.col5} {renderSortIcon("col5")}
+                                    </TableHead>
+                                )}
                                 <TableHead
                                     onClick={() => handleSort("status")}
                                     className="font-bold text-center w-[100px] cursor-pointer select-none hover:text-foreground"
@@ -190,7 +214,7 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                         <TableBody>
                             {paginatedRecords.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground">
+                                    <TableCell colSpan={recordColumns.col5 ? 6 : 5} className="text-center py-8 text-xs text-muted-foreground">
                                         No transactional records matching your query.
                                     </TableCell>
                                 </TableRow>
@@ -209,13 +233,46 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                                         <TableCell className="text-right font-bold text-foreground">
                                             {item.col4}
                                         </TableCell>
+                                        {recordColumns.col5 && (
+                                            <TableCell
+                                                className={`text-right font-bold ${
+                                                    item.col5?.startsWith("+")
+                                                        ? "text-rose-600 dark:text-rose-400"
+                                                        : item.col5?.startsWith("-")
+                                                            ? "text-emerald-600 dark:text-emerald-400"
+                                                            : "text-muted-foreground"
+                                                }`}
+                                            >
+                                                {item.col5 ?? "0"}
+                                            </TableCell>
+                                        )}
                                         <TableCell className="text-center">
                                             <Badge
                                                 variant="outline"
                                                 className={`text-[9px] font-bold ${
-                                                    item.status.toLowerCase().includes("passed") || item.status.toLowerCase().includes("resolved") || item.status.toLowerCase().includes("favorable") || item.status.toLowerCase().includes("delivered")
-                                                        ? "text-emerald-700 bg-emerald-500/10 border-emerald-300"
-                                                        : "text-amber-700 bg-amber-500/10 border-amber-300"
+                                                    (() => {
+                                                        const st = item.status.toLowerCase();
+                                                        if (
+                                                            st.includes("zero scrap") ||
+                                                            st.includes("nominal") ||
+                                                            st.includes("optimal") ||
+                                                            st.includes("passed") ||
+                                                            st.includes("resolved") ||
+                                                            st.includes("favorable") ||
+                                                            st.includes("delivered")
+                                                        ) {
+                                                            return "text-emerald-700 bg-emerald-500/10 border-emerald-300";
+                                                        }
+                                                        if (
+                                                            st.includes("reject") ||
+                                                            st.includes("scrap") ||
+                                                            st.includes("excess") ||
+                                                            st.includes("defect")
+                                                        ) {
+                                                            return "text-rose-700 bg-rose-500/10 border-rose-300";
+                                                        }
+                                                        return "text-amber-700 bg-amber-500/10 border-amber-300";
+                                                    })()
                                                 }`}
                                             >
                                                 {item.status}
@@ -231,27 +288,27 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                 {/* Pagination Controls */}
                 <div className="flex items-center justify-between pt-3 border-t text-xs text-muted-foreground">
                     <span>
-                        Showing {totalRecords === 0 ? 0 : (currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, totalRecords)} of {totalRecords} records
+                        Showing {totalRecords === 0 ? 0 : (safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, totalRecords)} of {totalRecords} records
                     </span>
                     <div className="flex items-center gap-1.5">
                         <Button
                             variant="outline"
                             size="sm"
                             className="h-7 px-2 text-xs"
-                            disabled={currentPage <= 1}
-                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                            disabled={safePage <= 1}
+                            onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
                         >
                             <ChevronLeft className="h-3.5 w-3.5 mr-0.5" /> Previous
                         </Button>
                         <span className="font-semibold text-foreground px-2">
-                            {currentPage} / {totalPages}
+                            {safePage} / {totalPages}
                         </span>
                         <Button
                             variant="outline"
                             size="sm"
                             className="h-7 px-2 text-xs"
-                            disabled={currentPage >= totalPages}
-                            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                            disabled={safePage >= totalPages}
+                            onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
                         >
                             Next <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
                         </Button>

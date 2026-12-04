@@ -14,7 +14,6 @@ interface Props {
         otif: MetricCardData;
         costVariance: MetricCardData;
     };
-    onSelectKpi?: (kpiKey: string) => void;
 }
 
 interface StatProps {
@@ -27,7 +26,6 @@ interface StatProps {
     type: "output" | "oee" | "scrap" | "downtime" | "otif" | "cost";
     status: MetricCardData["status"];
     targetBasis: string;
-    onClick?: () => void;
     explanation?: MetricCardData["explanation"];
 }
 
@@ -41,53 +39,51 @@ const Stat: React.FC<StatProps> = ({
     type,
     status,
     targetBasis,
-    onClick,
     explanation
 }) => {
-    // Color-themed card styling and intensified theme hover colors (no scale/shadow twitching)
+    // Color-themed read-only card styling
     const styles = {
         output: {
-            border: "border-blue-500/20 hover:border-blue-500/70",
-            bg: "bg-gradient-to-br from-blue-500/[0.04] hover:from-blue-500/[0.1] via-transparent to-transparent",
+            border: "border-blue-500/20",
+            bg: "bg-gradient-to-br from-blue-500/[0.04] via-transparent to-transparent",
             text: "text-blue-600 dark:text-blue-400"
         },
         oee: {
-            border: status === "good" ? "border-emerald-500/20 hover:border-emerald-500/70" : (status === "warning" ? "border-amber-500/20 hover:border-amber-500/70" : "border-rose-500/20 hover:border-rose-500/70"),
+            border: status === "good" ? "border-emerald-500/20" : (status === "warning" ? "border-amber-500/20" : "border-rose-500/20"),
             bg: status === "good"
-                ? "bg-gradient-to-br from-emerald-500/[0.04] hover:from-emerald-500/[0.1] via-transparent to-transparent"
-                : (status === "warning" ? "bg-gradient-to-br from-amber-500/[0.04] hover:from-amber-500/[0.1] via-transparent to-transparent" : "bg-gradient-to-br from-rose-500/[0.04] hover:from-rose-500/[0.1] via-transparent to-transparent"),
+                ? "bg-gradient-to-br from-emerald-500/[0.04] via-transparent to-transparent"
+                : (status === "warning" ? "bg-gradient-to-br from-amber-500/[0.04] via-transparent to-transparent" : "bg-gradient-to-br from-rose-500/[0.04] via-transparent to-transparent"),
             text: status === "good" ? "text-emerald-600 dark:text-emerald-400" : (status === "warning" ? "text-amber-600 dark:text-amber-400" : "text-rose-600 dark:text-rose-400")
         },
         scrap: {
-            border: status === "good" ? "border-emerald-500/20 hover:border-emerald-500/70" : "border-rose-500/20 hover:border-rose-500/70",
+            border: status === "good" ? "border-emerald-500/20" : "border-rose-500/20",
             bg: status === "good"
-                ? "bg-gradient-to-br from-emerald-500/[0.04] hover:from-emerald-500/[0.1] via-transparent to-transparent"
-                : "bg-gradient-to-br from-rose-500/[0.04] hover:from-rose-500/[0.1] via-transparent to-transparent",
+                ? "bg-gradient-to-br from-emerald-500/[0.04] via-transparent to-transparent"
+                : "bg-gradient-to-br from-rose-500/[0.04] via-transparent to-transparent",
             text: status === "good" ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
         },
         downtime: {
-            border: status === "good" ? "border-emerald-500/20 hover:border-emerald-500/70" : "border-amber-500/20 hover:border-amber-500/70",
+            border: status === "good" ? "border-emerald-500/20" : "border-amber-500/20",
             bg: status === "good"
-                ? "bg-gradient-to-br from-emerald-500/[0.04] hover:from-emerald-500/[0.1] via-transparent to-transparent"
-                : "bg-gradient-to-br from-amber-500/[0.04] hover:from-amber-500/[0.1] via-transparent to-transparent",
+                ? "bg-gradient-to-br from-emerald-500/[0.04] via-transparent to-transparent"
+                : "bg-gradient-to-br from-amber-500/[0.04] via-transparent to-transparent",
             text: status === "good" ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
         },
         otif: {
-            border: "border-purple-500/20 hover:border-purple-500/70",
-            bg: "bg-gradient-to-br from-purple-500/[0.04] hover:from-purple-500/[0.1] via-transparent to-transparent",
+            border: "border-purple-500/20",
+            bg: "bg-gradient-to-br from-purple-500/[0.04] via-transparent to-transparent",
             text: "text-purple-600 dark:text-purple-400"
         },
         cost: {
-            border: "border-indigo-500/20 hover:border-indigo-500/70",
-            bg: "bg-gradient-to-br from-indigo-500/[0.04] hover:from-indigo-500/[0.1] via-transparent to-transparent",
+            border: "border-indigo-500/20",
+            bg: "bg-gradient-to-br from-indigo-500/[0.04] via-transparent to-transparent",
             text: "text-indigo-600 dark:text-indigo-400"
         }
     }[type];
 
     return (
         <div
-            onClick={onClick}
-            className={`flex flex-col justify-between rounded-xl border p-3.5 transition-colors duration-150 ${styles.border} ${styles.bg} relative overflow-hidden cursor-pointer bg-card`}
+            className={`flex flex-col justify-between rounded-xl border p-3.5 ${styles.border} ${styles.bg} relative overflow-hidden bg-card`}
         >
             <div className="flex items-center justify-between gap-1 z-10">
                 <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground truncate" title={label}>
@@ -98,7 +94,7 @@ const Stat: React.FC<StatProps> = ({
                     <Popover>
                         <PopoverTrigger asChild>
                             <button
-                                onClick={(e) => e.stopPropagation()}
+                                type="button"
                                 className="p-0.5 rounded-full text-muted-foreground/60 hover:text-foreground hover:bg-muted transition-colors cursor-pointer inline-flex items-center justify-center shrink-0"
                                 title="Calculation formula & business context"
                             >
@@ -107,7 +103,6 @@ const Stat: React.FC<StatProps> = ({
                         </PopoverTrigger>
                         <PopoverContent
                             className="w-80 p-3.5 border border-border bg-popover text-popover-foreground shadow-xl rounded-xl z-50 text-xs"
-                            onClick={(e) => e.stopPropagation()}
                         >
                             <div className="space-y-2">
                                 <div className="font-bold text-xs border-b pb-1 flex items-center justify-between">
@@ -168,7 +163,7 @@ const Stat: React.FC<StatProps> = ({
     );
 };
 
-export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
+export const MetricKPICards: React.FC<Props> = ({ kpis }) => {
     return (
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 w-full">
             <Stat
@@ -182,7 +177,6 @@ export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
                 status={kpis.output.status}
                 targetBasis={kpis.output.targetBasis}
                 explanation={kpis.output.explanation}
-                onClick={() => onSelectKpi?.("output")}
             />
 
             <Stat
@@ -195,7 +189,6 @@ export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
                 status={kpis.plantOee.status}
                 targetBasis={kpis.plantOee.targetBasis}
                 explanation={kpis.plantOee.explanation}
-                onClick={() => onSelectKpi?.("plantOee")}
             />
 
             <Stat
@@ -208,7 +201,6 @@ export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
                 status={kpis.scrapRate.status}
                 targetBasis={kpis.scrapRate.targetBasis}
                 explanation={kpis.scrapRate.explanation}
-                onClick={() => onSelectKpi?.("scrapRate")}
             />
 
             <Stat
@@ -222,7 +214,6 @@ export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
                 status={kpis.downtimeMinutes.status}
                 targetBasis={kpis.downtimeMinutes.targetBasis}
                 explanation={kpis.downtimeMinutes.explanation}
-                onClick={() => onSelectKpi?.("downtimeMinutes")}
             />
 
             <Stat
@@ -235,7 +226,6 @@ export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
                 status={kpis.otif.status}
                 targetBasis={kpis.otif.targetBasis}
                 explanation={kpis.otif.explanation}
-                onClick={() => onSelectKpi?.("otif")}
             />
 
             <Stat
@@ -248,7 +238,6 @@ export const MetricKPICards: React.FC<Props> = ({ kpis, onSelectKpi }) => {
                 status={kpis.costVariance.status}
                 targetBasis={kpis.costVariance.targetBasis}
                 explanation={kpis.costVariance.explanation}
-                onClick={() => onSelectKpi?.("costVariance")}
             />
         </div>
     );
