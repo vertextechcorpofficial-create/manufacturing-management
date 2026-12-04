@@ -763,8 +763,11 @@ export default function SupplierFormModal({
                                         <option value="">-- Select Payment Terms --</option>
                                         <option value="Cash On Delivery">Cash On Delivery</option>
                                         <option value="Net 15 Days">Net 15 Days</option>
+                                        <option value="Net 21 Days">Net 21 Days</option>
                                         <option value="Net 30 Days">Net 30 Days</option>
+                                        <option value="Net 45 Days">Net 45 Days</option>
                                         <option value="Net 60 Days">Net 60 Days</option>
+                                        <option value="Net 90 Days">Net 90 Days</option>
                                         <option value="Letter of Credit">Letter of Credit</option>
                                     </select>
                                 </div>
