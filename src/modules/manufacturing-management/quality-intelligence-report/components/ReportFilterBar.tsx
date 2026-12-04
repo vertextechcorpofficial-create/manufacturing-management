@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
+import { motion } from "framer-motion";
 import {
     Download,
     FileSpreadsheet,
@@ -22,7 +23,8 @@ import { FilterCombobox, type ComboboxOption } from "./FilterCombobox";
 import { JOB_ORDER_STATUS } from "../../job-order-status";
 import type {
     QualityFilterCatalogPayload,
-    QualityFilters
+    QualityFilters,
+    QualityUnitMode
 } from "../types";
 
 interface ReportFilterBarProps {
@@ -34,6 +36,7 @@ interface ReportFilterBarProps {
     aiLoading: boolean;
     exportingFormat: "pdf" | "xlsx" | null;
     onDraftChange: (updates: Partial<QualityFilters>) => void;
+    onUnitModeSwitch: (unitMode: QualityUnitMode) => void;
     onApplyFilters: () => void;
     onResetFilters: () => void;
     onOpenAiInsights: () => void;
@@ -52,6 +55,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
     aiLoading,
     exportingFormat,
     onDraftChange,
+    onUnitModeSwitch,
     onApplyFilters,
     onResetFilters,
     onOpenAiInsights,
@@ -62,19 +66,31 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
             {
                 value: "all",
                 label: "All Products",
-                sublabel: `${catalog.products.length} parent products`
+                sublabel: `${catalog.products.length} finished good${catalog.products.length === 1 ? "" : "s"}`
             },
-            ...catalog.products.map((p) => ({
-                value: String(p.id),
-                label: p.name,
-                sublabel: p.code
-                    ? `Code: ${p.code}${p.baseUnitLabel ? ` · Base: ${p.baseUnitLabel}` : ""}`
-                    : p.baseUnitLabel
-                    ? `Base unit: ${p.baseUnitLabel}`
-                    : undefined
-            }))
+            ...catalog.products.map((p) => {
+                const activeUnit =
+                    draftFilters.unitMode === "lowest"
+                        ? p.lowestUnitLabel || p.baseUnitLabel
+                        : p.highestUnitLabel || p.baseUnitLabel;
+                const baseName = p.rawName || p.name;
+                const suffix = activeUnit ? `(${activeUnit})` : "";
+                const displayLabel =
+                    suffix && !baseName.toLowerCase().endsWith(suffix.toLowerCase())
+                        ? `${baseName} ${suffix}`
+                        : baseName;
+                return {
+                    value: String(p.id),
+                    label: displayLabel,
+                    sublabel: p.code
+                        ? `Code: ${p.code}${activeUnit ? ` · Unit: ${activeUnit}` : ""}`
+                        : activeUnit
+                        ? `Unit: ${activeUnit}`
+                        : undefined
+                };
+            })
         ],
-        [catalog.products]
+        [catalog.products, draftFilters.unitMode]
     );
 
     const workCenterOptions = useMemo<ComboboxOption[]>(
@@ -126,10 +142,38 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         <div className="rounded-2xl border border-border/60 bg-card shadow-sm p-3.5 space-y-3">
             {/* Row 1: Section label + AI / Export actions */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/50 pb-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                         <Filter className="h-3.5 w-3.5" /> Filter Parameters
                     </span>
+                    <div className="inline-flex items-center rounded-xl border border-border/70 bg-muted/50 p-0.5">
+                        {(["highest", "lowest"] as QualityUnitMode[]).map((mode) => {
+                            const active = draftFilters.unitMode === mode;
+                            return (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => onUnitModeSwitch(mode)}
+                                    className={`relative px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                                        active
+                                            ? "text-foreground"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {active && (
+                                        <motion.span
+                                            layoutId="quality-unit-mode-pill"
+                                            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                                            className="absolute inset-0 rounded-lg bg-background shadow-sm border border-border/50"
+                                        />
+                                    )}
+                                    <span className="relative z-10">
+                                        {mode === "highest" ? "Highest Unit" : "Lowest Unit"}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
                     {hasUnappliedChanges && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
                             <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />

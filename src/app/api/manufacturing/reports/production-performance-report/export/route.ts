@@ -128,7 +128,7 @@ function buildPrintableHtml(
         </div>
         <div class="meta">
             <div><strong>Generated:</strong> ${dateStr}</div>
-            <div><strong>Status:</strong> ${report.meta.statusLabel}</div>
+            <div><strong>Status:</strong> ${report.meta.statusLabel} | <strong>Units:</strong> ${report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"}</div>
         </div>
     </div>
 
@@ -247,6 +247,10 @@ async function buildExcelWorkbook(
         { field: "Product Scope", value: report.meta.productLabel },
         { field: "Work Center Scope", value: report.meta.workCenterLabel },
         { field: "Status Scope", value: report.meta.statusLabel },
+        {
+            field: "Unit Aggregation Mode",
+            value: report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"
+        },
         { field: "Estimated OEE", value: report.kpis.oeePct !== null ? `${report.kpis.oeePct}%` : "-" },
         { field: "Total Job Orders Evaluated", value: report.kpis.totalJobOrders },
         { field: "Completed Job Orders", value: report.kpis.completedJobOrders },

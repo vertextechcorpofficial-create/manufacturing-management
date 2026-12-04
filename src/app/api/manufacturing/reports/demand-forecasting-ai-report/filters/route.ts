@@ -142,8 +142,9 @@ export async function GET(request: Request) {
                 name: String(b.branch_name || `Branch ${b.id}`)
             }));
 
-        // Resolve each family's highest UOM (largest unit_of_measurement_count) across active members
+        // Resolve each family's highest and lowest UOM (by unit_of_measurement_count) across active members
         const highestUomByFamily = new Map<number, { count: number; label: string }>();
+        const lowestUomByFamily = new Map<number, { count: number; label: string }>();
         for (const p of productRows) {
             const pid = Number(p.product_id);
             if (!pid) continue;
@@ -152,13 +153,17 @@ export async function GET(request: Request) {
             const familyId = isChild ? parentId! : pid;
             const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
             const unitLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
-            const current = highestUomByFamily.get(familyId);
-            if (!current || piecesPerUnit > current.count) {
+            const currentHigh = highestUomByFamily.get(familyId);
+            if (!currentHigh || piecesPerUnit > currentHigh.count) {
                 highestUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+            const currentLow = lowestUomByFamily.get(familyId);
+            if (!currentLow || piecesPerUnit < currentLow.count) {
+                lowestUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
             }
         }
 
-        // Consolidate Product dropdown to Finished Goods parent products only, displaying highest UOM
+        // Consolidate Product dropdown to Finished Goods parent products only, providing both highest and lowest UOM labels
         const products: FilterProductOption[] = productRows
             .map((p): FilterProductOption | null => {
                 const pid = Number(p.product_id);
@@ -170,10 +175,9 @@ export async function GET(request: Request) {
                 const productTypeId = parseRelationId(p.product_type, ["id", "product_type"]);
                 if (productTypeId !== FINISHED_GOODS_PRODUCT_TYPE_ID) return null;
 
-                const highestUnitLabel =
-                    highestUomByFamily.get(pid)?.label ||
-                    unitMap.get(Number(p.unit_of_measurement)) ||
-                    "PCS";
+                const ownUnitLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
+                const highestUnitLabel = highestUomByFamily.get(pid)?.label || ownUnitLabel;
+                const lowestUnitLabel = lowestUomByFamily.get(pid)?.label || ownUnitLabel;
                 const catName = categoryMap.get(Number(p.product_category)) || "General";
 
                 const rawName = String(p.product_name || `Product #${pid}`).trim();
@@ -187,8 +191,11 @@ export async function GET(request: Request) {
                     id: pid,
                     code,
                     name: displayName,
+                    rawName,
                     categoryName: catName,
                     unitLabel: highestUnitLabel,
+                    highestUnitLabel,
+                    lowestUnitLabel,
                     inventoryPolicy: classifyInventoryPolicy(
                         p.product_shelf_life ? Number(p.product_shelf_life) : null
                     )

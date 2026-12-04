@@ -32,7 +32,8 @@ export async function GET(request: Request) {
         dateTo,
         productId: searchParams.get("productId") || "all",
         workCenterId: searchParams.get("workCenterId") || "all",
-        status: (searchParams.get("status") || "all") as PPRStatusFilter
+        status: (searchParams.get("status") || "all") as PPRStatusFilter,
+        unitMode: searchParams.get("unitMode") === "lowest" ? "lowest" : "highest"
     };
 
     try {

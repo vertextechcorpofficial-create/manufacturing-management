@@ -24,7 +24,8 @@ import type {
     FilterCatalogPayload,
     ForecastCadence,
     ForecastHorizonOption,
-    HistoricalPeriodPreset
+    HistoricalPeriodPreset,
+    UnitAggregationMode
 } from "../types";
 
 interface ReportFilterBarProps {
@@ -37,6 +38,7 @@ interface ReportFilterBarProps {
     aiLoading: boolean;
     onDraftChange: (updates: Partial<DemandForecastFilters>) => void;
     onCadenceSwitch: (cadence: ForecastCadence) => void;
+    onUnitModeSwitch: (unitMode: UnitAggregationMode) => void;
     onApplyFilters: () => void;
     onResetFilters: () => void;
     onOpenAICommentary: () => void;
@@ -53,6 +55,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
     aiLoading,
     onDraftChange,
     onCadenceSwitch,
+    onUnitModeSwitch,
     onApplyFilters,
     onResetFilters,
     onOpenAICommentary,
@@ -95,13 +98,25 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
                 label: "All Products",
                 sublabel: `${catalog.products.length} finished good${catalog.products.length === 1 ? "" : "s"}`
             },
-            ...catalog.products.map((p) => ({
-                value: String(p.id),
-                label: p.name,
-                sublabel: `${p.code} · ${p.categoryName}`
-            }))
+            ...catalog.products.map((p) => {
+                const activeUnit =
+                    draftFilters.unitMode === "lowest"
+                        ? p.lowestUnitLabel || p.unitLabel
+                        : p.highestUnitLabel || p.unitLabel;
+                const baseName = p.rawName || p.name;
+                const suffix = activeUnit ? `(${activeUnit})` : "";
+                const displayLabel =
+                    suffix && !baseName.toLowerCase().endsWith(suffix.toLowerCase())
+                        ? `${baseName} ${suffix}`
+                        : baseName;
+                return {
+                    value: String(p.id),
+                    label: displayLabel,
+                    sublabel: `${p.code} · ${p.categoryName}`
+                };
+            })
         ],
-        [catalog.products]
+        [catalog.products, draftFilters.unitMode]
     );
 
     const regionOptions: ComboboxOption[] = useMemo(
@@ -148,40 +163,72 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         appliedFilters.branchId !== "all" ||
         appliedFilters.productId !== "all" ||
         appliedFilters.regionKey !== "all" ||
+        appliedFilters.unitMode !== "highest" ||
         appliedFilters.period !==
             (appliedFilters.cadence === "weekly" ? "last12Weeks" : "last6Months");
 
     return (
         <div className="rounded-2xl border border-border/60 bg-card/75 backdrop-blur-md shadow-sm p-3.5 space-y-3">
-            {/* Row 1: Weekly/Monthly Cycle Toggle + Actions */}
+            {/* Row 1: Weekly/Monthly Cycle Toggle + Unit Aggregation Toggle + Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="inline-flex items-center rounded-xl border border-border/70 bg-muted/50 p-0.5">
-                    {(["weekly", "monthly"] as ForecastCadence[]).map((mode) => {
-                        const active = draftFilters.cadence === mode;
-                        return (
-                            <button
-                                key={mode}
-                                type="button"
-                                onClick={() => onCadenceSwitch(mode)}
-                                className={`relative px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                                    active
-                                        ? "text-foreground"
-                                        : "text-muted-foreground hover:text-foreground"
-                                }`}
-                            >
-                                {active && (
-                                    <motion.span
-                                        layoutId="demand-cadence-pill"
-                                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                                        className="absolute inset-0 rounded-lg bg-background shadow-sm border border-border/50"
-                                    />
-                                )}
-                                <span className="relative z-10 capitalize">
-                                    {mode === "weekly" ? "Weekly Cycle" : "Monthly Cycle"}
-                                </span>
-                            </button>
-                        );
-                    })}
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center rounded-xl border border-border/70 bg-muted/50 p-0.5">
+                        {(["weekly", "monthly"] as ForecastCadence[]).map((mode) => {
+                            const active = draftFilters.cadence === mode;
+                            return (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => onCadenceSwitch(mode)}
+                                    className={`relative px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                                        active
+                                            ? "text-foreground"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {active && (
+                                        <motion.span
+                                            layoutId="demand-cadence-pill"
+                                            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                                            className="absolute inset-0 rounded-lg bg-background shadow-sm border border-border/50"
+                                        />
+                                    )}
+                                    <span className="relative z-10 capitalize">
+                                        {mode === "weekly" ? "Weekly Cycle" : "Monthly Cycle"}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <div className="inline-flex items-center rounded-xl border border-border/70 bg-muted/50 p-0.5">
+                        {(["highest", "lowest"] as UnitAggregationMode[]).map((mode) => {
+                            const active = draftFilters.unitMode === mode;
+                            return (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => onUnitModeSwitch(mode)}
+                                    className={`relative px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                                        active
+                                            ? "text-foreground"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {active && (
+                                        <motion.span
+                                            layoutId="demand-unit-mode-pill"
+                                            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                                            className="absolute inset-0 rounded-lg bg-background shadow-sm border border-border/50"
+                                        />
+                                    )}
+                                    <span className="relative z-10">
+                                        {mode === "highest" ? "Highest Unit" : "Lowest Unit"}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
 
                 {/* Right-side Actions: AI Commentary & Export */}

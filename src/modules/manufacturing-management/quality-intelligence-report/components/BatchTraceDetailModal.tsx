@@ -19,16 +19,18 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { safeFormatNumber } from "../utils/qualityMath";
 import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
-import type { QualityJobOrderDetail } from "../types";
+import type { QualityJobOrderDetail, QualityUnitMode } from "../types";
 
 interface BatchTraceDetailModalProps {
     jobOrderId: number | null;
+    unitMode?: QualityUnitMode;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }
 
 export const BatchTraceDetailModal: React.FC<BatchTraceDetailModalProps> = ({
     jobOrderId,
+    unitMode = "highest",
     open,
     onOpenChange
 }) => {
@@ -49,7 +51,7 @@ export const BatchTraceDetailModal: React.FC<BatchTraceDetailModalProps> = ({
             setError(null);
             try {
                 const res = await fetch(
-                    `/api/manufacturing/reports/quality-intelligence-report/detail?jobOrderId=${jobOrderId}`,
+                    `/api/manufacturing/reports/quality-intelligence-report/detail?jobOrderId=${jobOrderId}&unitMode=${unitMode}`,
                     { signal: controller.signal }
                 );
                 if (!res.ok) {
@@ -70,7 +72,7 @@ export const BatchTraceDetailModal: React.FC<BatchTraceDetailModalProps> = ({
 
         fetchDetail();
         return () => controller.abort();
-    }, [open, jobOrderId]);
+    }, [open, jobOrderId, unitMode]);
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>

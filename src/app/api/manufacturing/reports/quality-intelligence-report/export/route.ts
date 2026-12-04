@@ -139,7 +139,7 @@ function buildPrintableHtml(
         <div class="meta">
             <div><strong>Period:</strong> ${report.meta.dateLabel}</div>
             <div><strong>Generated:</strong> ${dateStr}</div>
-            <div><strong>Filter:</strong> ${report.meta.productLabel} | ${report.meta.workCenterLabel} | ${report.meta.statusLabel}</div>
+            <div><strong>Filter:</strong> ${report.meta.productLabel} | ${report.meta.workCenterLabel} | ${report.meta.statusLabel} | ${report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"}</div>
         </div>
     </div>
 
@@ -295,6 +295,11 @@ async function buildExcelWorkbook(
         { header: "Unit", key: "unit", width: 14 }
     ];
     s1.addRows([
+        {
+            metric: "Unit Aggregation Mode",
+            val: report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit",
+            unit: "-"
+        },
         { metric: "Defect Rate", val: report.kpis.defectRatePct ?? "-", unit: "%" },
         { metric: "First Pass Yield (FPY)", val: report.kpis.fpyPct ?? "-", unit: "%" },
         { metric: "Scrap Rate", val: report.kpis.scrapRatePct ?? "-", unit: "%" },

@@ -14,6 +14,7 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const jobOrderId = Number(searchParams.get("jobOrderId"));
+    const unitMode = searchParams.get("unitMode") === "lowest" ? "lowest" : "highest";
 
     if (!Number.isSafeInteger(jobOrderId) || jobOrderId <= 0) {
         return NextResponse.json(
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     }
 
     try {
-        const detail = await fetchJobOrderDetail(jobOrderId, request.signal);
+        const detail = await fetchJobOrderDetail(jobOrderId, request.signal, unitMode);
         return NextResponse.json(detail);
     } catch (error: unknown) {
         return aiJsonError(error, {

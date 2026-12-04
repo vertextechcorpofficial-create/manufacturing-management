@@ -43,7 +43,8 @@ import type {
     ForecastCadence,
     KpiMetricKey,
     ScenarioAssumptions,
-    TabKey
+    TabKey,
+    UnitAggregationMode
 } from "./types";
 
 const INITIAL_FILTERS: DemandForecastFilters = {
@@ -55,7 +56,8 @@ const INITIAL_FILTERS: DemandForecastFilters = {
     productId: "all",
     regionKey: "all",
     forecastHorizon: "6m",
-    includeUnmappedRegions: true
+    includeUnmappedRegions: true,
+    unitMode: "highest"
 };
 
 const TABS: Array<{
@@ -153,7 +155,8 @@ export default function DemandForecastingAIReportModule() {
                     productId: appliedFilters.productId,
                     regionKey: appliedFilters.regionKey,
                     forecastHorizon: appliedFilters.forecastHorizon,
-                    includeUnmappedRegions: String(appliedFilters.includeUnmappedRegions)
+                    includeUnmappedRegions: String(appliedFilters.includeUnmappedRegions),
+                    unitMode: appliedFilters.unitMode
                 });
 
                 const res = await fetch(
@@ -217,6 +220,18 @@ export default function DemandForecastingAIReportModule() {
                 cadence,
                 period: nextPeriod,
                 forecastHorizon: nextHorizon
+            };
+            setDraftFilters(updated);
+            setAppliedFilters(updated);
+        },
+        [draftFilters]
+    );
+
+    const handleUnitModeSwitch = useCallback(
+        (unitMode: UnitAggregationMode) => {
+            const updated: DemandForecastFilters = {
+                ...draftFilters,
+                unitMode
             };
             setDraftFilters(updated);
             setAppliedFilters(updated);
@@ -760,6 +775,7 @@ export default function DemandForecastingAIReportModule() {
                 aiLoading={aiLoading}
                 onDraftChange={handleDraftChange}
                 onCadenceSwitch={handleCadenceSwitch}
+                onUnitModeSwitch={handleUnitModeSwitch}
                 onApplyFilters={handleApplyFilters}
                 onResetFilters={handleResetFilters}
                 onOpenAICommentary={handleOpenAICommentary}

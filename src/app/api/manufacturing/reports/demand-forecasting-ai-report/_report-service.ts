@@ -538,6 +538,7 @@ export async function buildDemandForecastReport(params: {
     const forecastHorizon: ForecastHorizonOption =
         filters.forecastHorizon || (cadence === "weekly" ? "8w" : "6m");
     const includeUnmappedRegions = filters.includeUnmappedRegions !== false;
+    const unitMode = filters.unitMode === "lowest" ? "lowest" : "highest";
 
     const configuredTimeZone = await getGeneralSetting("time_zone");
     const { start: dateFrom, end: dateTo, label: periodLabel } = resolveHistoricalDateRange(
@@ -629,6 +630,8 @@ export async function buildDemandForecastReport(params: {
 
     const highestActiveUomByFamily = new Map<number, { count: number; label: string }>();
     const highestAnyUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestAnyUomByFamily = new Map<number, { count: number; label: string }>();
     const familyUomMultiplierMap = new Map<number, Map<number, number>>();
     const familyMemberIdsByParentId = new Map<number, number[]>();
     const parentRawById = new Map<
@@ -647,7 +650,7 @@ export async function buildDemandForecastReport(params: {
     >();
 
     // Pass 1: Parent/root products establish authoritative name, code, and product type;
-    // simultaneously identify the highest UOM (largest unit_of_measurement_count) per family.
+    // simultaneously identify the highest and lowest UOM (by unit_of_measurement_count) per family.
     for (const p of allProductsRows) {
         const pid = Number(p.product_id);
         if (!pid) continue;
@@ -660,14 +663,22 @@ export async function buildDemandForecastReport(params: {
         const isActive =
             p.isActive === undefined || p.isActive === null ? true : parseBitBoolean(p.isActive);
 
-        const curAny = highestAnyUomByFamily.get(familyId);
-        if (!curAny || piecesPerUnit > curAny.count) {
+        const curAnyHigh = highestAnyUomByFamily.get(familyId);
+        if (!curAnyHigh || piecesPerUnit > curAnyHigh.count) {
             highestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
         }
+        const curAnyLow = lowestAnyUomByFamily.get(familyId);
+        if (!curAnyLow || piecesPerUnit < curAnyLow.count) {
+            lowestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
+        }
         if (isActive) {
-            const curActive = highestActiveUomByFamily.get(familyId);
-            if (!curActive || piecesPerUnit > curActive.count) {
+            const curActiveHigh = highestActiveUomByFamily.get(familyId);
+            if (!curActiveHigh || piecesPerUnit > curActiveHigh.count) {
                 highestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
+            }
+            const curActiveLow = lowestActiveUomByFamily.get(familyId);
+            if (!curActiveLow || piecesPerUnit < curActiveLow.count) {
+                lowestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
             }
         }
 
@@ -688,7 +699,14 @@ export async function buildDemandForecastReport(params: {
         }
     }
 
-    // Pass 2: Register all family members and UOM conversion factors to family highest UOM
+    const resolveTargetUom = (familyId: number, fallbackCount: number, fallbackLabel: string) =>
+        unitMode === "lowest"
+            ? lowestActiveUomByFamily.get(familyId) ||
+              lowestAnyUomByFamily.get(familyId) || { count: fallbackCount, label: fallbackLabel }
+            : highestActiveUomByFamily.get(familyId) ||
+              highestAnyUomByFamily.get(familyId) || { count: fallbackCount, label: fallbackLabel };
+
+    // Pass 2: Register all family members and UOM conversion factors to selected family target UOM
     for (const p of allProductsRows) {
         const pid = Number(p.product_id);
         if (!pid) continue;
@@ -698,10 +716,8 @@ export async function buildDemandForecastReport(params: {
         const familyId = isChild ? parentId! : pid;
         const unitId = Number(p.unit_of_measurement) || 0;
         const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
-        const familyHighest =
-            highestActiveUomByFamily.get(familyId) ||
-            highestAnyUomByFamily.get(familyId) || { count: piecesPerUnit, label: "PCS" };
-        const conversionFactor = piecesPerUnit / familyHighest.count;
+        const familyTarget = resolveTargetUom(familyId, piecesPerUnit, "PCS");
+        const conversionFactor = piecesPerUnit / familyTarget.count;
 
         if (unitId > 0) {
             const fm = familyUomMultiplierMap.get(familyId) || new Map<number, number>();
@@ -725,12 +741,10 @@ export async function buildDemandForecastReport(params: {
         const unitId = Number(p.unit_of_measurement) || 0;
         const unitLabel = unitMap.get(unitId) || "PCS";
         const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
-        const familyHighest =
-            highestActiveUomByFamily.get(familyId) ||
-            highestAnyUomByFamily.get(familyId) || { count: piecesPerUnit, label: unitLabel };
-        const conversionFactor = piecesPerUnit / familyHighest.count;
+        const familyTarget = resolveTargetUom(familyId, piecesPerUnit, unitLabel);
+        const conversionFactor = piecesPerUnit / familyTarget.count;
         const parentMeta = parentRawById.get(familyId);
-        const baseUnitLabel = familyHighest.label || unitLabel;
+        const baseUnitLabel = familyTarget.label || unitLabel;
         const rawCategoryName =
             parentMeta?.rawCategoryName || categoryMap.get(Number(p.product_category)) || "General";
         const ownTypeId = parseRelationId(p.product_type, ["id", "product_type"]);
@@ -738,7 +752,7 @@ export async function buildDemandForecastReport(params: {
         const shelfLifeDays =
             parentMeta?.shelfLifeDays ?? (p.product_shelf_life ? Number(p.product_shelf_life) : null);
         const parentConversionFactor = parentMeta
-            ? parentMeta.piecesPerUnit / familyHighest.count
+            ? parentMeta.piecesPerUnit / familyTarget.count
             : conversionFactor;
 
         productMap.set(pid, {
@@ -1624,7 +1638,11 @@ export async function buildDemandForecastReport(params: {
             productLabel,
             regionLabel: selectedRegionLabel,
             forecastHorizonLabel,
-            actualDemandSourceLabel: "Customer Sales Orders (consolidated to highest UOM)",
+            unitMode,
+            actualDemandSourceLabel:
+                unitMode === "lowest"
+                    ? "Customer Sales Orders (consolidated to lowest UOM)"
+                    : "Customer Sales Orders (consolidated to highest UOM)",
             generatedAt: freshnessCutoff,
             freshnessCutoff,
             aiTier,

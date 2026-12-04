@@ -43,7 +43,8 @@ export async function GET(request: Request) {
         regionKey: searchParams.get("regionKey") || "all",
         forecastHorizon: (searchParams.get("forecastHorizon") ||
             (cadence === "weekly" ? "8w" : "6m")) as ForecastHorizonOption,
-        includeUnmappedRegions: searchParams.get("includeUnmappedRegions") !== "false"
+        includeUnmappedRegions: searchParams.get("includeUnmappedRegions") !== "false",
+        unitMode: searchParams.get("unitMode") === "lowest" ? "lowest" : "highest"
     };
 
     try {
