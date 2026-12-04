@@ -4,11 +4,13 @@ import * as React from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
+    Boxes,
     Building2,
     Clock,
     Database,
     Folder,
     Layers,
+    MapPin,
     Package,
     Scale,
     Search,
@@ -167,6 +169,30 @@ const MODULE_META_BY_KEY: Record<string, ModuleVisualMeta> = {
         hoverBorderClass: "hover:border-indigo-500/40",
         watermarkClass: "text-indigo-500/[0.06] dark:text-indigo-400/[0.07]",
     },
+    "lot-registry": {
+        icon: MapPin,
+        description:
+            "Register and manage warehouse storage locations, bins, and racks for inventory placement.",
+        highlights: ["Storage Bins", "Racks", "Warehouse Zones"],
+        topBarClass: "from-teal-400 via-emerald-500 to-teal-500",
+        glowClass: "from-teal-500/15 via-emerald-500/5 to-transparent",
+        iconBoxClass:
+            "bg-gradient-to-br from-teal-500/20 to-emerald-500/10 text-teal-600 dark:text-teal-400 ring-teal-500/25",
+        hoverBorderClass: "hover:border-teal-500/40",
+        watermarkClass: "text-teal-500/[0.06] dark:text-teal-400/[0.07]",
+    },
+    "raw-materials": {
+        icon: Boxes,
+        description:
+            "Maintain the master catalog of raw materials, ingredients, and sourcing specifications.",
+        highlights: ["Raw Materials", "Specs", "Sourcing"],
+        topBarClass: "from-lime-500 via-green-500 to-emerald-500",
+        glowClass: "from-lime-500/15 via-green-500/5 to-transparent",
+        iconBoxClass:
+            "bg-gradient-to-br from-lime-500/20 to-green-500/10 text-lime-700 dark:text-lime-400 ring-lime-500/25",
+        hoverBorderClass: "hover:border-lime-500/40",
+        watermarkClass: "text-lime-500/[0.06] dark:text-lime-400/[0.07]",
+    },
 };
 
 const DEFAULT_META: ModuleVisualMeta = {
@@ -210,6 +236,8 @@ function resolveModuleMeta(item: NavItem): ModuleVisualMeta {
     if (titleKey.includes("uom") || titleKey.includes("conversion")) {
         return MODULE_META_BY_KEY["uom-conversions"];
     }
+    if (titleKey.includes("lot")) return MODULE_META_BY_KEY["lot-registry"];
+    if (titleKey.includes("raw material")) return MODULE_META_BY_KEY["raw-materials"];
 
     return DEFAULT_META;
 }
