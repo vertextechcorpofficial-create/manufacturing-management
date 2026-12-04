@@ -36,7 +36,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
     } catch {
         return null;
     }
-}
+} 
 
 function pickString(obj: Record<string, unknown> | null | undefined, keys: string[]): string {
     for (const k of keys) {
