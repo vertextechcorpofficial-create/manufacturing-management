@@ -11,13 +11,13 @@ export interface CameraAvailability {
 }
 
 export const CAMERA_CHECKING_MESSAGE = "Checking camera availability...";
-export const CAMERA_GENERIC_FAILURE_MESSAGE = "Unable to access the camera — Take Photo opens your photo files instead.";
+export const CAMERA_GENERIC_FAILURE_MESSAGE = "Unable to access the camera. Use Add Files instead.";
 
 const CAMERA_UNAVAILABLE_MESSAGES: Record<CameraUnavailableReason, string> = {
-    "insecure-context": "Camera needs HTTPS or localhost — Take Photo opens your photo files instead.",
-    "unsupported": "This browser does not support camera capture — Take Photo opens your photo files instead.",
-    "no-device": "No camera detected — Take Photo opens your photo files instead.",
-    "permission-denied": "Camera permission is blocked for this site — Take Photo opens your photo files instead."
+    "insecure-context": "Camera needs HTTPS or localhost. Use Add Files instead.",
+    "unsupported": "This browser does not support camera capture. Use Add Files instead.",
+    "no-device": "No camera detected. Use Add Files instead.",
+    "permission-denied": "Camera permission is blocked for this site. Use Add Files instead."
 };
 
 function unavailable(reason: CameraUnavailableReason, message?: string): CameraAvailability {
@@ -78,7 +78,7 @@ export function cameraCaptureErrorMessage(error: unknown): string {
     }
 
     if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") {
-        return "No compatible camera detected — Take Photo opens your photo files instead.";
+        return "No compatible camera detected. Use Add Files instead.";
     }
 
     if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
@@ -100,7 +100,7 @@ export function terminalCameraAvailability(error: unknown): CameraAvailability |
     }
 
     if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") {
-        return unavailable("no-device", "No compatible camera detected — Take Photo opens your photo files instead.");
+        return unavailable("no-device", "No compatible camera detected. Use Add Files instead.");
     }
 
     if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {

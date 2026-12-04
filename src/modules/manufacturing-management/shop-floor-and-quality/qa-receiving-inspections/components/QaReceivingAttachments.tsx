@@ -26,7 +26,6 @@ import {
 import { formatPhtTimestamp } from "@/modules/manufacturing-management/shared/pht-date";
 import {
     QA_ATTACHMENT_ACCEPT,
-    QA_ATTACHMENT_IMAGE_ACCEPT,
     QA_ATTACHMENT_MAX_FILES,
     validateQaAttachmentFile
 } from "@/app/api/manufacturing/qa-receiving/_attachment-validation";
@@ -78,7 +77,6 @@ export default function QaReceivingAttachments({
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const photoInputRef = useRef<HTMLInputElement>(null);
 
     // Camera capture states
     const [cameraAvailability, setCameraAvailability] = useState<CameraAvailability | null>(null);
@@ -191,10 +189,10 @@ export default function QaReceivingAttachments({
         } catch (err) {
             const terminal = terminalCameraAvailability(err);
             if (terminal) {
-                // Camera cannot be used here: fall back to the image picker.
+                // Camera cannot be used here. Disable Take Photo and leave the
+                // image picker to the separate Add Files control.
                 setCameraAvailability(terminal);
                 stopCamera();
-                photoInputRef.current?.click();
             } else {
                 // Keep the modal open so the failure is visible and retryable.
                 setCameraError(cameraCaptureErrorMessage(err));
@@ -205,12 +203,8 @@ export default function QaReceivingAttachments({
     };
 
     const handleTakePhoto = () => {
-        if (cameraAvailability === null) return;
-        if (cameraAvailability.available) {
-            void startCamera();
-            return;
-        }
-        photoInputRef.current?.click();
+        if (!cameraAvailability?.available) return;
+        void startCamera();
     };
 
     const toggleFacingMode = async () => {
@@ -435,29 +429,16 @@ export default function QaReceivingAttachments({
                                 className="sr-only"
                                 onChange={e => void handleFileSelect(e.target.files)}
                             />
-                            {/* Hidden single-image input used when the camera is unavailable */}
-                            <input
-                                ref={photoInputRef}
-                                type="file"
-                                accept={QA_ATTACHMENT_IMAGE_ACCEPT}
-                                disabled={readOnly || uploading || attachments.length >= MAX_ATTACHMENTS}
-                                className="sr-only"
-                                onChange={e => {
-                                    const photo = e.target.files?.[0];
-                                    e.target.value = "";
-                                    if (photo) void uploadSingleFile(photo);
-                                }}
-                            />
 
                             <span className="inline-flex" title={cameraHint}>
                                 <button
                                     type="button"
                                     onClick={handleTakePhoto}
-                                    disabled={uploading || cameraStarting || cameraAvailability === null || attachments.length >= MAX_ATTACHMENTS}
+                                    disabled={uploading || cameraStarting || cameraUnavailable || attachments.length >= MAX_ATTACHMENTS}
                                     aria-label="Take Photo"
                                     aria-describedby={!isCollapsed && cameraAvailability && !cameraAvailability.available ? "qa-camera-unavailable-hint" : undefined}
                                     className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-all ${
-                                        uploading || cameraStarting || cameraAvailability === null || attachments.length >= MAX_ATTACHMENTS
+                                        uploading || cameraStarting || cameraUnavailable || attachments.length >= MAX_ATTACHMENTS
                                             ? "opacity-50 cursor-not-allowed bg-muted text-muted-foreground"
                                             : "bg-background text-foreground hover:bg-muted/80 shadow-xs cursor-pointer"
                                     }`}

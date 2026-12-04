@@ -116,6 +116,7 @@ export interface LandedCostInputLine {
     productId: number;
     productName: string;
     categoryType: "RAW_MATERIAL" | "PACKAGING" | "FINISHED_GOODS";
+    /** Landed-cost base: accepted GOOD plus bad-order DAMAGED received units. */
     quantity: number;
     baseUnitCostPhp: number;
     unitPriceForeign: number;
@@ -129,9 +130,9 @@ export interface LandedCostInputLine {
     unitPriceTransaction: number;
     /** Item discount rate from the purchase-order line. */
     discountPercent: number;
-    /** Discount amount in the purchase-order currency (fixed line discount, or percent applied to the accepted quantity). */
+    /** Discount amount in the purchase-order currency (fixed line discount, or percent applied to the landed-cost quantity). */
     discountAmountTransaction: number;
-    /** Net amount in the purchase-order currency: accepted qty × transaction unit price − discount. */
+    /** Net amount in the purchase-order currency: landed-cost quantity × transaction unit price − discount. */
     netAmountTransaction: number;
     /** Product base unit (e.g. BAG, PKG, KG). */
     uom: string;
@@ -159,6 +160,14 @@ export interface ComputationRecord extends DirectusRecord {
     exchange_rate?: number | string | null;
     fg_value_share?: number | string | null;
     fg_fee_pool?: number | string | null;
+}
+
+export function formatLandedCostComputationReference(
+    computation: Pick<ComputationRecord, "id"> & { finalized_at?: unknown; created_at?: unknown; updated_at?: unknown }
+): string {
+    const source = String(computation.finalized_at || computation.created_at || computation.updated_at || "").trim();
+    const year = /^(\d{4})/.exec(source)?.[1] ?? String(new Date().getFullYear());
+    return `LC-${year}-${String(computation.id).padStart(6, "0")}`;
 }
 
 export class LandedCostDomainError extends Error {
@@ -658,11 +667,16 @@ export async function loadLandedCostSnapshot(
         const lineReceipts = activeReceivingRows.filter(row => resolvePurchaseOrderLineId(row, lineRows) === key);
         const quantity = lineReceipts.reduce((sum, row) => {
             const qaStatus = String(row.qa_status || "").toUpperCase();
-            if (qaStatus === "GOOD") {
-                const allocated = asNumber(row.quantity_allocated ?? row.received_quantity);
+            // Landed cost is allocated over all physically received units. Bad-order
+            // (DAMAGED) units still carry supplier cost; quarantined/expired units
+            // stay outside the base until their disposition is resolved.
+            if (qaStatus === "GOOD" || qaStatus === "DAMAGED") {
+                const allocated = qaStatus === "DAMAGED"
+                    ? asNumber(row.quantity_allocated ?? 0)
+                    : asNumber(row.quantity_allocated ?? row.received_quantity);
                 return sum + allocated;
             }
-            if (qaStatus === "DAMAGED" || qaStatus === "QUARANTINED" || qaStatus === "EXPIRED") {
+            if (qaStatus === "QUARANTINED" || qaStatus === "EXPIRED") {
                 return sum;
             }
             const received = asNumber(row.received_quantity);
@@ -704,7 +718,7 @@ export async function loadLandedCostSnapshot(
     }
 
     if (lines.length === 0) {
-        throw new LandedCostDomainError(409, "NO_ACCEPTED_RECEIPTS", "No accepted received quantities are available for landed-cost finalization.");
+        throw new LandedCostDomainError(409, "NO_ACCEPTED_RECEIPTS", "No received quantities are available for landed-cost finalization.");
     }
 
     return {
@@ -897,9 +911,14 @@ export async function getLandedCostComputation(purchaseOrderId: number) {
 }
 
 const AUDIT_TOLERANCE = 0.011;
+const VARIANCE_TOLERANCE = 0.000001;
 
 function withinAuditTolerance(actual: number, expected: number): boolean {
     return Math.abs(actual - expected) < AUDIT_TOLERANCE;
+}
+
+function withinVarianceTolerance(actual: number, expected: number): boolean {
+    return Math.abs(actual - expected) < VARIANCE_TOLERANCE;
 }
 
 function auditProductId(value: unknown): number | null {
@@ -1073,6 +1092,13 @@ export async function getLandedCostAudit(purchaseOrderId: number) {
     const expectedQuantity = allocationLines.reduce((sum, line) => sum + line.receivedQuantity, 0);
     const totalQuantity = valuationAuditRows.reduce((sum, row) => sum + row.quantity, 0);
     const totalDelta = roundMoney(valuationAuditRows.reduce((sum, row) => sum + row.valuationDelta, 0));
+    // Unit-cost rounding can leave part of the allocated fee un-capitalized even
+    // when the line-level allocation total is exact. Derive that residual from the
+    // persisted allocation rows instead of trusting the stored computation field.
+    const expectedUnallocatedFee = roundMoney(allocationLines.reduce(
+        (sum, line) => sum + line.allocatedFee - roundMoney(line.addedUnitCost * line.receivedQuantity),
+        0
+    ));
     // The valuation ledger is the historical source of truth. Product master cost
     // may legitimately change when a later PO is finalized, so that drift is
     // reported separately instead of invalidating an older posting.
@@ -1082,8 +1108,10 @@ export async function getLandedCostAudit(purchaseOrderId: number) {
         && Array.from(valuationProductCounts.values()).every(count => count === 1);
     const masterCostDriftCount = valuationAuditRows.filter(row => row.currentProductCost !== null && !row.matchesProductCost).length;
 
-    const variance = asNumber(computation.rounding_variance);
-    const accountingRequired = Math.abs(variance) > 0.000001;
+    const storedVariance = asNumber(computation.rounding_variance);
+    const variance = expectedUnallocatedFee;
+    const varianceMatches = withinVarianceTolerance(storedVariance, expectedUnallocatedFee);
+    const accountingRequired = Math.abs(variance) > VARIANCE_TOLERANCE;
     const selectedEntry = journalEntries[0];
     const selectedEntryId = asPositiveId(selectedEntry?.id);
     const journalLines = selectedEntryId
@@ -1100,18 +1128,30 @@ export async function getLandedCostAudit(purchaseOrderId: number) {
     const debitTotal = roundMoney(accountingLines.reduce((sum, line) => sum + line.debit, 0));
     const creditTotal = roundMoney(accountingLines.reduce((sum, line) => sum + line.credit, 0));
     const expectedVarianceAmount = roundMoney(Math.abs(variance));
+    const inventoryLine = accountingLines.find(line => line.accountId === settings.inventoryAccountId);
+    const varianceLine = accountingLines.find(line => line.accountId === settings.varianceAccountId);
+    const directionMatches = !accountingRequired || Boolean(
+        inventoryLine
+        && varianceLine
+        && (variance > 0
+            ? withinVarianceTolerance(inventoryLine.debit, expectedVarianceAmount)
+                && withinVarianceTolerance(varianceLine.credit, expectedVarianceAmount)
+            : withinVarianceTolerance(inventoryLine.credit, expectedVarianceAmount)
+                && withinVarianceTolerance(varianceLine.debit, expectedVarianceAmount))
+    );
     const accountingBalanced = !accountingRequired
         ? journalEntries.length === 0
         : journalEntries.length === 1
             && String(selectedEntry?.status || "").toUpperCase() === "POSTED"
             && accountingLines.length === 2
-            && withinAuditTolerance(asNumber(selectedEntry?.total_debit), expectedVarianceAmount)
-            && withinAuditTolerance(asNumber(selectedEntry?.total_credit), expectedVarianceAmount)
-            && withinAuditTolerance(debitTotal, creditTotal)
-            && withinAuditTolerance(debitTotal, expectedVarianceAmount)
+            && withinVarianceTolerance(asNumber(selectedEntry?.total_debit), expectedVarianceAmount)
+            && withinVarianceTolerance(asNumber(selectedEntry?.total_credit), expectedVarianceAmount)
+            && withinVarianceTolerance(debitTotal, creditTotal)
+            && withinVarianceTolerance(debitTotal, expectedVarianceAmount)
             && accountingLines.every(line => line.accountId === settings.inventoryAccountId || line.accountId === settings.varianceAccountId)
             && accountingLines.some(line => line.accountId === settings.inventoryAccountId)
-            && accountingLines.some(line => line.accountId === settings.varianceAccountId);
+            && accountingLines.some(line => line.accountId === settings.varianceAccountId)
+            && directionMatches;
     const accountingStatus = !accountingRequired && journalEntries.length === 0
         ? "NOT_APPLICABLE" as const
         : accountingBalanced
@@ -1123,6 +1163,9 @@ export async function getLandedCostAudit(purchaseOrderId: number) {
     if (!allocationMatches) reasons.push("Persisted landed-cost allocations do not reconcile to the computation total fee.");
     if (!currencyMatches) reasons.push(currencyContractError || "Persisted landed-cost base costs do not reconcile to the purchase-order currency and exchange-rate contract.");
     if (!valuationMatches) reasons.push("Inventory valuation rows do not reconcile to the received allocation quantities and current product costs.");
+    if (!varianceMatches) {
+        reasons.push(`Stored rounding variance ${storedVariance.toFixed(PROCUREMENT_MONEY_DECIMAL_SCALE)} does not match the unallocated fee ${expectedUnallocatedFee.toFixed(PROCUREMENT_MONEY_DECIMAL_SCALE)} derived from the allocation rows.`);
+    }
     if (accountingStatus === "NOT_VERIFIED") {
         reasons.push(accountingRequired
             ? "The required rounding-variance journal is missing, unbalanced, or does not match the configured accounts."
@@ -1133,6 +1176,7 @@ export async function getLandedCostAudit(purchaseOrderId: number) {
         && allocationMatches
         && currencyMatches
         && valuationMatches
+        && varianceMatches
         && accountingStatus !== "NOT_VERIFIED"
         ? "VERIFIED" as const
         : "NOT_VERIFIED" as const;
@@ -1380,7 +1424,7 @@ export async function finalizeLandedCost(input: {
         pkg_fee_pool: normalizeProcurementMoney(calculation.pkgFeePool),
         fg_value_share: calculation.fgValueShare,
         fg_fee_pool: normalizeProcurementMoney(calculation.fgFeePool),
-        rounding_variance: normalizeProcurementMoney(calculation.roundingVariance),
+        rounding_variance: normalizeProcurementMoney(calculation.unallocatedFee),
         rounding_recipient_line_id: calculation.roundingRecipientKey,
         failure_reason: null
     });
@@ -1573,15 +1617,17 @@ export async function finalizeLandedCost(input: {
             }
         }
 
-        if (Math.abs(calculation.roundingVariance) > 0.000001) {
+        const unallocatedFee = calculation.unallocatedFee;
+        if (Math.abs(unallocatedFee) > 0.000001) {
             const settings = await loadSettings();
+            const varianceAmount = Math.abs(unallocatedFee);
             const entry = await createRow("purchase_order_landed_cost_journal_entries", {
                 computation_id: computation.id,
                 purchase_order_id: input.purchaseOrderId,
                 entry_no: `LCV-${new Date().getUTCFullYear()}-${computation.id}`,
                 status: "POSTED",
-                total_debit: normalizeProcurementMoney(Math.abs(calculation.roundingVariance)),
-                total_credit: normalizeProcurementMoney(Math.abs(calculation.roundingVariance)),
+                total_debit: normalizeProcurementMoney(varianceAmount),
+                total_credit: normalizeProcurementMoney(varianceAmount),
                 posting_date: new Date().toISOString().slice(0, 10),
                 posted_by: input.actorId || null
             });
@@ -1589,22 +1635,22 @@ export async function finalizeLandedCost(input: {
             if (entryId) {
                 createdRows.push({ collection: "purchase_order_landed_cost_journal_entries", id: entryId });
                 rollback.push(() => deleteRow("purchase_order_landed_cost_journal_entries", entryId));
-                const positive = calculation.roundingVariance > 0;
+                const positive = unallocatedFee > 0;
                 const journalLines = [
                     {
                         entry_id: entryId,
-                        account_id: positive ? settings.inventoryAccountId : settings.varianceAccountId,
-                        line_code: positive ? "INVENTORY" : "ROUNDING_VARIANCE",
-                        debit: normalizeProcurementMoney(positive ? Math.abs(calculation.roundingVariance) : 0),
-                        credit: normalizeProcurementMoney(positive ? 0 : Math.abs(calculation.roundingVariance)),
+                        account_id: settings.inventoryAccountId,
+                        line_code: "INVENTORY",
+                        debit: normalizeProcurementMoney(positive ? varianceAmount : 0),
+                        credit: normalizeProcurementMoney(positive ? 0 : varianceAmount),
                         remarks: `Landed-cost rounding residual for PO ${input.purchaseOrderId}.`
                     },
                     {
                         entry_id: entryId,
-                        account_id: positive ? settings.varianceAccountId : settings.inventoryAccountId,
-                        line_code: positive ? "ROUNDING_VARIANCE" : "INVENTORY",
-                        debit: normalizeProcurementMoney(positive ? 0 : Math.abs(calculation.roundingVariance)),
-                        credit: normalizeProcurementMoney(positive ? Math.abs(calculation.roundingVariance) : 0),
+                        account_id: settings.varianceAccountId,
+                        line_code: "ROUNDING_VARIANCE",
+                        debit: normalizeProcurementMoney(positive ? 0 : varianceAmount),
+                        credit: normalizeProcurementMoney(positive ? varianceAmount : 0),
                         remarks: `Landed-cost rounding residual for PO ${input.purchaseOrderId}.`
                     }
                 ];

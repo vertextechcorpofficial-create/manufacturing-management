@@ -4,6 +4,7 @@ import { formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
 import { fetchShipmentLineItems } from "@/app/api/manufacturing/procurement/shipments/shipments-helper";
 import { loadMmLots } from "@/app/api/manufacturing/services/mm-lots.service";
 import {
+    formatLandedCostComputationReference,
     getLandedCostComputation,
     resolveBaseUnitCostPhp,
     resolveLandedCostCurrency,
@@ -552,6 +553,7 @@ async function loadLandedCost(
     const computation = canonical.computation;
     if (!computation) return null;
     const computationId = number(computation.id);
+    const computationReference = formatLandedCostComputationReference(computation);
     const allocationRows = await directusRows(
         `/items/purchase_order_landed_cost_allocations?filter[computation_id][_eq]=${computationId}&fields=*&sort=id&limit=-1`,
         "Unable to load landed-cost allocations.",
@@ -585,6 +587,7 @@ async function loadLandedCost(
     });
     return {
         computationId,
+        computationReference,
         status: text(computation.status),
         allocationRule: text(computation.allocation_rule),
         finalizedAt: dateText(computation.finalized_at || computation.updated_at),
