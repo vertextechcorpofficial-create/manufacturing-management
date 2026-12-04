@@ -1,4 +1,5 @@
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema } from "../versions-helper";
 import { syncRoutesAndBOM, syncVersionOverheadItems } from "../../bom-details/bom-details-helper";
 import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } from "@/modules/manufacturing-management/inventory-warehousing/finished-goods-master/material-types";
@@ -45,12 +46,6 @@ export interface VersionDraftFull extends VersionDraftHeader {
     routes: Record<string, unknown>[];
     labor_positions: Record<string, unknown>[];
     overheads: Record<string, unknown>[];
-}
-
-function getNowInPhtISO(): string {
-    const phDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" }));
-    const pad = (n: number) => n.toString().padStart(2, "0");
-    return `${phDate.getFullYear()}-${pad(phDate.getMonth() + 1)}-${pad(phDate.getDate())} ${pad(phDate.getHours())}:${pad(phDate.getMinutes())}:${pad(phDate.getSeconds())}`;
 }
 
 /**
@@ -467,7 +462,7 @@ export async function createDraft(options: {
         is_auto_base_qty: isAutoBaseQty ? 1 : 0,
         status: "Draft",
         created_by: userId || null,
-        created_at: getNowInPhtISO()
+        created_at: nowUtcSql()
     };
 
     const createDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft`, {
@@ -526,7 +521,7 @@ export async function createDraft(options: {
                 qa_template_id: r.qa_template_id || null,
                 is_deleted: 0,
                 created_by: userId || null,
-                created_at: getNowInPhtISO()
+                created_at: nowUtcSql()
             };
 
             const rRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_routes`, {
@@ -576,7 +571,7 @@ export async function createDraft(options: {
                         cost_per_unit: Number(b.cost_per_unit || 0),
                         is_deleted: 0,
                         created_by: userId || null,
-                        created_at: getNowInPhtISO()
+                        created_at: nowUtcSql()
                     };
 
                     const bRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_bom`, {
@@ -615,7 +610,7 @@ export async function createDraft(options: {
                 hdmf_amount: Number(p.hdmf_amount || 0),
                 is_deleted: 0,
                 created_by: userId || null,
-                created_at: getNowInPhtISO()
+                created_at: nowUtcSql()
             };
 
             const pRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_positions`, {
@@ -639,7 +634,7 @@ export async function createDraft(options: {
                 allocation_basis: (ovh.allocation_basis as string) || "per_unit",
                 is_deleted: 0,
                 created_by: userId || null,
-                created_at: getNowInPhtISO()
+                created_at: nowUtcSql()
             };
 
             const oRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads`, {
@@ -690,7 +685,7 @@ export async function saveDraftDetails(
         };
     }
 
-    const nowIso = getNowInPhtISO();
+    const nowIso = nowUtcSql();
 
     // Prefetch units and operations to properly resolve IDs from names / shortcuts
     const [unitsRes, opsRes] = await Promise.all([
@@ -1199,7 +1194,7 @@ export async function cancelDraft(
         body: JSON.stringify({
             status: "Cancelled",
             cancelled_by: userId || null,
-            cancelled_at: getNowInPhtISO(),
+            cancelled_at: nowUtcSql(),
             cancellation_reason: reason || "Cancelled by engineer"
         })
     });
@@ -1237,7 +1232,7 @@ export async function reopenDraftForEditing(
         body: JSON.stringify({
             status: "Draft",
             updated_by: userId || null,
-            updated_at: getNowInPhtISO()
+            updated_at: nowUtcSql()
         })
     });
 
@@ -1284,7 +1279,7 @@ export async function submitDraftForApproval(
         body: JSON.stringify({
             status: "Pending Approval",
             submitted_by: userId || null,
-            submitted_at: getNowInPhtISO()
+            submitted_at: nowUtcSql()
         })
     });
 
@@ -1362,7 +1357,7 @@ export async function applyApprovedDraft(
             }
         }
 
-        const now = phTimeIso || getNowInPhtISO();
+        const now = phTimeIso || nowUtcSql();
 
         // 5. Mark ALL previous versions for this product as is_primary = 0
         const allPrevVerRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version?filter[product_id][_eq]=${draft.product_id}&limit=-1&fields=version_id`, { headers, cache: "no-store" });
@@ -1536,7 +1531,7 @@ export async function rejectDraft(
             };
         }
 
-        const now = phTimeIso || getNowInPhtISO();
+        const now = phTimeIso || nowUtcSql();
         await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${draft.draft_id}`, {
             method: "PATCH",
             headers,

@@ -8,7 +8,7 @@ import {
     WorkCenterValidationError,
     validateWorkCenterPayload
 } from "./_validation";
-import { getISOStringInConfiguredTimezone } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 
 interface UserRecord {
     user_id: number;
@@ -119,12 +119,13 @@ export async function POST(request: Request) {
             console.error("Error parsing user token in POST work station route:", err);
         }
 
-        const manilaIsoString = await getISOStringInConfiguredTimezone();
+        const utcNow = nowUtcSql();
+        if (!utcNow) throw new Error("Failed to generate UTC timestamp.");
         const directusPayload = {
             ...payload,
             created_by: userId ? Number(userId) : 24,
-            created_at: manilaIsoString,
-            updated_at: manilaIsoString
+            created_at: utcNow,
+            updated_at: utcNow
         };
 
         const res = await fetch(`${DIRECTUS_URL}/items/manufacturing_work_centers`, {
