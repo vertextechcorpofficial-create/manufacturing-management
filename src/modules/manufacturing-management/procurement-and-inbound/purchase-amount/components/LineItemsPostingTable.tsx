@@ -79,7 +79,7 @@ export default function LineItemsPostingTable({
                     <thead className="bg-muted/50 border-b text-[11px] font-bold text-muted-foreground uppercase">
                         <tr>
                             <th className="p-3">Material</th>
-                            <th className="p-3">Category</th>
+                            <th className="w-[128px] whitespace-nowrap p-3">Product Type</th>
                             <th className="p-3 text-center">UOM</th>
                             <th className="p-3 text-right">Received Qty</th>
                             <th className="p-3 text-right">List Price ({priceCurrency})</th>
@@ -127,7 +127,7 @@ export default function LineItemsPostingTable({
                                         )}
                                     </td>
                                     <td className="p-3">
-                                        <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${categoryClass}`}>
+                                        <span className={`inline-flex items-center whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-bold leading-none ${categoryClass}`}>
                                             {categoryLabel}
                                         </span>
                                     </td>

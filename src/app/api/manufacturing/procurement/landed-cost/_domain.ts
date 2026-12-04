@@ -116,6 +116,7 @@ export interface LandedCostInputLine {
     productId: number;
     productName: string;
     categoryType: "RAW_MATERIAL" | "PACKAGING" | "FINISHED_GOODS";
+    /** Landed-cost base: accepted GOOD plus bad-order DAMAGED received units. */
     quantity: number;
     baseUnitCostPhp: number;
     unitPriceForeign: number;
@@ -129,9 +130,9 @@ export interface LandedCostInputLine {
     unitPriceTransaction: number;
     /** Item discount rate from the purchase-order line. */
     discountPercent: number;
-    /** Discount amount in the purchase-order currency (fixed line discount, or percent applied to the accepted quantity). */
+    /** Discount amount in the purchase-order currency (fixed line discount, or percent applied to the landed-cost quantity). */
     discountAmountTransaction: number;
-    /** Net amount in the purchase-order currency: accepted qty × transaction unit price − discount. */
+    /** Net amount in the purchase-order currency: landed-cost quantity × transaction unit price − discount. */
     netAmountTransaction: number;
     /** Product base unit (e.g. BAG, PKG, KG). */
     uom: string;
@@ -159,6 +160,14 @@ export interface ComputationRecord extends DirectusRecord {
     exchange_rate?: number | string | null;
     fg_value_share?: number | string | null;
     fg_fee_pool?: number | string | null;
+}
+
+export function formatLandedCostComputationReference(
+    computation: Pick<ComputationRecord, "id"> & { finalized_at?: unknown; created_at?: unknown; updated_at?: unknown }
+): string {
+    const source = String(computation.finalized_at || computation.created_at || computation.updated_at || "").trim();
+    const year = /^(\d{4})/.exec(source)?.[1] ?? String(new Date().getFullYear());
+    return `LC-${year}-${String(computation.id).padStart(6, "0")}`;
 }
 
 export class LandedCostDomainError extends Error {
@@ -658,11 +667,16 @@ export async function loadLandedCostSnapshot(
         const lineReceipts = activeReceivingRows.filter(row => resolvePurchaseOrderLineId(row, lineRows) === key);
         const quantity = lineReceipts.reduce((sum, row) => {
             const qaStatus = String(row.qa_status || "").toUpperCase();
-            if (qaStatus === "GOOD") {
-                const allocated = asNumber(row.quantity_allocated ?? row.received_quantity);
+            // Landed cost is allocated over all physically received units. Bad-order
+            // (DAMAGED) units still carry supplier cost; quarantined/expired units
+            // stay outside the base until their disposition is resolved.
+            if (qaStatus === "GOOD" || qaStatus === "DAMAGED") {
+                const allocated = qaStatus === "DAMAGED"
+                    ? asNumber(row.quantity_allocated ?? 0)
+                    : asNumber(row.quantity_allocated ?? row.received_quantity);
                 return sum + allocated;
             }
-            if (qaStatus === "DAMAGED" || qaStatus === "QUARANTINED" || qaStatus === "EXPIRED") {
+            if (qaStatus === "QUARANTINED" || qaStatus === "EXPIRED") {
                 return sum;
             }
             const received = asNumber(row.received_quantity);
@@ -704,7 +718,7 @@ export async function loadLandedCostSnapshot(
     }
 
     if (lines.length === 0) {
-        throw new LandedCostDomainError(409, "NO_ACCEPTED_RECEIPTS", "No accepted received quantities are available for landed-cost finalization.");
+        throw new LandedCostDomainError(409, "NO_ACCEPTED_RECEIPTS", "No received quantities are available for landed-cost finalization.");
     }
 
     return {

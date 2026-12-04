@@ -10,6 +10,8 @@ export interface PurchaseOrderArchiveDocument {
     documentType: string;
     fileId: string;
     fileName: string;
+    fileSize: number | null;
+    uploadedAt: string;
     workflowRevision: number;
     generatedBy: string;
     generatedAt: string;
