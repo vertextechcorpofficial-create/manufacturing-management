@@ -341,6 +341,23 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
     const exchangeRate = Number(poDetails?.landedCost?.computation?.exchange_rate ?? purchaseOrder?.exchange_rate);
     const totalForeign = Number(purchaseOrder?.total_foreign_currency) || 0;
     const totalPhp = Number(purchaseOrder?.total_amount ?? purchaseOrder?.total_php_value) || 0;
+    const isPhpPurchase = currencyCode === "PHP";
+    const orderedTransactionAmount = isPhpPurchase ? totalPhp : totalForeign;
+    const lineItems = poDetails?.lineItems || [];
+    const receivedQuantity = lineItems.reduce(
+        (sum, line) => sum + Number(line.accepted_quantity ?? line.received_quantity ?? 0),
+        0
+    );
+    const receivedTransactionAmount = lineItems.reduce(
+        (sum, line) => sum + Number(line.net_amount ?? 0),
+        0
+    );
+    const receivedPhpBase = lineItems.reduce(
+        (sum, line) => sum
+            + Number(line.base_unit_cost_php ?? line.unit_price ?? 0)
+            * Number(line.accepted_quantity ?? line.received_quantity ?? 0),
+        0
+    );
     const expenses = (poDetails?.landedCost?.expenses?.length ? poDetails.landedCost.expenses : poDetails?.importExpenses) || [];
 
     return (
@@ -363,10 +380,26 @@ export function PurchaseAmountAuditView({ purchaseOrderId, postingSuccessPurchas
                     ) : poDetails ? (
                         <div className="space-y-5">
                             <div className="grid grid-cols-2 gap-3 rounded-xl border bg-muted/20 p-3 text-xs md:grid-cols-4">
-                                <div><div className="text-[10px] font-bold text-muted-foreground">Exchange Rate</div><div className="font-mono font-bold">{Number.isFinite(exchangeRate) && exchangeRate > 0 ? `PHP ${exchangeRate.toFixed(6)} / ${currencyCode}` : "Unavailable — reconciliation required"}</div></div>
-                                <div><div className="text-[10px] font-bold text-muted-foreground">Total Foreign Currency</div><div className="font-mono font-bold">{currencyCode} {totalForeign.toFixed(PROCUREMENT_MONEY_DECIMAL_SCALE)}</div></div>
-                                <div><div className="text-[10px] font-bold text-muted-foreground">Total PHP Amount</div><div className="font-mono font-bold text-emerald-600">{formatPhp(totalPhp)}</div></div>
-                                <div><div className="text-[10px] font-bold text-muted-foreground">Posting Status</div><div className="font-bold text-emerald-600">Posted &amp; Capitalized</div></div>
+                                <div>
+                                    <div className="text-[10px] font-bold text-muted-foreground">Exchange Rate</div>
+                                    <div className="font-mono font-bold">{Number.isFinite(exchangeRate) && exchangeRate > 0 ? `PHP ${exchangeRate.toFixed(6)} / ${currencyCode}` : "Unavailable — reconciliation required"}</div>
+                                </div>
+                                <div>
+                                    <div className="text-[10px] font-bold text-muted-foreground">Original PO Total (Ordered)</div>
+                                    <div className="font-mono font-bold">{isPhpPurchase ? formatPhp(totalPhp) : `${currencyCode} ${formatAmount(orderedTransactionAmount)}`}</div>
+                                    {!isPhpPurchase && <div className="font-mono text-[10px] text-muted-foreground">{formatPhp(totalPhp)}</div>}
+                                    <div className="text-[10px] text-muted-foreground">PO header values</div>
+                                </div>
+                                <div>
+                                    <div className="text-[10px] font-bold text-muted-foreground">Received Valuation Base (Net)</div>
+                                    <div className="font-mono font-bold text-emerald-600">{isPhpPurchase ? formatPhp(receivedTransactionAmount) : `${currencyCode} ${formatAmount(receivedTransactionAmount)}`}</div>
+                                    {!isPhpPurchase && <div className="font-mono text-[10px] text-muted-foreground">{formatPhp(receivedPhpBase)}</div>}
+                                    <div className="text-[10px] text-muted-foreground">{receivedQuantity.toLocaleString()} received units · before landed fees</div>
+                                </div>
+                                <div>
+                                    <div className="text-[10px] font-bold text-muted-foreground">Posting Status</div>
+                                    <div className="font-bold text-emerald-600">Posted &amp; Capitalized</div>
+                                </div>
                             </div>
 
                             <div className="rounded-xl border bg-muted/20 p-3 text-xs"><div className="flex items-center justify-between gap-3"><div><div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Printable archive</div><div className={`mt-1 font-bold ${archiveStatus?.complete ? "text-emerald-600" : "text-amber-600"}`}>{archiveStatus?.status === "ARCHIVED" ? "Archived and ready for audit" : archiveStatus?.status === "PARTIALLY_ARCHIVED" ? "Partially archived" : "Archive pending"}</div></div><div className="text-right text-[10px] text-muted-foreground">{archiveStatus ? `${archiveStatus.archivedDocumentTypes.length}/${archiveStatus.requiredDocumentTypes.length} core documents` : "Status unavailable"}</div></div>{archiveStatus && archiveStatus.missingDocumentTypes.length > 0 && <div className="mt-2 text-[10px] text-muted-foreground">Missing: {archiveStatus.missingDocumentTypes.join(", ")}</div>}</div>

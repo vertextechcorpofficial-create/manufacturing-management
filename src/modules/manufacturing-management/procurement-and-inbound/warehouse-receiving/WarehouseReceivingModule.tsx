@@ -549,7 +549,7 @@ export default function WarehouseReceivingModule({ mode = "queue", purchaseOrder
 
                         <div className="border-t pt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                             {isReceived || !hasRemainingQuantity ? (
-                                <span className="text-xs font-medium text-emerald-700">Warehouse receiving is complete for this PO.</span>
+                                <span className="text-xs font-medium text-emerald-700">Original PO quantities are complete — use the receiving modal to record an unlisted or late delivery.</span>
                             ) : !isStarted ? (
                                 <Button onClick={() => void start()} disabled={actionBusy || !hasRemainingQuantity} title={!hasRemainingQuantity ? "No remaining quantity is available for another warehouse receipt." : undefined}>
                                     {submitting === "start" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
