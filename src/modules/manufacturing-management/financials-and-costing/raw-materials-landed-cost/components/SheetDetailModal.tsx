@@ -129,7 +129,7 @@ export function SheetDetailModal({
     const sheet = detail?.sheet;
     const isDraftComplete = sheet?.status === "Draft" && sheet.isSaveComplete;
     const isDraftIncomplete = sheet?.status === "Draft" && !sheet.isSaveComplete;
-    const isLocked = Boolean(sheet && sheet.status !== "Draft");
+     
     const isPostedOrFinalized = sheet?.status === "Posted" || sheet?.status === "Finalized";
     const isUnpostedWorkflow =
         sheet?.status === "Draft" ||
