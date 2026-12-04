@@ -35,7 +35,7 @@ export function PaginationBar({
         new Set([...pageSizeOptions, pageSize])
     )
         .sort((a, b) => a - b)
-        .map((n) => ({ value: String(n), label: `${n} / page` }));
+        .map((n) => ({ value: String(n), label: `${n}` }));
 
     return (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
@@ -57,7 +57,7 @@ export function PaginationBar({
                                 }
                             }}
                             options={sizeChoices}
-                            placeholder={`${pageSize} / page`}
+                            placeholder={`${pageSize}`}
                             searchPlaceholder="Rows..."
                             ariaLabel="Items per page"
                             className="h-8 w-[108px] text-xs"

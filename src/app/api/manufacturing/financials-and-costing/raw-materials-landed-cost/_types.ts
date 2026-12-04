@@ -155,6 +155,8 @@ export interface RegisterAuditValuationRow {
 export interface RegisterAuditJournalLine {
     id: number | null;
     accountId: number | null;
+    glCode: string | null;
+    accountTitle: string | null;
     lineCode: string;
     debit: number;
     credit: number;
@@ -239,7 +241,6 @@ export interface RegisterComputationMetadata {
     createdAtUtc: string | null;
     finalizedByName: string | null;
     finalizedAtUtc: string | null;
-    updatedAtUtc: string | null;
     finalizationKey: string | null;
     sourceFlow: string | null;
     roundingVariance: string | null;
@@ -250,6 +251,16 @@ export interface RegisterExclusionHistoryRow extends ExclusionRecordRow {
     productName: string;
 }
 
+export interface RegisterPoApprovalHistoryRow {
+    historyId: number;
+    action: string;
+    approvalStage: string;
+    actorId: number;
+    actorName: string;
+    remarks: string | null;
+    createdAtUtc: string;
+}
+
 export interface RegisterDetailPayload {
     header: RegisterRow;
     lines: RegisterSampleLine[];
@@ -257,6 +268,7 @@ export interface RegisterDetailPayload {
     attachments: RegisterAttachmentLine[];
     computationMeta: RegisterComputationMetadata;
     exclusionHistory: RegisterExclusionHistoryRow[];
+    poApprovalHistory: RegisterPoApprovalHistoryRow[];
     audit: RegisterAuditPayload | null;
     auditError: string | null;
 }

@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { motion } from "framer-motion";
 import { Download, Eye, RotateCcw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -226,7 +225,7 @@ export function RegisterTab({
                                 <TableHead className="text-right">Added Charges</TableHead>
                                 <TableHead className="text-right">Added %</TableHead>
                                 <TableHead className="text-right">Landed Total</TableHead>
-                                <TableHead>Notes</TableHead>
+               
                                 <TableHead>Finalized Date</TableHead>
                                 <TableHead className="text-right">Action</TableHead>
                             </TableRow>
@@ -281,29 +280,7 @@ export function RegisterTab({
                                     <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
                                         {formatPhp(row.rmPkgLandedTotal, 2)}
                                     </TableCell>
-                                    <TableCell>
-                                        <div className="flex flex-wrap gap-1">
-                                            {row.fgLineCount > 0 ? (
-                                                <Badge
-                                                    variant="outline"
-                                                    className="bg-blue-50 text-blue-700 border-blue-200 text-[10px]"
-                                                >
-                                                    +{row.fgLineCount} {row.fgProductTypeName}
-                                                </Badge>
-                                            ) : null}
-                                            {row.excludedLineCount > 0 ? (
-                                                <Badge
-                                                    variant="outline"
-                                                    className="bg-rose-50 text-rose-700 border-rose-200 text-[10px]"
-                                                >
-                                                    {row.excludedLineCount} excluded
-                                                </Badge>
-                                            ) : null}
-                                            {row.fgLineCount === 0 && row.excludedLineCount === 0 ? (
-                                                <span className="text-xs text-muted-foreground">-</span>
-                                            ) : null}
-                                        </div>
-                                    </TableCell>
+                                     
                                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                                         {formatInZone(row.finalizedAtUtc, timeZone)}
                                     </TableCell>

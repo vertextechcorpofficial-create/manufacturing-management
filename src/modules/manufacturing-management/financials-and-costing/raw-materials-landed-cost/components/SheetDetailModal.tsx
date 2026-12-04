@@ -160,27 +160,7 @@ export function SheetDetailModal({
                                         <Badge variant="outline" className="font-mono text-[11px]">
                                             Version {sheet.currentRevision}
                                         </Badge>
-                                        {isLocked ? (
-                                            <Badge
-                                                variant="outline"
-                                                className={
-                                                    isPostedOrFinalized
-                                                        ? "gap-1 bg-teal-50 text-teal-800 border-teal-200 text-[11px] dark:bg-teal-950/50 dark:text-teal-200 dark:border-teal-800"
-                                                        : "gap-1 bg-slate-100 text-slate-700 border-slate-300 text-[11px] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700"
-                                                }
-                                            >
-                                                <Lock className="h-3 w-3" />
-                                                Locked — Read Only
-                                            </Badge>
-                                        ) : null}
-                                        {sheet.sameUserApproved ? (
-                                            <Badge
-                                                variant="outline"
-                                                className="bg-slate-100 text-slate-700 border-slate-300 text-[11px]"
-                                            >
-                                                Prepared &amp; approved by same user
-                                            </Badge>
-                                        ) : null}
+
                                     </DialogTitle>
                                     <DialogDescription className="mt-1">
                                         {formatWindowLabel(sheet.windowMonths)} • {sheet.itemCount} item

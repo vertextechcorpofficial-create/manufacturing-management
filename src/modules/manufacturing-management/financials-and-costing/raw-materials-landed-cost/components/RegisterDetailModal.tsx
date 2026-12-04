@@ -621,32 +621,42 @@ export function RegisterDetailModal({
                                                                 </span>
                                                             </div>
                                                             <div className="overflow-x-auto rounded-xl border">
-                                                                <Table>
+                                                                <Table className="min-w-[680px]">
                                                                     <TableHeader>
                                                                         <TableRow className="bg-muted/30">
-                                                                            <TableHead>Line Code</TableHead>
+                                                                            <TableHead>Account</TableHead>
+                                                                            <TableHead>Line Type</TableHead>
                                                                             <TableHead className="text-right">Debit (PHP)</TableHead>
                                                                             <TableHead className="text-right">Credit (PHP)</TableHead>
                                                                             <TableHead>Remarks</TableHead>
                                                                         </TableRow>
                                                                     </TableHeader>
                                                                     <TableBody>
-                                                                        {audit.accountingVariance.lines.map((jl, idx) => (
-                                                                            <TableRow key={jl.id ?? idx}>
-                                                                                <TableCell className="font-mono text-xs font-medium">
-                                                                                    {jl.lineCode || "-"}
-                                                                                </TableCell>
-                                                                                <TableCell className="text-right font-mono text-xs tabular-nums">
-                                                                                    {formatPhp(jl.debit, 4)}
-                                                                                </TableCell>
-                                                                                <TableCell className="text-right font-mono text-xs tabular-nums">
-                                                                                    {formatPhp(jl.credit, 4)}
-                                                                                </TableCell>
-                                                                                <TableCell className="text-xs text-muted-foreground">
-                                                                                    {jl.remarks || "-"}
-                                                                                </TableCell>
-                                                                            </TableRow>
-                                                                        ))}
+                                                                        {audit.accountingVariance.lines.map((jl, idx) => {
+                                                                            const accountLabel =
+                                                                                jl.glCode && jl.accountTitle
+                                                                                    ? `${jl.glCode} — ${jl.accountTitle}`
+                                                                                    : jl.accountTitle || jl.glCode || "-";
+                                                                            return (
+                                                                                <TableRow key={jl.id ?? idx}>
+                                                                                    <TableCell className="text-xs font-medium">
+                                                                                        {accountLabel}
+                                                                                    </TableCell>
+                                                                                    <TableCell className="font-mono text-xs text-muted-foreground">
+                                                                                        {jl.lineCode || "-"}
+                                                                                    </TableCell>
+                                                                                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                                                                                        {formatPhp(jl.debit, 4)}
+                                                                                    </TableCell>
+                                                                                    <TableCell className="text-right font-mono text-xs tabular-nums">
+                                                                                        {formatPhp(jl.credit, 4)}
+                                                                                    </TableCell>
+                                                                                    <TableCell className="text-xs text-muted-foreground">
+                                                                                        {jl.remarks || "-"}
+                                                                                    </TableCell>
+                                                                                </TableRow>
+                                                                            );
+                                                                        })}
                                                                     </TableBody>
                                                                 </Table>
                                                             </div>
@@ -720,6 +730,53 @@ export function RegisterDetailModal({
                                                                             ) : (
                                                                                 "-"
                                                                             )}
+                                                                        </TableCell>
+                                                                    </TableRow>
+                                                                ))}
+                                                            </TableBody>
+                                                        </Table>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {/* Purchase Order Approval History from purchase_order_approval_history */}
+                                            <div>
+                                                <h4 className="mb-2 text-sm font-semibold">
+                                                    Purchase Order Approval History ({detail.poApprovalHistory.length})
+                                                </h4>
+                                                {detail.poApprovalHistory.length === 0 ? (
+                                                    <p className="rounded-lg border border-dashed px-4 py-3 text-xs text-muted-foreground">
+                                                        No purchase order approval records found for this order.
+                                                    </p>
+                                                ) : (
+                                                    <div className="overflow-x-auto rounded-xl border">
+                                                        <Table className="min-w-[680px]">
+                                                            <TableHeader>
+                                                                <TableRow className="bg-muted/30">
+                                                                    <TableHead>Action</TableHead>
+                                                                    <TableHead>Stage</TableHead>
+                                                                    <TableHead>By</TableHead>
+                                                                    <TableHead>Date</TableHead>
+                                                                    <TableHead>Remarks</TableHead>
+                                                                </TableRow>
+                                                            </TableHeader>
+                                                            <TableBody>
+                                                                {detail.poApprovalHistory.map((h) => (
+                                                                    <TableRow key={h.historyId}>
+                                                                        <TableCell className="text-xs font-medium">
+                                                                            <Badge variant="outline" className="text-[10px]">
+                                                                                {h.action}
+                                                                            </Badge>
+                                                                        </TableCell>
+                                                                        <TableCell className="text-xs text-muted-foreground">
+                                                                            {h.approvalStage}
+                                                                        </TableCell>
+                                                                        <TableCell className="text-xs">{h.actorName}</TableCell>
+                                                                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                                                                            {formatInZone(h.createdAtUtc, timeZone)}
+                                                                        </TableCell>
+                                                                        <TableCell className="text-xs text-muted-foreground">
+                                                                            {h.remarks || "-"}
                                                                         </TableCell>
                                                                     </TableRow>
                                                                 ))}

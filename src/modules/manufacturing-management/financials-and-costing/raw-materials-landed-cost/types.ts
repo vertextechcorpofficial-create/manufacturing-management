@@ -25,6 +25,7 @@ export {
     type RegisterDetailPayload,
     type RegisterExclusionHistoryRow,
     type RegisterExpenseLine,
+    type RegisterPoApprovalHistoryRow,
     type RegisterRow,
     type RegisterSampleLine,
     type SheetAction,

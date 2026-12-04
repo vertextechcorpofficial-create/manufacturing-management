@@ -1,6 +1,5 @@
 import { DecimalValue } from "@/modules/manufacturing-management/decimal";
 import { nowUtcSql, parseUtc } from "@/lib/datetime";
-import { getLandedCostAudit } from "@/app/api/manufacturing/procurement/landed-cost/_domain";
 import type { AuthorizedModuleActor } from "./_auth";
 import {
     chunkArray,
@@ -49,6 +48,7 @@ import {
     type RegisterDetailPayload,
     type RegisterExclusionHistoryRow,
     type RegisterExpenseLine,
+    type RegisterPoApprovalHistoryRow,
     type RegisterRow,
     type RegisterSampleLine,
     type SheetAction,
@@ -76,7 +76,48 @@ const COMPUTATIONS_COLLECTION = "purchase_order_landed_cost_computations";
 const ALLOCATIONS_COLLECTION = "purchase_order_landed_cost_allocations";
 const EXPENSES_COLLECTION = "purchase_order_landed_cost_expenses";
 const PO_ATTACHMENTS_COLLECTION = "purchase_order_landed_cost_attachments";
+const VALUATION_LEDGER_COLLECTION = "purchase_order_inventory_valuation_ledger";
+const JOURNAL_ENTRIES_COLLECTION = "purchase_order_landed_cost_journal_entries";
+const JOURNAL_LINES_COLLECTION = "purchase_order_landed_cost_journal_lines";
+const LANDED_COST_SETTINGS_COLLECTION = "manufacturing_landed_cost_settings";
 const PURCHASE_ORDER_COLLECTION = "purchase_order";
+const PURCHASE_ORDER_PRODUCTS_COLLECTION = "purchase_order_products";
+const PO_APPROVAL_HISTORY_COLLECTION = "purchase_order_approval_history";
+const CHART_OF_ACCOUNTS_COLLECTION = "chart_of_accounts";
+
+// Explicit schema-verified field lists (verified against live DB DDL; never use fields=*)
+const COMPUTATION_DETAIL_FIELDS =
+    "id,purchase_order_id,allocation_rule,status,source_flow,total_shipment_value,total_landed_fee,rounding_variance,finalization_key,created_by,finalized_by,created_at,finalized_at,fg_value_share,fg_fee_pool,exchange_rate";
+const AUDIT_ALLOCATION_FIELDS =
+    "id,computation_id,purchase_order_product_id,receiving_line_id,product_id,category_type,received_quantity,base_unit_cost_php,allocated_fee,rounding_variance,added_unit_cost,final_landed_unit_cost,is_rounding_recipient";
+const VALUATION_LEDGER_FIELDS =
+    "id,computation_id,purchase_order_id,purchase_order_product_id,product_id,quantity,unit_cost_before,unit_cost_after,valuation_delta,posting_key,posted_by,posted_at";
+const JOURNAL_ENTRY_FIELDS =
+    "id,computation_id,purchase_order_id,entry_no,status,total_debit,total_credit,posting_date,posted_by,created_at";
+const JOURNAL_LINE_FIELDS = "id,entry_id,account_id,line_code,debit,credit,remarks";
+const CHART_OF_ACCOUNTS_FIELDS = "coa_id,gl_code,account_title";
+const LANDED_COST_SETTINGS_FIELDS =
+    "id,inventory_account_id,rounding_variance_account_id,is_active";
+const PURCHASE_ORDER_AUDIT_FIELDS = "purchase_order_id,currency_code,is_import,exchange_rate";
+const PURCHASE_ORDER_PRODUCT_AUDIT_FIELDS =
+    "purchase_order_product_id,purchase_order_id,unit_price,unit_price_foreign";
+const PO_APPROVAL_HISTORY_FIELDS =
+    "history_id,purchase_order_id,action,approval_stage,actor_id,remarks,created_at";
+
+const SNAPSHOT_DETAIL_FIELDS =
+    "id,status,current_revision,is_save_complete,window_months,window_from_utc,window_to_utc,item_count,remarks,idempotency_key,payload_hash,posting_ref,revised_from_snapshot_id,reverses_snapshot_id,created_by,created_at,submitted_by,submitted_at,reviewed_by,reviewed_at,approved_by,approved_at,posted_by,posted_at,finalized_by,finalized_at,rejected_by,rejected_at,rejection_reason,reversed_by,reversed_at,reversal_reason,cancelled_by,cancelled_at,cancel_reason";
+const SNAPSHOT_ITEM_FIELDS =
+    "id,snapshot_id,revision_no,product_id,product_type_id,sample_count,total_quantity,min_landed_unit_cost,max_landed_unit_cost,median_landed_unit_cost,median_purchase_unit_cost,weighted_avg_landed_unit_cost,latest_landed_unit_cost,previous_snapshot_id,previous_median_landed_unit_cost";
+const SNAPSHOT_SAMPLE_FIELDS =
+    "id,snapshot_id,revision_no,product_id,allocation_id,computation_id,purchase_order_id,eligible_quantity,purchase_unit_cost,landed_unit_cost,finalized_at_utc";
+const SNAPSHOT_ATTACHMENT_FIELDS =
+    "id,snapshot_id,directus_file_id,file_name,mime_type,file_size,status,uploaded_by,uploaded_at,removed_by,removed_at";
+const SNAPSHOT_HISTORY_FIELDS =
+    "id,snapshot_id,revision_no,event_type,from_status,to_status,note,actor_id,created_at";
+
+const AUDIT_TOLERANCE = 0.011;
+const VARIANCE_TOLERANCE = 0.000001;
+const EXCHANGE_RATE_AUDIT_SCALE = 6;
 
 const INCOMPLETE_SAVE_GRACE_MS = 5 * 60 * 1000;
 const WRITE_CHUNK_SIZE = 200;
@@ -1035,6 +1076,557 @@ export async function listRegister(input: {
     };
 }
 
+function asAuditNumber(value: unknown, fallback = 0): number {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function roundAuditMoney(value: number): number {
+    return Number(DecimalValue.from(value).toFixed(MONEY_SCALE));
+}
+
+function withinAuditTolerance(actual: number, expected: number): boolean {
+    return Math.abs(actual - expected) < AUDIT_TOLERANCE;
+}
+
+function withinVarianceTolerance(actual: number, expected: number): boolean {
+    return Math.abs(actual - expected) < VARIANCE_TOLERANCE;
+}
+
+function hasAuditNumericValue(value: unknown): boolean {
+    return value !== null && value !== undefined && String(value).trim() !== "" && Number.isFinite(Number(value));
+}
+
+function resolveAuditCurrencyContract(
+    purchaseOrder: DirectusRow,
+    exchangeRateOverride?: unknown
+): { currencyCode: string; isForeign: boolean; exchangeRate: number } {
+    const rawCurrencyCode = String(purchaseOrder.currency_code ?? "").trim().toUpperCase();
+    if (!rawCurrencyCode && Number(purchaseOrder.is_import) === 1) {
+        throw new Error(
+            "This imported purchase order has no recorded invoice currency."
+        );
+    }
+
+    const currencyCode = rawCurrencyCode || "PHP";
+    if (currencyCode === "PHP") {
+        return { currencyCode, isForeign: false, exchangeRate: 1 };
+    }
+
+    const exchangeRate =
+        exchangeRateOverride === undefined ||
+        exchangeRateOverride === null ||
+        String(exchangeRateOverride).trim() === ""
+            ? Number(purchaseOrder.exchange_rate)
+            : Number(exchangeRateOverride);
+    if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+        throw new Error(
+            `A positive PHP exchange rate is required for ${currencyCode} purchase orders.`
+        );
+    }
+
+    return {
+        currencyCode,
+        isForeign: true,
+        exchangeRate: Number(DecimalValue.from(exchangeRate).toFixed(EXCHANGE_RATE_AUDIT_SCALE)),
+    };
+}
+
+function resolveAuditBaseUnitCostPhp(
+    line: DirectusRow,
+    currency: { currencyCode: string; isForeign: boolean; exchangeRate: number }
+): number {
+    const lineId = asPositiveInt(line.purchase_order_product_id);
+    const rawPrice = currency.isForeign ? line.unit_price_foreign : line.unit_price;
+    if (!hasAuditNumericValue(rawPrice) || Number(rawPrice) < 0) {
+        const priceField = currency.isForeign ? "foreign unit price" : "PHP unit price";
+        throw new Error(
+            `Purchase order line ${lineId ?? "-"} is missing a valid ${priceField} for ${currency.currencyCode} verification.`
+        );
+    }
+    const txPrice = Number(rawPrice);
+    return Number(
+        (currency.isForeign
+            ? DecimalValue.from(txPrice).multiply(currency.exchangeRate)
+            : DecimalValue.from(txPrice)
+        ).toFixed(MONEY_SCALE)
+    );
+}
+
+/**
+ * Self-contained read-only landed-cost verification for a finalized PO computation.
+ * Queries only explicit, schema-verified columns from the live landed-cost tables.
+ */
+async function buildRegisterAudit(
+    compRow: DirectusRow,
+    purchaseOrderId: number
+): Promise<RegisterAuditPayload> {
+    const computationId = asPositiveInt(compRow.id);
+    if (!computationId) {
+        return {
+            purchaseOrderId,
+            computationId: null,
+            auditStatus: "NOT_APPLICABLE",
+            computation: null,
+            allocation: {
+                totalAllocatedFee: 0,
+                expectedFee: 0,
+                matchesTotal: false,
+                currency: null,
+                lines: [],
+            },
+            valuation: {
+                rowCount: 0,
+                totalQuantity: 0,
+                expectedQuantity: 0,
+                totalDelta: 0,
+                matches: false,
+                masterCostDriftCount: 0,
+                rows: [],
+            },
+            accountingVariance: {
+                required: false,
+                variance: 0,
+                expectedAmount: 0,
+                debitTotal: 0,
+                creditTotal: 0,
+                balanced: false,
+                status: "NOT_APPLICABLE",
+                entry: null,
+                lines: [],
+            },
+            reasons: ["No landed-cost computation exists for this purchase order."],
+        };
+    }
+
+    const [
+        allocationRows,
+        valuationRows,
+        journalEntries,
+        settingsRows,
+        poRes,
+        purchaseOrderLines,
+    ] = await Promise.all([
+        fetchAll<DirectusRow>(ALLOCATIONS_COLLECTION, {
+            filter: { computation_id: { _eq: computationId } },
+            fields: AUDIT_ALLOCATION_FIELDS,
+            sortField: "id",
+        }),
+        fetchAll<DirectusRow>(VALUATION_LEDGER_COLLECTION, {
+            filter: { computation_id: { _eq: computationId } },
+            fields: VALUATION_LEDGER_FIELDS,
+            sortField: "id",
+        }),
+        fetchAll<DirectusRow>(JOURNAL_ENTRIES_COLLECTION, {
+            filter: { computation_id: { _eq: computationId } },
+            fields: JOURNAL_ENTRY_FIELDS,
+            sortField: "id",
+        }),
+        fetchAll<DirectusRow>(LANDED_COST_SETTINGS_COLLECTION, {
+            filter: { is_active: { _eq: 1 } },
+            fields: LANDED_COST_SETTINGS_FIELDS,
+            sortField: "id",
+        }),
+        directusRequest<DirectusRow>(
+            `/items/${PURCHASE_ORDER_COLLECTION}/${purchaseOrderId}?fields=${PURCHASE_ORDER_AUDIT_FIELDS}`
+        ),
+        fetchAll<DirectusRow>(PURCHASE_ORDER_PRODUCTS_COLLECTION, {
+            filter: { purchase_order_id: { _eq: purchaseOrderId } },
+            fields: PURCHASE_ORDER_PRODUCT_AUDIT_FIELDS,
+            sortField: "purchase_order_product_id",
+        }),
+    ]);
+
+    const purchaseOrder = poRes.data || {};
+    const settingsRow = settingsRows[0];
+    const inventoryAccountId = asPositiveInt(settingsRow?.inventory_account_id);
+    const varianceAccountId = asPositiveInt(settingsRow?.rounding_variance_account_id);
+
+    const auditProductIds: number[] = [];
+    for (const row of allocationRows) {
+        const pid = asPositiveInt(row.product_id);
+        if (pid) auditProductIds.push(pid);
+    }
+    for (const row of valuationRows) {
+        const pid = asPositiveInt(row.product_id);
+        if (pid) auditProductIds.push(pid);
+    }
+
+    const productRows =
+        auditProductIds.length > 0
+            ? await fetchAllByIds<DirectusRow>("products", "product_id", auditProductIds, {
+                  fields: "product_id,product_name,cost_per_unit",
+                  sortField: "product_id",
+              })
+            : [];
+    const productById = new Map<number, DirectusRow>();
+    for (const prod of productRows) {
+        const pid = asPositiveInt(prod.product_id);
+        if (pid) productById.set(pid, prod);
+    }
+
+    const allocationLines = allocationRows.map((row) => {
+        const pid = asPositiveInt(row.product_id);
+        return {
+            id: asPositiveInt(row.id),
+            purchaseOrderProductId: asPositiveInt(row.purchase_order_product_id),
+            productId: pid,
+            productName: pid ? asNullableString(productById.get(pid)?.product_name) || "-" : "-",
+            categoryType: asNullableString(row.category_type),
+            receivedQuantity: asAuditNumber(row.received_quantity),
+            baseUnitCostPhp: asAuditNumber(row.base_unit_cost_php),
+            allocatedFee: asAuditNumber(row.allocated_fee),
+            addedUnitCost: asAuditNumber(row.added_unit_cost),
+            finalLandedUnitCost: asAuditNumber(row.final_landed_unit_cost),
+            roundingVariance: asAuditNumber(row.rounding_variance),
+        };
+    });
+
+    let currencyContract: { currencyCode: string; isForeign: boolean; exchangeRate: number } | null = null;
+    let currencyContractError: string | null = null;
+    try {
+        currencyContract = resolveAuditCurrencyContract(purchaseOrder, compRow.exchange_rate);
+    } catch (err) {
+        currencyContractError =
+            err instanceof Error ? err.message : "Purchase order currency could not be verified.";
+    }
+
+    const poLineById = new Map<number, DirectusRow>();
+    for (const line of purchaseOrderLines) {
+        const lid = asPositiveInt(line.purchase_order_product_id);
+        if (lid) poLineById.set(lid, line);
+    }
+
+    const currencyAuditLines = allocationLines.map((line) => {
+        const sourceLine = line.purchaseOrderProductId
+            ? poLineById.get(line.purchaseOrderProductId)
+            : undefined;
+        if (!currencyContract || !sourceLine) {
+            return {
+                id: line.id,
+                productId: line.productId,
+                productName: line.productName,
+                categoryType: line.categoryType,
+                receivedQuantity: line.receivedQuantity,
+                baseUnitCostPhp: line.baseUnitCostPhp,
+                expectedBaseUnitCostPhp: null,
+                allocatedFee: line.allocatedFee,
+                addedUnitCost: line.addedUnitCost,
+                finalLandedUnitCost: line.finalLandedUnitCost,
+                roundingVariance: line.roundingVariance,
+                currencyConsistent: false,
+                currencyReason:
+                    currencyContractError || "No matching purchase order line was found for this allocation.",
+            };
+        }
+        try {
+            const expectedBaseUnitCostPhp = resolveAuditBaseUnitCostPhp(sourceLine, currencyContract);
+            const currencyConsistent = withinAuditTolerance(
+                line.baseUnitCostPhp,
+                expectedBaseUnitCostPhp
+            );
+            return {
+                id: line.id,
+                productId: line.productId,
+                productName: line.productName,
+                categoryType: line.categoryType,
+                receivedQuantity: line.receivedQuantity,
+                baseUnitCostPhp: line.baseUnitCostPhp,
+                expectedBaseUnitCostPhp,
+                allocatedFee: line.allocatedFee,
+                addedUnitCost: line.addedUnitCost,
+                finalLandedUnitCost: line.finalLandedUnitCost,
+                roundingVariance: line.roundingVariance,
+                currencyConsistent,
+                currencyReason: currencyConsistent
+                    ? null
+                    : `Recorded PHP base cost ${line.baseUnitCostPhp.toFixed(MONEY_SCALE)} does not match ${currencyContract.currencyCode} converted at ${currencyContract.exchangeRate}.`,
+            };
+        } catch (err) {
+            return {
+                id: line.id,
+                productId: line.productId,
+                productName: line.productName,
+                categoryType: line.categoryType,
+                receivedQuantity: line.receivedQuantity,
+                baseUnitCostPhp: line.baseUnitCostPhp,
+                expectedBaseUnitCostPhp: null,
+                allocatedFee: line.allocatedFee,
+                addedUnitCost: line.addedUnitCost,
+                finalLandedUnitCost: line.finalLandedUnitCost,
+                roundingVariance: line.roundingVariance,
+                currencyConsistent: false,
+                currencyReason:
+                    err instanceof Error ? err.message : "Allocation currency could not be verified.",
+            };
+        }
+    });
+
+    const expectedFee = asAuditNumber(compRow.total_landed_fee);
+    const totalAllocatedFee = roundAuditMoney(
+        allocationLines.reduce((sum, line) => sum + line.allocatedFee, 0)
+    );
+    const allocationMatches =
+        allocationLines.length > 0 && withinAuditTolerance(totalAllocatedFee, expectedFee);
+    const currencyMatches =
+        currencyAuditLines.length > 0 &&
+        currencyContract !== null &&
+        currencyAuditLines.every((line) => line.currencyConsistent);
+
+    const valuationProductCounts = new Map<number, number>();
+    const valuationAuditRows = valuationRows.map((row) => {
+        const pid = asPositiveInt(row.product_id);
+        if (pid) valuationProductCounts.set(pid, (valuationProductCounts.get(pid) || 0) + 1);
+        const quantity = asAuditNumber(row.quantity);
+        const unitCostBefore = asAuditNumber(row.unit_cost_before);
+        const unitCostAfter = asAuditNumber(row.unit_cost_after);
+        const valuationDelta = asAuditNumber(row.valuation_delta);
+        const expectedValuationDelta = roundAuditMoney((unitCostAfter - unitCostBefore) * quantity);
+        const prodRow = pid ? productById.get(pid) : undefined;
+        const currentProductCost =
+            prodRow && hasAuditNumericValue(prodRow.cost_per_unit)
+                ? asAuditNumber(prodRow.cost_per_unit)
+                : null;
+        return {
+            id: asPositiveInt(row.id),
+            productId: pid,
+            productName: pid ? asNullableString(prodRow?.product_name) || "-" : "-",
+            quantity,
+            unitCostBefore,
+            unitCostAfter,
+            valuationDelta,
+            expectedValuationDelta,
+            currentProductCost,
+            equationMatches: quantity > 0 && withinAuditTolerance(valuationDelta, expectedValuationDelta),
+            matchesProductCost:
+                currentProductCost !== null && withinAuditTolerance(currentProductCost, unitCostAfter),
+        };
+    });
+
+    const expectedQuantity = allocationLines.reduce((sum, line) => sum + line.receivedQuantity, 0);
+    const totalQuantity = valuationAuditRows.reduce((sum, row) => sum + row.quantity, 0);
+    const totalDelta = roundAuditMoney(
+        valuationAuditRows.reduce((sum, row) => sum + row.valuationDelta, 0)
+    );
+    const expectedUnallocatedFee = roundAuditMoney(
+        allocationLines.reduce(
+            (sum, line) => sum + line.allocatedFee - roundAuditMoney(line.addedUnitCost * line.receivedQuantity),
+            0
+        )
+    );
+    const valuationMatches =
+        valuationAuditRows.length > 0 &&
+        withinAuditTolerance(totalQuantity, expectedQuantity) &&
+        valuationAuditRows.every((row) => row.equationMatches && row.productId !== null) &&
+        Array.from(valuationProductCounts.values()).every((count) => count === 1);
+    const masterCostDriftCount = valuationAuditRows.filter(
+        (row) => row.currentProductCost !== null && !row.matchesProductCost
+    ).length;
+
+    const storedVariance = asAuditNumber(compRow.rounding_variance);
+    const variance = expectedUnallocatedFee;
+    const varianceMatches = withinVarianceTolerance(storedVariance, expectedUnallocatedFee);
+    const accountingRequired = Math.abs(variance) > VARIANCE_TOLERANCE;
+
+    const sortedEntries = [...journalEntries].sort(
+        (a, b) => (asPositiveInt(b.id) || 0) - (asPositiveInt(a.id) || 0)
+    );
+    const selectedEntry = sortedEntries[0];
+    const selectedEntryId = asPositiveInt(selectedEntry?.id);
+    const journalLines = selectedEntryId
+        ? await fetchAll<DirectusRow>(JOURNAL_LINES_COLLECTION, {
+              filter: { entry_id: { _eq: selectedEntryId } },
+              fields: JOURNAL_LINE_FIELDS,
+              sortField: "id",
+          })
+        : [];
+
+    const accountIds = journalLines
+        .map((row) => asPositiveInt(row.account_id))
+        .filter((v): v is number => v !== null);
+    const coaRows =
+        accountIds.length > 0
+            ? await fetchAllByIds<DirectusRow>(CHART_OF_ACCOUNTS_COLLECTION, "coa_id", accountIds, {
+                  fields: CHART_OF_ACCOUNTS_FIELDS,
+                  sortField: "coa_id",
+              })
+            : [];
+    const coaById = new Map<number, { glCode: string | null; accountTitle: string | null }>();
+    for (const row of coaRows) {
+        const coaId = asPositiveInt(row.coa_id);
+        if (!coaId) continue;
+        coaById.set(coaId, {
+            glCode: asNullableString(row.gl_code),
+            accountTitle: asNullableString(row.account_title),
+        });
+    }
+
+    const accountingLines = journalLines.map((row) => {
+        const accountId = asPositiveInt(row.account_id);
+        const coa = accountId ? coaById.get(accountId) : undefined;
+        return {
+            id: asPositiveInt(row.id),
+            accountId,
+            glCode: coa?.glCode ?? null,
+            accountTitle: coa?.accountTitle ?? null,
+            lineCode: asNullableString(row.line_code) || "-",
+            debit: asAuditNumber(row.debit),
+            credit: asAuditNumber(row.credit),
+            remarks: asNullableString(row.remarks) || "-",
+        };
+    });
+    const debitTotal = roundAuditMoney(accountingLines.reduce((sum, l) => sum + l.debit, 0));
+    const creditTotal = roundAuditMoney(accountingLines.reduce((sum, l) => sum + l.credit, 0));
+    const expectedVarianceAmount = roundAuditMoney(Math.abs(variance));
+    const inventoryLine = accountingLines.find((l) => l.accountId === inventoryAccountId);
+    const varianceLine = accountingLines.find((l) => l.accountId === varianceAccountId);
+    const directionMatches =
+        !accountingRequired ||
+        Boolean(
+            inventoryLine &&
+                varianceLine &&
+                (variance > 0
+                    ? withinVarianceTolerance(inventoryLine.debit, expectedVarianceAmount) &&
+                      withinVarianceTolerance(varianceLine.credit, expectedVarianceAmount)
+                    : withinVarianceTolerance(inventoryLine.credit, expectedVarianceAmount) &&
+                      withinVarianceTolerance(varianceLine.debit, expectedVarianceAmount))
+        );
+    const accountingBalanced = !accountingRequired
+        ? journalEntries.length === 0
+        : journalEntries.length === 1 &&
+          String(selectedEntry?.status || "").toUpperCase() === "POSTED" &&
+          accountingLines.length === 2 &&
+          withinVarianceTolerance(asAuditNumber(selectedEntry?.total_debit), expectedVarianceAmount) &&
+          withinVarianceTolerance(asAuditNumber(selectedEntry?.total_credit), expectedVarianceAmount) &&
+          withinVarianceTolerance(debitTotal, creditTotal) &&
+          withinVarianceTolerance(debitTotal, expectedVarianceAmount) &&
+          accountingLines.every(
+              (l) => l.accountId === inventoryAccountId || l.accountId === varianceAccountId
+          ) &&
+          accountingLines.some((l) => l.accountId === inventoryAccountId) &&
+          accountingLines.some((l) => l.accountId === varianceAccountId) &&
+          directionMatches;
+
+    const accountingStatus =
+        !accountingRequired && journalEntries.length === 0
+            ? "NOT_APPLICABLE"
+            : accountingBalanced
+              ? "POSTED"
+              : "NOT_VERIFIED";
+
+    const compStatus = asNullableString(compRow.status) || "-";
+    const reasons: string[] = [];
+    if (compStatus !== "FINALIZED") {
+        reasons.push(`Computation status is ${compStatus}, not FINALIZED.`);
+    }
+    if (!allocationMatches) {
+        reasons.push("Item allocations do not reconcile to the computation total landed charges.");
+    }
+    if (!currencyMatches) {
+        reasons.push(
+            currencyContractError ||
+                "Recorded PHP base costs do not reconcile to the purchase order currency and exchange rate."
+        );
+    }
+    if (!valuationMatches) {
+        reasons.push("Inventory valuation rows do not reconcile to the received allocation quantities.");
+    }
+    if (!varianceMatches) {
+        reasons.push(
+            `Stored rounding variance ${storedVariance.toFixed(MONEY_SCALE)} does not match derived residual ${expectedUnallocatedFee.toFixed(MONEY_SCALE)}.`
+        );
+    }
+    if (accountingStatus === "NOT_VERIFIED") {
+        reasons.push(
+            accountingRequired
+                ? "The required rounding-variance journal is missing, unbalanced, or does not match configured accounts."
+                : "A rounding-variance journal exists even though the computation has no material rounding variance."
+        );
+    }
+
+    const auditStatus =
+        compStatus === "FINALIZED" &&
+        allocationMatches &&
+        currencyMatches &&
+        valuationMatches &&
+        varianceMatches &&
+        accountingStatus !== "NOT_VERIFIED"
+            ? "VERIFIED"
+            : "NOT_VERIFIED";
+
+    return {
+        purchaseOrderId,
+        computationId,
+        auditStatus,
+        computation: {
+            id: computationId,
+            purchaseOrderId,
+            allocationRule: asNullableString(compRow.allocation_rule) || "-",
+            status: compStatus,
+            exchangeRate: hasAuditNumericValue(compRow.exchange_rate)
+                ? asAuditNumber(compRow.exchange_rate)
+                : null,
+            totalLandedFee: expectedFee,
+            roundingVariance: variance,
+            fgValueShare: asAuditNumber(compRow.fg_value_share),
+            fgFeePool: asAuditNumber(compRow.fg_fee_pool),
+            finalizationKey: asNullableString(compRow.finalization_key),
+            finalizedAt: asNullableString(compRow.finalized_at),
+        },
+        allocation: {
+            totalAllocatedFee,
+            expectedFee,
+            matchesTotal: allocationMatches,
+            currency: currencyContract
+                ? {
+                      currencyCode: currencyContract.currencyCode,
+                      exchangeRate: currencyContract.exchangeRate,
+                      isForeign: currencyContract.isForeign,
+                      matches: currencyMatches,
+                  }
+                : {
+                      currencyCode: asNullableString(purchaseOrder.currency_code)?.toUpperCase() || "-",
+                      exchangeRate: hasAuditNumericValue(purchaseOrder.exchange_rate)
+                          ? asAuditNumber(purchaseOrder.exchange_rate)
+                          : null,
+                      isForeign: Number(purchaseOrder.is_import) === 1,
+                      matches: false,
+                  },
+            lines: currencyAuditLines,
+        },
+        valuation: {
+            rowCount: valuationAuditRows.length,
+            totalQuantity,
+            expectedQuantity,
+            totalDelta,
+            matches: valuationMatches,
+            masterCostDriftCount,
+            rows: valuationAuditRows,
+        },
+        accountingVariance: {
+            required: accountingRequired,
+            variance,
+            expectedAmount: expectedVarianceAmount,
+            debitTotal,
+            creditTotal,
+            balanced: accountingBalanced,
+            status: accountingStatus,
+            entry: selectedEntryId
+                ? {
+                      id: selectedEntryId,
+                      entryNo: asNullableString(selectedEntry?.entry_no),
+                      status: asNullableString(selectedEntry?.status),
+                      totalDebit: asAuditNumber(selectedEntry?.total_debit),
+                      totalCredit: asAuditNumber(selectedEntry?.total_credit),
+                      postingDate: asNullableString(selectedEntry?.posting_date),
+                  }
+                : null,
+            lines: accountingLines,
+        },
+        reasons,
+    };
+}
+
 export async function getRegisterDetail(computationId: number): Promise<RegisterDetailPayload> {
     if (!Number.isSafeInteger(computationId) || computationId <= 0) {
         throw new RawMaterialsLandedCostError(
@@ -1057,7 +1649,7 @@ export async function getRegisterDetail(computationId: number): Promise<Register
             sortField: "id",
         }),
         directusRequest<DirectusRow>(
-            `/items/${COMPUTATIONS_COLLECTION}/${computationId}?fields=id,created_by,created_at,finalized_by,finalized_at,updated_at,finalization_key,source_flow,rounding_variance`
+            `/items/${COMPUTATIONS_COLLECTION}/${computationId}?fields=${COMPUTATION_DETAIL_FIELDS}`
         ),
     ]);
 
@@ -1072,14 +1664,15 @@ export async function getRegisterDetail(computationId: number): Promise<Register
 
     const allocationIds = dataset.rmPkgSamples.map((s) => s.allocationId);
     const sampleByAllocId = new Map(dataset.rmPkgSamples.map((s) => [s.allocationId, s]));
+    const compRow = rawCompRes.data || {};
 
     let audit: RegisterAuditPayload | null = null;
     let auditError: string | null = null;
 
-    const [auditOutcome, rawExclusions] = await Promise.all([
+    const [auditOutcome, rawExclusions, rawPoApprovalHistory] = await Promise.all([
         header.purchaseOrderId > 0
-            ? getLandedCostAudit(header.purchaseOrderId)
-                  .then((data) => ({ data: data as unknown as RegisterAuditPayload, error: null as string | null }))
+            ? buildRegisterAudit(compRow, header.purchaseOrderId)
+                  .then((data) => ({ data, error: null as string | null }))
                   .catch((err) => ({
                       data: null as RegisterAuditPayload | null,
                       error:
@@ -1097,12 +1690,18 @@ export async function getRegisterDetail(computationId: number): Promise<Register
                   sortField: "id",
               })
             : Promise.resolve([] as DirectusRow[]),
+        header.purchaseOrderId > 0
+            ? fetchAll<DirectusRow>(PO_APPROVAL_HISTORY_COLLECTION, {
+                  filter: { purchase_order_id: { _eq: header.purchaseOrderId } },
+                  fields: PO_APPROVAL_HISTORY_FIELDS,
+                  sortField: "history_id",
+              })
+            : Promise.resolve([] as DirectusRow[]),
     ]);
 
     audit = auditOutcome.data;
     auditError = auditOutcome.error;
 
-    const compRow = rawCompRes.data || {};
     const compCreatedBy = asPositiveInt(compRow.created_by);
     const compFinalizedBy = asPositiveInt(compRow.finalized_by);
 
@@ -1115,6 +1714,10 @@ export async function getRegisterDetail(computationId: number): Promise<Register
         const rb = asPositiveInt(ex.restored_by);
         if (rb) userIds.push(rb);
     }
+    for (const hist of rawPoApprovalHistory) {
+        const actorId = asPositiveInt(hist.actor_id);
+        if (actorId) userIds.push(actorId);
+    }
     const userMap = await loadUserNameMap(userIds);
 
     const computationMeta: RegisterComputationMetadata = {
@@ -1122,7 +1725,6 @@ export async function getRegisterDetail(computationId: number): Promise<Register
         createdAtUtc: asNullableString(compRow.created_at),
         finalizedByName: compFinalizedBy ? userMap.get(compFinalizedBy) || "-" : null,
         finalizedAtUtc: asNullableString(compRow.finalized_at),
-        updatedAtUtc: asNullableString(compRow.updated_at),
         finalizationKey: asNullableString(compRow.finalization_key),
         sourceFlow: asNullableString(compRow.source_flow),
         roundingVariance: asMoneyString(compRow.rounding_variance),
@@ -1151,6 +1753,21 @@ export async function getRegisterDetail(computationId: number): Promise<Register
             };
         })
         .sort((a, b) => b.id - a.id);
+
+    const poApprovalHistory: RegisterPoApprovalHistoryRow[] = rawPoApprovalHistory
+        .map((row): RegisterPoApprovalHistoryRow => {
+            const actorId = asPositiveInt(row.actor_id) || 0;
+            return {
+                historyId: asPositiveInt(row.history_id) || 0,
+                action: asNullableString(row.action) || "-",
+                approvalStage: asNullableString(row.approval_stage) || "-",
+                actorId,
+                actorName: actorId ? userMap.get(actorId) || "-" : "-",
+                remarks: asNullableString(row.remarks),
+                createdAtUtc: asNullableString(row.created_at) || "",
+            };
+        })
+        .sort((a, b) => b.historyId - a.historyId);
 
     const expenses: RegisterExpenseLine[] = rawExpenses.map((e) => {
         const amt = asMoneyString(e.amount_php);
@@ -1184,6 +1801,7 @@ export async function getRegisterDetail(computationId: number): Promise<Register
         attachments,
         computationMeta,
         exclusionHistory,
+        poApprovalHistory,
         audit,
         auditError,
     };
@@ -2053,7 +2671,7 @@ async function writeRevisionRowsAndVerify(
 async function lookupByIdempotencyKey(idempotencyKey: string): Promise<DirectusRow | null> {
     const params = new URLSearchParams({
         filter: JSON.stringify({ idempotency_key: { _eq: idempotencyKey } }),
-        fields: "*",
+        fields: "id,status,is_save_complete,payload_hash,created_at",
         limit: "1",
     });
     const res = await directusRequest<DirectusRow[]>(
@@ -2380,7 +2998,7 @@ export async function updateDraftSheet(
     }
 
     const headerRes = await directusRequest<DirectusRow>(
-        `/items/${SNAPSHOTS_COLLECTION}/${snapshotId}?fields=*`
+        `/items/${SNAPSHOTS_COLLECTION}/${snapshotId}?fields=id,status,current_revision,is_save_complete,remarks`
     );
     const header = headerRes.data;
     if (!header || !asPositiveInt(header.id)) {
@@ -2538,7 +3156,7 @@ export async function transitionSheet(
     }
 
     const headerRes = await directusRequest<DirectusRow>(
-        `/items/${SNAPSHOTS_COLLECTION}/${snapshotId}?fields=*`
+        `/items/${SNAPSHOTS_COLLECTION}/${snapshotId}?fields=id,status,current_revision,is_save_complete,posting_ref,created_at`
     );
     const header = headerRes.data;
     if (!header || !asPositiveInt(header.id)) {
@@ -2900,7 +3518,7 @@ export async function getSheetDetail(snapshotId: number): Promise<SheetDetailPay
     }
 
     const headerRes = await directusRequest<DirectusRow>(
-        `/items/${SNAPSHOTS_COLLECTION}/${snapshotId}?fields=*`
+        `/items/${SNAPSHOTS_COLLECTION}/${snapshotId}?fields=${SNAPSHOT_DETAIL_FIELDS}`
     );
     const h = headerRes.data;
     if (!h || !asPositiveInt(h.id)) {
@@ -2939,7 +3557,7 @@ export async function getSheetDetail(snapshotId: number): Promise<SheetDetailPay
                           { revision_no: { _eq: currentRevision } },
                       ],
                   },
-                  fields: "*",
+                  fields: SNAPSHOT_ITEM_FIELDS,
                   sortField: "id",
               })
             : Promise.resolve([]),
@@ -2951,18 +3569,18 @@ export async function getSheetDetail(snapshotId: number): Promise<SheetDetailPay
                           { revision_no: { _eq: currentRevision } },
                       ],
                   },
-                  fields: "*",
+                  fields: SNAPSHOT_SAMPLE_FIELDS,
                   sortField: "id",
               })
             : Promise.resolve([]),
         fetchAll<DirectusRow>(ATTACHMENTS_COLLECTION, {
             filter: { _and: [{ snapshot_id: { _eq: snapshotId } }, { status: { _eq: "ACTIVE" } }] },
-            fields: "*",
+            fields: SNAPSHOT_ATTACHMENT_FIELDS,
             sortField: "id",
         }),
         fetchAll<DirectusRow>(HISTORY_COLLECTION, {
             filter: { snapshot_id: { _eq: snapshotId } },
-            fields: "*",
+            fields: SNAPSHOT_HISTORY_FIELDS,
             sortField: "id",
         }),
         loadActiveExclusionsMap(),
