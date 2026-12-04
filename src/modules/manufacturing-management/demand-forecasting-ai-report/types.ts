@@ -34,17 +34,19 @@ export type TabKey =
 
 export type KpiMetricKey = "forecast" | "interval" | "wape" | "bias" | "trend";
 
+export type UnitAggregationMode = "highest" | "lowest";
+
 export interface DemandForecastFilters {
     cadence: ForecastCadence;
     period: HistoricalPeriodPreset;
     dateFrom: string;
     dateTo: string;
     branchId: string; // "all" or numeric branch id
-    productTypeId: string; // "all" or numeric product type id
     productId: string; // "all" or numeric parent product id
     regionKey: string; // "all" or location key
     forecastHorizon: ForecastHorizonOption;
     includeUnmappedRegions: boolean;
+    unitMode: UnitAggregationMode;
 }
 
 export interface ScenarioAssumptions {
@@ -61,21 +63,16 @@ export interface FilterBranchOption {
     name: string;
 }
 
-export interface FilterProductTypeOption {
-    id: number;
-    name: string;
-    productCount: number;
-}
-
 export interface FilterProductOption {
     id: number;
     code: string;
     name: string;
+    rawName?: string;
     categoryName: string;
     unitLabel: string;
+    highestUnitLabel?: string;
+    lowestUnitLabel?: string;
     inventoryPolicy: InventoryPolicyTag;
-    productTypeId: number | null;
-    productTypeName: string | null;
 }
 
 export interface FilterRegionOption {
@@ -87,7 +84,6 @@ export interface FilterRegionOption {
 
 export interface FilterCatalogPayload {
     branches: FilterBranchOption[];
-    productTypes: FilterProductTypeOption[];
     products: FilterProductOption[];
     regions: FilterRegionOption[];
 }
@@ -287,10 +283,10 @@ export interface DemandForecastReportPayload {
         dateFrom: string;
         dateTo: string;
         branchLabel: string;
-        productTypeLabel: string;
         productLabel: string;
         regionLabel: string;
         forecastHorizonLabel: string;
+        unitMode?: UnitAggregationMode;
         actualDemandSourceLabel: string;
         generatedAt: string;
         freshnessCutoff: string;

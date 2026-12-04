@@ -1,6 +1,7 @@
 import type { CanonicalJobOrderStatus } from "../job-order-status";
 
 export type QualityTabKey = "overview" | "traceability" | "root-cause";
+export type QualityUnitMode = "highest" | "lowest";
 
 export interface QualityFilters {
     dateFrom: string;
@@ -9,13 +10,17 @@ export interface QualityFilters {
     workCenterId: string;
     shiftName: string;
     status: "all" | CanonicalJobOrderStatus;
+    unitMode: QualityUnitMode;
 }
 
 export interface QualityFilterProductOption {
     id: number;
     code: string;
     name: string;
+    rawName?: string;
     baseUnitLabel?: string;
+    highestUnitLabel?: string;
+    lowestUnitLabel?: string;
 }
 
 export interface QualityFilterWorkCenterOption {
@@ -126,6 +131,7 @@ export interface QualityReportPayload {
         workCenterLabel: string;
         shiftLabel: string;
         statusLabel: string;
+        unitMode?: QualityUnitMode;
         freshnessCutoff: string;
         totalRecordsEvaluated: number;
         aiTier: AiTierInfo;

@@ -2,6 +2,7 @@ import type { CanonicalJobOrderStatus } from "../job-order-status";
 
 /** Restricted to the stored Job Order vocabulary — see job-order-status.ts. */
 export type PPRStatusFilter = "all" | CanonicalJobOrderStatus;
+export type PPRUnitMode = "highest" | "lowest";
 
 export interface ProductionPerformanceFilters {
     dateFrom: string;
@@ -9,13 +10,17 @@ export interface ProductionPerformanceFilters {
     productId: string;
     workCenterId: string;
     status: PPRStatusFilter;
+    unitMode: PPRUnitMode;
 }
 
 export interface PPRFilterProductOption {
     id: number;
     code: string;
     name: string;
+    rawName?: string;
     baseUnitLabel?: string;
+    highestUnitLabel?: string;
+    lowestUnitLabel?: string;
     categoryName?: string;
 }
 
@@ -264,6 +269,7 @@ export interface ProductionPerformanceReportPayload {
         productLabel: string;
         workCenterLabel: string;
         statusLabel: string;
+        unitMode?: PPRUnitMode;
         freshnessCutoff: string;
         totalRecordsEvaluated: number;
         aiTier?: AiTierInfo;

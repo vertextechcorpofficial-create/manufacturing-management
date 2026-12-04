@@ -43,7 +43,8 @@ import type {
     ForecastCadence,
     KpiMetricKey,
     ScenarioAssumptions,
-    TabKey
+    TabKey,
+    UnitAggregationMode
 } from "./types";
 
 const INITIAL_FILTERS: DemandForecastFilters = {
@@ -52,11 +53,11 @@ const INITIAL_FILTERS: DemandForecastFilters = {
     dateFrom: "",
     dateTo: "",
     branchId: "all",
-    productTypeId: "all",
     productId: "all",
     regionKey: "all",
     forecastHorizon: "6m",
-    includeUnmappedRegions: true
+    includeUnmappedRegions: true,
+    unitMode: "highest"
 };
 
 const TABS: Array<{
@@ -79,7 +80,6 @@ export default function DemandForecastingAIReportModule() {
 
     const [catalog, setCatalog] = useState<FilterCatalogPayload>({
         branches: [],
-        productTypes: [],
         products: [],
         regions: []
     });
@@ -122,7 +122,6 @@ export default function DemandForecastingAIReportModule() {
                 const data = (await res.json()) as FilterCatalogPayload;
                 setCatalog({
                     branches: Array.isArray(data.branches) ? data.branches : [],
-                    productTypes: Array.isArray(data.productTypes) ? data.productTypes : [],
                     products: Array.isArray(data.products) ? data.products : [],
                     regions: Array.isArray(data.regions) ? data.regions : []
                 });
@@ -153,11 +152,11 @@ export default function DemandForecastingAIReportModule() {
                     dateFrom: appliedFilters.dateFrom,
                     dateTo: appliedFilters.dateTo,
                     branchId: appliedFilters.branchId,
-                    productTypeId: appliedFilters.productTypeId,
                     productId: appliedFilters.productId,
                     regionKey: appliedFilters.regionKey,
                     forecastHorizon: appliedFilters.forecastHorizon,
-                    includeUnmappedRegions: String(appliedFilters.includeUnmappedRegions)
+                    includeUnmappedRegions: String(appliedFilters.includeUnmappedRegions),
+                    unitMode: appliedFilters.unitMode
                 });
 
                 const res = await fetch(
@@ -221,6 +220,18 @@ export default function DemandForecastingAIReportModule() {
                 cadence,
                 period: nextPeriod,
                 forecastHorizon: nextHorizon
+            };
+            setDraftFilters(updated);
+            setAppliedFilters(updated);
+        },
+        [draftFilters]
+    );
+
+    const handleUnitModeSwitch = useCallback(
+        (unitMode: UnitAggregationMode) => {
+            const updated: DemandForecastFilters = {
+                ...draftFilters,
+                unitMode
             };
             setDraftFilters(updated);
             setAppliedFilters(updated);
@@ -396,7 +407,6 @@ export default function DemandForecastingAIReportModule() {
                 payload.meta.periodLabel,
                 payload.meta.forecastHorizonLabel,
                 payload.meta.branchLabel,
-                payload.meta.productTypeLabel,
                 payload.meta.productLabel,
                 payload.meta.regionLabel
             ].filter(Boolean);
@@ -765,6 +775,7 @@ export default function DemandForecastingAIReportModule() {
                 aiLoading={aiLoading}
                 onDraftChange={handleDraftChange}
                 onCadenceSwitch={handleCadenceSwitch}
+                onUnitModeSwitch={handleUnitModeSwitch}
                 onApplyFilters={handleApplyFilters}
                 onResetFilters={handleResetFilters}
                 onOpenAICommentary={handleOpenAICommentary}

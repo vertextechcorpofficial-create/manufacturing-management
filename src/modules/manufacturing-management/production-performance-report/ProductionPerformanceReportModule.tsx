@@ -56,7 +56,8 @@ const INITIAL_FILTERS: ProductionPerformanceFilters = {
     dateTo: initialDates.end,
     productId: "all",
     workCenterId: "all",
-    status: "all"
+    status: "all",
+    unitMode: "highest"
 };
 
 const TABS: Array<{
@@ -145,7 +146,8 @@ export default function ProductionPerformanceReportModule() {
                     dateTo: appliedFilters.dateTo,
                     productId: appliedFilters.productId,
                     workCenterId: appliedFilters.workCenterId,
-                    status: appliedFilters.status
+                    status: appliedFilters.status,
+                    unitMode: appliedFilters.unitMode
                 });
 
                 const res = await fetch(
@@ -192,6 +194,15 @@ export default function ProductionPerformanceReportModule() {
         setDraftFilters((prev) => ({ ...prev, ...updates }));
     }, []);
 
+    const handleUnitModeSwitch = useCallback(
+        (unitMode: ProductionPerformanceFilters["unitMode"]) => {
+            const updated: ProductionPerformanceFilters = { ...draftFilters, unitMode };
+            setDraftFilters(updated);
+            setAppliedFilters(updated);
+        },
+        [draftFilters]
+    );
+
     const handleApplyFilters = useCallback(() => {
         if (
             draftFilters.dateFrom &&
@@ -212,7 +223,8 @@ export default function ProductionPerformanceReportModule() {
             dateTo: fresh.end,
             productId: "all",
             workCenterId: "all",
-            status: "all"
+            status: "all",
+            unitMode: "highest"
         };
         setDraftFilters(reset);
         setAppliedFilters(reset);
@@ -370,6 +382,7 @@ export default function ProductionPerformanceReportModule() {
                 aiLoading={aiLoading}
                 exportingFormat={exportingFormat}
                 onDraftChange={handleDraftChange}
+                onUnitModeSwitch={handleUnitModeSwitch}
                 onApplyFilters={handleApplyFilters}
                 onResetFilters={handleResetFilters}
                 onOpenAiInsights={handleOpenAiDrawer}
@@ -484,6 +497,7 @@ export default function ProductionPerformanceReportModule() {
             {/* Job Order Detail Modal */}
             <JobOrderDetailModal
                 jobOrderId={selectedJobOrderId}
+                unitMode={appliedFilters.unitMode}
                 open={isDetailModalOpen}
                 onClose={() => setIsDetailModalOpen(false)}
             />

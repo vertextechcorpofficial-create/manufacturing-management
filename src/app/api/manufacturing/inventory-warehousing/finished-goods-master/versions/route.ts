@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { parseUtc } from "@/lib/datetime";
 import { productUpdateAuditFields } from "@/app/api/manufacturing/product-audit";
 import { getUserIdFromToken } from "@/app/api/manufacturing/item-management/auth-helper";
 import { getTodayDateString } from "@/app/api/manufacturing/directus-api";
@@ -116,8 +117,8 @@ export async function GET(request: Request) {
             const isPriA = a.is_primary ? 1 : 0;
             const isPriB = b.is_primary ? 1 : 0;
             if (isPriA !== isPriB) return isPriB - isPriA;
-            const timeA = a.updated_at ? new Date(a.updated_at).getTime() : (a.created_at ? new Date(a.created_at).getTime() : 0);
-            const timeB = b.updated_at ? new Date(b.updated_at).getTime() : (b.created_at ? new Date(b.created_at).getTime() : 0);
+            const timeA = parseUtc(a.updated_at || a.created_at)?.getTime() ?? 0;
+            const timeB = parseUtc(b.updated_at || b.created_at)?.getTime() ?? 0;
             if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) return timeB - timeA;
             return b.version_id - a.version_id;
         });

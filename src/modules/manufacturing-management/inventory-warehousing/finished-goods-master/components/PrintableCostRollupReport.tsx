@@ -3,6 +3,7 @@
 
 import React from "react";
 import { Printer, X } from "lucide-react";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { Product, BOMItem } from "../types";
 import { CostingBreakdown, OverheadSummary, calculateMaterialCost } from "../costing";
 
@@ -39,19 +40,14 @@ export const PrintableCostRollupReport: React.FC<PrintableCostRollupReportProps>
     editedBOM,
     versionOverheadItems = []
 }) => {
+    const { formatDateTime } = useTimeZone();
     if (!isOpen) return null;
 
     const handleTriggerPrint = () => {
         window.print();
     };
 
-    const currentDate = new Date().toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+    const currentDate = formatDateTime(new Date());
 
     const totalMaterialCost = standardBreakdown.materialsCost || 0;
     const totalLaborCost = standardBreakdown.directLaborCost || 0;

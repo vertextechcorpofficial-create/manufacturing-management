@@ -30,10 +30,11 @@ import {
     TableRow
 } from "@/components/ui/table";
 import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
-import type { PPRJobOrderDetail } from "../types";
+import type { PPRJobOrderDetail, PPRUnitMode } from "../types";
 
 interface JobOrderDetailModalProps {
     jobOrderId: number | null;
+    unitMode?: PPRUnitMode;
     open: boolean;
     onClose: () => void;
 }
@@ -42,6 +43,7 @@ type DetailTabKey = "yield" | "bom" | "qa" | "timeline";
 
 export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
     jobOrderId,
+    unitMode = "highest",
     open,
     onClose
 }) => {
@@ -63,7 +65,7 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
             setError(null);
             try {
                 const res = await fetch(
-                    `/api/manufacturing/reports/production-performance-report/detail?jobOrderId=${jobOrderId}`,
+                    `/api/manufacturing/reports/production-performance-report/detail?jobOrderId=${jobOrderId}&unitMode=${unitMode}`,
                     { signal: controller.signal }
                 );
                 if (!res.ok) {
@@ -82,7 +84,7 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
 
         fetchDetail();
         return () => controller.abort();
-    }, [open, jobOrderId]);
+    }, [open, jobOrderId, unitMode]);
 
     const tabs: Array<{ key: DetailTabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
         { key: "yield", label: "Yield Ledger", icon: Activity },

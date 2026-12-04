@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 
 // Production Department Hardcoded ID (department_id = 4 in database)
 export const PRODUCTION_DEPARTMENT_ID = 4;
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
         } catch {}
 
         const dailyRateVal = Number(daily_rate || 1200);
-        const now = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T");
+        const now = nowUtcSql();
 
         const payload = {
             department: department ? Number(department) : PRODUCTION_DEPARTMENT_ID,

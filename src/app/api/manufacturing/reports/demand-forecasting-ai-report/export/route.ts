@@ -55,9 +55,12 @@ async function buildExcelBuffer(
         { field: "Historical Period", value: `${report.meta.periodLabel} (${report.meta.dateFrom} to ${report.meta.dateTo})` },
         { field: "Forecast Period", value: report.meta.forecastHorizonLabel },
         { field: "Branch", value: report.meta.branchLabel },
-        { field: "Product Type Scope", value: report.meta.productTypeLabel },
         { field: "Product Scope", value: report.meta.productLabel },
         { field: "Customer Region Scope", value: report.meta.regionLabel },
+        {
+            field: "Unit Aggregation",
+            value: report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"
+        },
         { field: "Unit Scope", value: unitTag },
         {
             field: "Expected Demand (Baseline)",
@@ -260,7 +263,7 @@ function buildPdfBuffer(
         58
     );
     doc.text(
-        `Units: ${unitTag} | Scenario: ${assumptions.demandAdjustmentPct >= 0 ? "+" : ""}${assumptions.demandAdjustmentPct}% demand, ${assumptions.confidenceLevel}% confidence, ${assumptions.safetyStockDays}d safety stock | Generated: ${report.meta.freshnessCutoff}`,
+        `Units: ${unitTag} (${report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"}) | Scenario: ${assumptions.demandAdjustmentPct >= 0 ? "+" : ""}${assumptions.demandAdjustmentPct}% demand, ${assumptions.confidenceLevel}% confidence, ${assumptions.safetyStockDays}d safety stock | Generated: ${report.meta.freshnessCutoff}`,
         40,
         72
     );

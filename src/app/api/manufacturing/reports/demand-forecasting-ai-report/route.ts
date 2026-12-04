@@ -39,12 +39,12 @@ export async function GET(request: Request) {
         dateFrom,
         dateTo,
         branchId: searchParams.get("branchId") || "all",
-        productTypeId: searchParams.get("productTypeId") || "all",
         productId: searchParams.get("productId") || "all",
         regionKey: searchParams.get("regionKey") || "all",
         forecastHorizon: (searchParams.get("forecastHorizon") ||
             (cadence === "weekly" ? "8w" : "6m")) as ForecastHorizonOption,
-        includeUnmappedRegions: searchParams.get("includeUnmappedRegions") !== "false"
+        includeUnmappedRegions: searchParams.get("includeUnmappedRegions") !== "false",
+        unitMode: searchParams.get("unitMode") === "lowest" ? "lowest" : "highest"
     };
 
     try {

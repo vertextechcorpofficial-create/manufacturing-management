@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import { getUserIdFromToken } from "@/app/api/manufacturing/item-management/auth-helper";
 import { productUpdateAuditFields } from "@/app/api/manufacturing/product-audit";
 import { applyApprovedDraft, rejectDraft } from "../drafts/drafts-helper";
@@ -156,7 +157,7 @@ export async function GET(request: Request) {
                 uom: (typeof v.uom_id === "object" && v.uom_id) ? (v.uom_id.unit_shortcut || v.uom_id.unit_name || "Unknown") : "pcs",
                 expected_yield_percentage: Number(v.expected_yield_percentage || 100),
                 created_by: createdByName,
-                created_at: v.created_at || new Date().toISOString(),
+                created_at: v.created_at || nowUtcSql(),
                 status: v.status || "Draft",
                 rejection_reason: v.remarks || v.rejection_reason || null,
                 revision_notes: v.remarks || v.approval_remarks || null,
@@ -187,7 +188,7 @@ export async function GET(request: Request) {
                 uom: "pcs",
                 expected_yield_percentage: Number(d.expected_yield_percentage || 100),
                 created_by: createdByName,
-                created_at: d.submitted_at || d.created_at || new Date().toISOString(),
+                created_at: d.submitted_at || d.created_at || nowUtcSql(),
                 status: d.status,
                 rejection_reason: d.remarks || null,
                 revision_notes: d.cancellation_reason || null,
@@ -233,8 +234,8 @@ export async function GET(request: Request) {
 
         // Sort by newest first (DESC)
         enriched.sort((a, b) => {
-            const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-            const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
+            const timeA = parseUtc(a.created_at)?.getTime() ?? 0;
+            const timeB = parseUtc(b.created_at)?.getTime() ?? 0;
             if (timeB !== timeA) return timeB - timeA;
             return b.version_id - a.version_id;
         });
@@ -281,9 +282,7 @@ export async function POST(request: Request) {
 
         const userId = await getUserIdFromToken();
         
-        const phDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" }));
-        const pad = (n: number) => n.toString().padStart(2, '0');
-        const phTimeIso = `${phDate.getFullYear()}-${pad(phDate.getMonth() + 1)}-${pad(phDate.getDate())} ${pad(phDate.getHours())}:${pad(phDate.getMinutes())}:${pad(phDate.getSeconds())}`;
+        const phTimeIso = nowUtcSql();
 
         // Check if this is a draft in product_manufacturing_version_draft
         let isDraftTarget = Boolean(isDraft || draftId);

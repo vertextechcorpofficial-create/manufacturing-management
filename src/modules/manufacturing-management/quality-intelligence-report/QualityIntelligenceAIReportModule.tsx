@@ -43,7 +43,8 @@ function defaultFilters(): QualityFilters {
         productId: "all",
         workCenterId: "all",
         shiftName: "all",
-        status: "all"
+        status: "all",
+        unitMode: "highest"
     };
 }
 
@@ -139,7 +140,8 @@ export default function QualityIntelligenceAIReportModule() {
                     productId: appliedFilters.productId,
                     workCenterId: appliedFilters.workCenterId,
                     shiftName: appliedFilters.shiftName,
-                    status: appliedFilters.status
+                    status: appliedFilters.status,
+                    unitMode: appliedFilters.unitMode
                 });
 
                 const res = await fetch(
@@ -181,6 +183,13 @@ export default function QualityIntelligenceAIReportModule() {
         loadReport(controller.signal);
         return () => controller.abort();
     }, [loadReport]);
+
+    // Handle instant Highest/Lowest Unit toggle switch
+    const handleUnitModeSwitch = (unitMode: QualityFilters["unitMode"]) => {
+        const updated: QualityFilters = { ...draftFilters, unitMode };
+        setDraftFilters(updated);
+        setAppliedFilters(updated);
+    };
 
     // Handle Apply button click: mark reason and update applied filters
     const handleApplyFilters = () => {
@@ -321,6 +330,7 @@ export default function QualityIntelligenceAIReportModule() {
                     onDraftChange={(updates) =>
                         setDraftFilters((prev) => ({ ...prev, ...updates }))
                     }
+                    onUnitModeSwitch={handleUnitModeSwitch}
                     onApplyFilters={handleApplyFilters}
                     onResetFilters={handleResetFilters}
                     onOpenAiInsights={() => setIsAiDrawerOpen(true)}
@@ -418,6 +428,7 @@ export default function QualityIntelligenceAIReportModule() {
             {/* Batch Trace Detail Drilldown Modal */}
             <BatchTraceDetailModal
                 jobOrderId={selectedJobOrderId}
+                unitMode={appliedFilters.unitMode}
                 open={isDetailModalOpen}
                 onOpenChange={setIsDetailModalOpen}
             />

@@ -20,6 +20,7 @@ import type {
     PPRQaParameterRow,
     PPRRouteHeatmapCell,
     PPRTrendPoint,
+    PPRUnitMode,
     PPRWorkCenterRow,
     ProductionPerformanceFilters,
     ProductionPerformanceReportPayload
@@ -274,15 +275,21 @@ async function fetchDirectusRows(
     return data as DirectusRecord[];
 }
 
+const FINISHED_GOODS_PRODUCT_TYPE_ID = 388;
+
 interface ProductFamilyEntry {
     productId: number;
     parentId: number;
     isChild: boolean;
     parentName: string;
     parentCode: string;
+    productTypeId: number | null;
+    isFinishedGood: boolean;
     unitId: number | null;
     unitLabel: string;
     baseUnitLabel: string;
+    highestUnitLabel: string;
+    lowestUnitLabel: string;
     multiplier: number;
     sourceUnitLabel: string | null;
     isActive: boolean;
@@ -297,7 +304,8 @@ interface ProductFamilyRegistry {
 
 function buildProductFamilyRegistry(
     productRows: DirectusRecord[],
-    unitRows: DirectusRecord[]
+    unitRows: DirectusRecord[],
+    unitMode: PPRUnitMode = "highest"
 ): ProductFamilyRegistry {
     const unitMap = new Map<number, string>();
     for (const u of unitRows) {
@@ -313,26 +321,55 @@ function buildProductFamilyRegistry(
         {
             name: string;
             code: string;
-            baseUnitLabel: string;
+            productTypeId: number | null;
         }
     >();
+    const highestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const highestAnyUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestAnyUomByFamily = new Map<number, { count: number; label: string }>();
 
-    // Pass 1: Parent/root products define the authoritative name and base UOM
+    // Pass 1: Parent/root products define the authoritative name, code, and product type;
+    // simultaneously identify the highest and lowest UOM (by unit_of_measurement_count) per family.
     for (const p of productRows) {
         const pid = relationId(p.product_id, ["product_id", "id"]);
         if (pid === null) continue;
         const parentId = relationId(p.parent_id, ["product_id", "id"]);
-        const isParent = parentId === null || parentId === pid;
-        if (!isParent) continue;
+        const isChild = parentId !== null && parentId !== pid;
+        const familyId = isChild ? parentId : pid;
 
         const unitId = relationId(p.unit_of_measurement, ["unit_id", "id"]);
-        const baseUnitLabel = (unitId !== null ? unitMap.get(unitId) : null) || "";
+        const unitLabel = (unitId !== null ? unitMap.get(unitId) : null) || "";
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const isActive =
+            p.isActive === undefined || p.isActive === null ? true : parseBitBoolean(p.isActive);
 
-        parentRawById.set(pid, {
-            name: String(p.product_name || `Product #${pid}`).trim(),
-            code: String(p.product_code || "").trim(),
-            baseUnitLabel
-        });
+        const curAnyHigh = highestAnyUomByFamily.get(familyId);
+        if (!curAnyHigh || piecesPerUnit > curAnyHigh.count) {
+            highestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+        }
+        const curAnyLow = lowestAnyUomByFamily.get(familyId);
+        if (!curAnyLow || piecesPerUnit < curAnyLow.count) {
+            lowestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+        }
+        if (isActive) {
+            const curActiveHigh = highestActiveUomByFamily.get(familyId);
+            if (!curActiveHigh || piecesPerUnit > curActiveHigh.count) {
+                highestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+            const curActiveLow = lowestActiveUomByFamily.get(familyId);
+            if (!curActiveLow || piecesPerUnit < curActiveLow.count) {
+                lowestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+        }
+
+        if (!isChild) {
+            parentRawById.set(pid, {
+                name: String(p.product_name || `Product #${pid}`).trim(),
+                code: String(p.product_code || "").trim(),
+                productTypeId: relationId(p.product_type, ["id", "product_type"])
+            });
+        }
     }
 
     const byProductId = new Map<number, ProductFamilyEntry>();
@@ -340,7 +377,7 @@ function buildProductFamilyRegistry(
     const uomMultiplierByFamilyAndUnit = new Map<number, Map<number, number>>();
     const parentProducts: ProductFamilyEntry[] = [];
 
-    // Pass 2: Register all parent and child products with their conversion multiplier to parent base UOM
+    // Pass 2: Register all parent and child products with their conversion factor to selected family target UOM
     for (const p of productRows) {
         const pid = relationId(p.product_id, ["product_id", "id"]);
         if (pid === null) continue;
@@ -351,21 +388,35 @@ function buildProductFamilyRegistry(
 
         const unitId = relationId(p.unit_of_measurement, ["unit_id", "id"]);
         const unitLabel = (unitId !== null ? unitMap.get(unitId) : null) || "";
-        const multiplier = isChild ? parsePositiveMultiplier(p.unit_of_measurement_count) : 1;
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const familyHighest =
+            highestActiveUomByFamily.get(familyId) ||
+            highestAnyUomByFamily.get(familyId) || { count: piecesPerUnit, label: unitLabel };
+        const familyLowest =
+            lowestActiveUomByFamily.get(familyId) ||
+            lowestAnyUomByFamily.get(familyId) || { count: piecesPerUnit, label: unitLabel };
+        const familyTarget = unitMode === "lowest" ? familyLowest : familyHighest;
+        const multiplier = piecesPerUnit / familyTarget.count;
 
         const parentMeta = parentRawById.get(familyId);
         const parentName = parentMeta?.name || String(p.product_name || `Product #${pid}`).trim();
         const parentCode = parentMeta?.code || String(p.product_code || "").trim();
-        const baseUnitLabel = parentMeta?.baseUnitLabel || unitLabel;
+        const ownProductTypeId = relationId(p.product_type, ["id", "product_type"]);
+        const productTypeId = parentMeta?.productTypeId ?? ownProductTypeId;
+        const isFinishedGood = productTypeId === FINISHED_GOODS_PRODUCT_TYPE_ID;
+        const baseUnitLabel = familyTarget.label || unitLabel;
 
-        const sourceUnitLabel =
-            isChild && unitLabel
-                ? multiplier > 1 && baseUnitLabel
-                    ? `${unitLabel} (1=${multiplier} ${baseUnitLabel})`
-                    : multiplier > 1
-                    ? `${unitLabel} (×${multiplier})`
-                    : unitLabel
-                : null;
+        const hasConversion =
+            Math.abs(multiplier - 1) > 1e-6 && Boolean(unitLabel) && unitLabel !== baseUnitLabel;
+        const sourceUnitLabel = hasConversion
+            ? multiplier < 1
+                ? baseUnitLabel
+                    ? `${unitLabel} (${Number((1 / multiplier).toFixed(2))} ${unitLabel}=1 ${baseUnitLabel})`
+                    : `${unitLabel} (÷${Number((1 / multiplier).toFixed(2))})`
+                : baseUnitLabel
+                ? `${unitLabel} (1=${Number(multiplier.toFixed(2))} ${baseUnitLabel})`
+                : `${unitLabel} (×${Number(multiplier.toFixed(2))})`
+            : null;
 
         const isActive =
             p.isActive === undefined || p.isActive === null ? true : parseBitBoolean(p.isActive);
@@ -376,9 +427,13 @@ function buildProductFamilyRegistry(
             isChild,
             parentName,
             parentCode,
+            productTypeId,
+            isFinishedGood,
             unitId,
             unitLabel,
             baseUnitLabel,
+            highestUnitLabel: familyHighest.label || unitLabel,
+            lowestUnitLabel: familyLowest.label || unitLabel,
             multiplier,
             sourceUnitLabel,
             isActive
@@ -472,7 +527,7 @@ export async function fetchProductionFilterCatalog(
 
     const [productRows, unitRows, wcRows] = await Promise.all([
         fetchDirectusRows(
-            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,unit_of_measurement,unit_of_measurement_count,isActive&filter[isActive][_eq]=1&sort=product_name&limit=-1`,
+            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,product_type,unit_of_measurement,unit_of_measurement_count,isActive&filter[isActive][_eq]=1&sort=product_name&limit=-1`,
             "products",
             signal
         ),
@@ -488,17 +543,21 @@ export async function fetchProductionFilterCatalog(
         )
     ]);
 
-    const registry = buildProductFamilyRegistry(productRows, unitRows);
+    const registry = buildProductFamilyRegistry(productRows, unitRows, "highest");
 
-    // Consolidate Product dropdown to Parent products only, displaying base UOM when available
+    // Consolidate Product dropdown to Finished Goods parent products only, providing both highest and lowest UOM labels
     const products: PPRFilterProductOption[] = registry.parentProducts
+        .filter((parent) => parent.isActive && parent.isFinishedGood)
         .map((parent) => ({
             id: parent.productId,
             code: parent.parentCode,
-            name: parent.baseUnitLabel
-                ? `${parent.parentName} (${parent.baseUnitLabel})`
+            name: parent.highestUnitLabel
+                ? `${parent.parentName} (${parent.highestUnitLabel})`
                 : parent.parentName,
-            baseUnitLabel: parent.baseUnitLabel || undefined
+            rawName: parent.parentName,
+            baseUnitLabel: parent.highestUnitLabel || undefined,
+            highestUnitLabel: parent.highestUnitLabel || undefined,
+            lowestUnitLabel: parent.lowestUnitLabel || undefined
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -527,10 +586,10 @@ export async function buildProductionPerformanceReport(params: {
     }
 
     // Load product family hierarchy and units so Parent Product filters expand
-    // to all child UOM variants cleanly and convert quantities into parent base units.
+    // to all child UOM variants cleanly and convert quantities into family highest UOM.
     const [allProductRows, unitRows, configuredTimeZone] = await Promise.all([
         fetchDirectusRows(
-            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
+            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,product_type,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
             "products",
             signal
         ),
@@ -542,7 +601,8 @@ export async function buildProductionPerformanceReport(params: {
         getGeneralSetting("time_zone").catch(() => null)
     ]);
 
-    const registry = buildProductFamilyRegistry(allProductRows, unitRows);
+    const unitMode: PPRUnitMode = filters.unitMode === "lowest" ? "lowest" : "highest";
+    const registry = buildProductFamilyRegistry(allProductRows, unitRows, unitMode);
 
     // Resolve product_id filter list across the selected Parent Product family
     let allowedProductIds: number[] | null = null;
@@ -616,7 +676,11 @@ export async function buildProductionPerformanceReport(params: {
                       "manufacturing_job_orders",
                       signal
                   )
-              ).filter((jo) => !isExcludedReportStatus(jo.status));
+              ).filter((jo) => {
+                  if (isExcludedReportStatus(jo.status)) return false;
+                  const pid = relationId(jo.product_id, ["product_id", "id"]);
+                  return pid !== null && registry.byProductId.get(pid)?.isFinishedGood === true;
+              });
 
     const jobOrderIds = rawJobOrders
         .map((j) => Number(j.job_order_id))
@@ -1723,6 +1787,7 @@ export async function buildProductionPerformanceReport(params: {
             productLabel,
             workCenterLabel,
             statusLabel,
+            unitMode,
             freshnessCutoff: manilaTimestamp(new Date()),
             totalRecordsEvaluated: evaluatedJobOrders.length,
             aiTier,
@@ -1744,7 +1809,8 @@ export const buildQualityIntelligenceReport = buildProductionPerformanceReport;
 
 export async function fetchJobOrderDetail(
     jobOrderId: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    unitMode: PPRUnitMode = "highest"
 ): Promise<PPRJobOrderDetail> {
     const directusBase = DIRECTUS_URL?.replace(/\/+$/, "");
     if (!directusBase) {
@@ -1784,7 +1850,7 @@ export async function fetchJobOrderDetail(
             ),
 
             fetchDirectusRows(
-                `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
+                `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,product_type,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
                 "products",
                 signal
             ),
@@ -1797,7 +1863,7 @@ export async function fetchJobOrderDetail(
         ]);
 
     const jo = joRaw ?? {};
-    const registry = buildProductFamilyRegistry(allProductRows, unitRows);
+    const registry = buildProductFamilyRegistry(allProductRows, unitRows, unitMode);
     const rawPid = relationId(jo.product_id, ["product_id", "id"]);
     const prodEntry = rawPid !== null ? registry.byProductId.get(rawPid) : undefined;
     const mult = prodEntry?.multiplier ?? 1;

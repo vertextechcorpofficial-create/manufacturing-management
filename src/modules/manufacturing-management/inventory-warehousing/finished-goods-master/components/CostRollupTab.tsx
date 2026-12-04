@@ -1,6 +1,7 @@
 import React from "react";
 import { Sliders, RefreshCw, Download, FileText } from "lucide-react";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { BOMItem, Product, VersionOverheadItem } from "../types";
 import { CostingBreakdown, OverheadSummary, calculateMaterialCost } from "../costing";
 import { generateFinishedGoodCostRollupPDF } from "../utils/exportFinishedGoodCostRollupPDF";
@@ -74,6 +75,7 @@ export const CostRollupTab: React.FC<CostRollupTabProps> = ({
     simulatedForexRate,
     setSimulatedForexRate
 }) => {
+    const { formatDateTime } = useTimeZone();
     const formatCurrency = (val: number | string | null | undefined): string => {
         const num = Number(val || 0);
         return num.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -84,7 +86,7 @@ export const CostRollupTab: React.FC<CostRollupTabProps> = ({
             ["Cost Rollup Report", selectedProduct?.title || "Finished Good"],
             ["SKU", selectedProduct?.sku || ""],
             ["Base UOM", selectedProduct?.baseUom || ""],
-            ["Date Generated", new Date().toLocaleDateString()],
+            ["Date Generated", formatDateTime(new Date())],
             [""],
             ["Metric", "Standard Value (PHP)"],
             ["Target Selling Price", standardPrice.toFixed(2)],

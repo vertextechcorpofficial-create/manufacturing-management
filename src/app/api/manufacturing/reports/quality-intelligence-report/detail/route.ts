@@ -14,12 +14,13 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const id = Number(searchParams.get("jobOrderId"));
+    const unitMode = searchParams.get("unitMode") === "lowest" ? "lowest" : "highest";
     if (!Number.isSafeInteger(id) || id <= 0) {
         return NextResponse.json({ error: "Please select a valid job order." }, { status: 400 });
     }
 
     try {
-        const detail = await fetchQualityJobOrderDetail(id, request.signal);
+        const detail = await fetchQualityJobOrderDetail(id, request.signal, unitMode);
         return NextResponse.json(detail);
     } catch (error: unknown) {
         return aiJsonError(error, {

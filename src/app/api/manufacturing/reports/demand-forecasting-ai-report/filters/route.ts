@@ -7,14 +7,20 @@ import type {
     FilterBranchOption,
     FilterCatalogPayload,
     FilterProductOption,
-    FilterProductTypeOption,
     FilterRegionOption
 } from "@/modules/manufacturing-management/demand-forecasting-ai-report/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const FINISHED_GOODS_PRODUCT_TYPE_ID = 388;
+
 type DirectusRow = Record<string, unknown>;
+
+function parsePositiveMultiplier(val: unknown): number {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n : 1;
+}
 
 function parseParentId(val: unknown): number | null {
     if (val === null || val === undefined || val === "") return null;
@@ -63,7 +69,7 @@ export async function GET(request: Request) {
     }
 
     try {
-        const [branchRows, productRows, productTypeRows, categoryRows, unitRows, customerRows] =
+        const [branchRows, productRows, categoryRows, unitRows, customerRows] =
             await Promise.all([
                 fetchDirectusStrict(
                     "branches",
@@ -82,15 +88,6 @@ export async function GET(request: Request) {
                         fields: "product_id,parent_id,product_code,product_name,product_category,product_type,unit_of_measurement,unit_of_measurement_count,inventory_type,product_shelf_life",
                         limit: "-1",
                         sort: "product_name"
-                    }),
-                    request.signal
-                ),
-                fetchDirectusStrict(
-                    "product_type",
-                    new URLSearchParams({
-                        fields: "id,name",
-                        limit: "-1",
-                        sort: "name"
                     }),
                     request.signal
                 ),
@@ -125,14 +122,6 @@ export async function GET(request: Request) {
             categoryMap.set(Number(c.category_id), String(c.category_name || "Uncategorized"));
         }
 
-        const productTypeNameById = new Map<number, string>();
-        for (const pt of productTypeRows) {
-            const id = parseRelationId(pt.id, ["id"]);
-            if (id !== null) {
-                productTypeNameById.set(id, String(pt.name || `Type #${id}`).trim());
-            }
-        }
-
         const unitMap = new Map<number, string>();
         for (const u of unitRows) {
             unitMap.set(
@@ -153,8 +142,28 @@ export async function GET(request: Request) {
                 name: String(b.branch_name || `Branch ${b.id}`)
             }));
 
-        // Consolidate Product dropdown to Parent products only, showing base UOM (child UOM variants are aggregated into their parent)
-        const parentCountByType = new Map<number, number>();
+        // Resolve each family's highest and lowest UOM (by unit_of_measurement_count) across active members
+        const highestUomByFamily = new Map<number, { count: number; label: string }>();
+        const lowestUomByFamily = new Map<number, { count: number; label: string }>();
+        for (const p of productRows) {
+            const pid = Number(p.product_id);
+            if (!pid) continue;
+            const parentId = parseParentId(p.parent_id);
+            const isChild = Boolean(parentId && parentId !== pid);
+            const familyId = isChild ? parentId! : pid;
+            const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+            const unitLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
+            const currentHigh = highestUomByFamily.get(familyId);
+            if (!currentHigh || piecesPerUnit > currentHigh.count) {
+                highestUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+            const currentLow = lowestUomByFamily.get(familyId);
+            if (!currentLow || piecesPerUnit < currentLow.count) {
+                lowestUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+        }
+
+        // Consolidate Product dropdown to Finished Goods parent products only, providing both highest and lowest UOM labels
         const products: FilterProductOption[] = productRows
             .map((p): FilterProductOption | null => {
                 const pid = Number(p.product_id);
@@ -163,22 +172,17 @@ export async function GET(request: Request) {
                 const isChild = Boolean(parentId && parentId !== pid);
                 if (isChild) return null;
 
-                const unitLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
-                const catName = categoryMap.get(Number(p.product_category)) || "General";
                 const productTypeId = parseRelationId(p.product_type, ["id", "product_type"]);
-                const productTypeName =
-                    productTypeId !== null ? productTypeNameById.get(productTypeId) ?? null : null;
+                if (productTypeId !== FINISHED_GOODS_PRODUCT_TYPE_ID) return null;
 
-                if (productTypeId !== null) {
-                    parentCountByType.set(
-                        productTypeId,
-                        (parentCountByType.get(productTypeId) || 0) + 1
-                    );
-                }
+                const ownUnitLabel = unitMap.get(Number(p.unit_of_measurement)) || "PCS";
+                const highestUnitLabel = highestUomByFamily.get(pid)?.label || ownUnitLabel;
+                const lowestUnitLabel = lowestUomByFamily.get(pid)?.label || ownUnitLabel;
+                const catName = categoryMap.get(Number(p.product_category)) || "General";
 
                 const rawName = String(p.product_name || `Product #${pid}`).trim();
                 const code = String(p.product_code || `SKU-${pid}`);
-                const unitSuffix = `(${unitLabel})`;
+                const unitSuffix = `(${highestUnitLabel})`;
                 const displayName = rawName.toLowerCase().endsWith(unitSuffix.toLowerCase())
                     ? rawName
                     : `${rawName} ${unitSuffix}`;
@@ -187,29 +191,17 @@ export async function GET(request: Request) {
                     id: pid,
                     code,
                     name: displayName,
-                    categoryName: productTypeName ? `${catName} · ${productTypeName}` : catName,
-                    unitLabel,
+                    rawName,
+                    categoryName: catName,
+                    unitLabel: highestUnitLabel,
+                    highestUnitLabel,
+                    lowestUnitLabel,
                     inventoryPolicy: classifyInventoryPolicy(
                         p.product_shelf_life ? Number(p.product_shelf_life) : null
-                    ),
-                    productTypeId,
-                    productTypeName
+                    )
                 };
             })
             .filter((item): item is FilterProductOption => item !== null)
-            .sort((a, b) => a.name.localeCompare(b.name));
-
-        const productTypes: FilterProductTypeOption[] = productTypeRows
-            .map((pt): FilterProductTypeOption | null => {
-                const id = parseRelationId(pt.id, ["id"]);
-                if (id === null) return null;
-                return {
-                    id,
-                    name: String(pt.name || `Type #${id}`).trim(),
-                    productCount: parentCountByType.get(id) || 0
-                };
-            })
-            .filter((item): item is FilterProductTypeOption => item !== null)
             .sort((a, b) => a.name.localeCompare(b.name));
 
         const regionCounts = new Map<string, FilterRegionOption>();
@@ -237,7 +229,7 @@ export async function GET(request: Request) {
                 return a.label.localeCompare(b.label);
             });
 
-        const payload: FilterCatalogPayload = { branches, productTypes, products, regions };
+        const payload: FilterCatalogPayload = { branches, products, regions };
         return NextResponse.json(payload);
     } catch (error: unknown) {
         return aiJsonError(error, {
