@@ -508,17 +508,17 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
         <div className="space-y-6">
             <div className="flex justify-between items-center">
                 <div>
-                    <h3 className="text-lg font-medium text-foreground">Routing Steps &amp; BOM Ingredients</h3>
-                    <p className="text-xs text-muted-foreground">Configure the sequence of operations, setup times, work centers, and assign raw materials directly under each step.</p>
+                    <h3 className="text-lg font-medium text-foreground">Production Line &amp; BOM Ingredients</h3>
+                    <p className="text-xs text-muted-foreground">Configure the sequence of operations, setup times, work centers, and assign raw materials directly under each production line step.</p>
                 </div>
                 <Button
                     id="add-route-step-top-btn"
-                    aria-label="Add Route Step"
+                    aria-label="Add Production Line Step"
                     onClick={handleAddRoute}
                     disabled={isVersionLocked}
                     className="inline-flex items-center gap-1.5 h-9 text-xs rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                    <Plus className="h-3.5 w-3.5" /> Add Route Step
+                    <Plus className="h-3.5 w-3.5" /> Add Production Line Step
                 </Button>
             </div>
 
@@ -611,11 +611,11 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                                 ? "bg-primary/10 text-primary border-primary/30 hover:bg-primary/20"
                                                 : "bg-muted text-muted-foreground border-border hover:bg-muted/80"
                                                 }`}
-                                            title={isAutoBaseQty ? "Auto-synced with Bottleneck Runtime Model" : "Click to enable Automatic Bottleneck Synchronization"}
+                                            title={isAutoBaseQty ? "Auto-synced with Expected Production Hours" : "Click to enable Automatic Expected Production Hours Synchronization"}
                                         >
                                             {isAutoBaseQty ? (
                                                 <>
-                                                    Auto (Bottleneck)
+                                                    Auto (Expected Production Hours)
                                                 </>
                                             ) : (
                                                 <>
@@ -675,11 +675,8 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                                 setHasUnsavedChanges(true);
                                             }
                                         }}
-                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all pr-12 disabled:opacity-60 disabled:bg-muted/30"
+                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:opacity-60 disabled:bg-muted/30"
                                     />
-                                    <span className="absolute right-3 top-2.5 text-xs font-semibold text-muted-foreground">
-                                        {unitShortcut}
-                                    </span>
                                 </div>
                             </div>
 
@@ -710,10 +707,10 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2">
                                         <Calculator className="h-4 w-4 text-primary" />
-                                        <span className="font-semibold text-foreground">Bottleneck Runtime Model &amp; Capacity</span>
+                                        <span className="font-semibold text-foreground">Expected Production Hours &amp; Capacity</span>
                                         {bottleneckCalc.bottleneckStepIndex >= 0 && (
                                             <span className="text-[11px] text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 font-medium">
-                                                Bottleneck: Step #{bottleneckCalc.bottleneckStepIndex + 1} ({bottleneckCalc.stepCapacities[bottleneckCalc.bottleneckStepIndex]?.operationName})
+                                                Expected Production Hours: Step #{bottleneckCalc.bottleneckStepIndex + 1} ({bottleneckCalc.stepCapacities[bottleneckCalc.bottleneckStepIndex]?.operationName})
                                             </span>
                                         )}
                                     </div>
@@ -797,7 +794,7 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                 {/* Calculation Verification Matrix Cards */}
                                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1 text-xs">
                                     <div className="p-2.5 rounded-lg border bg-muted/10 border-border/60">
-                                        <span className="text-[10px] text-muted-foreground uppercase font-bold block">1. Bottleneck Rate</span>
+                                        <span className="text-[10px] text-muted-foreground uppercase font-bold block">1. Expected Production Rate</span>
                                         <span className="font-mono text-xs font-semibold text-primary block mt-0.5">
                                             {bottleneckCalc.bottleneckRate.toFixed(4)} {unitShortcut}/hr
                                         </span>
@@ -843,12 +840,12 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                 <div className="flex flex-col items-center justify-center p-12 rounded-xl border border-dashed bg-muted/5 border-muted text-center space-y-2">
                     <Layers className="h-10 w-10 text-muted-foreground opacity-40 mb-1" />
                     <h4 className="text-sm font-medium text-foreground">
-                        {isVersionLocked ? "No route steps configured for this version" : "No route steps added yet"}
+                        {isVersionLocked ? "No production line steps configured for this version" : "No production line steps added yet"}
                     </h4>
                     <p className="text-xs text-muted-foreground max-w-sm">
                         {isVersionLocked
-                            ? "This version is locked in read-only mode. Workstation routings and BOM components cannot be modified."
-                            : "Route steps outline the physical workstations and operations required to produce this version."}
+                            ? "This version is locked in read-only mode. Production line steps and BOM components cannot be modified."
+                            : "Production line steps outline the physical workstations and operations required to produce this version."}
                     </p>
                     {!isVersionLocked && (
                         <Button id="create-first-step-btn" aria-label="Create First Step" onClick={handleAddRoute} variant="outline" size="sm" className="mt-3 text-xs cursor-pointer">
@@ -871,7 +868,7 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                         <div className="flex items-center justify-center h-6 w-6 rounded-full bg-primary/10 text-primary font-bold text-xs">
                                             {stepNum}
                                         </div>
-                                        <h4 className="text-sm font-semibold">Route Step #{stepNum}</h4>
+                                        <h4 className="text-sm font-semibold">Production Line Step #{stepNum}</h4>
                                         {(() => {
                                             const stepCap = bottleneckCalc.stepCapacities.find(s => s.stepIndex === index);
                                             if (stepCap?.isCapped) {

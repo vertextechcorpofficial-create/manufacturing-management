@@ -16,13 +16,15 @@ import {
     ClipboardCheck,
     ChevronLeft,
     ChevronRight,
+    ChevronDown,
+    CornerDownRight,
     AlertCircle,
-    CheckCircle2,
     RotateCcw,
     Pencil,
     X,
     ChevronsUpDown,
-    Check
+    Check,
+    Star
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -46,6 +48,7 @@ import {
 } from "./components/ui/local-command";
 import {
     fetchFinishedGoodsProducts,
+    fetchPrimaryVersionsMap,
     fetchBrands,
     fetchCategories,
     fetchUnits,
@@ -60,6 +63,7 @@ import {
     registerProduct,
     updateProduct,
     INITIAL_REGISTER_FORM,
+    type PrimaryVersionSummary,
     type RegisterFormState,
     type RegisterFormField,
     type RegisterFormErrors
@@ -90,6 +94,7 @@ export default function FinishedGoodsRegistrationModule() {
     const requestedProductId = searchParams.get("productId");
 
     const [products, setProducts] = useState<Product[]>([]);
+    const [primaryVersionsMap, setPrimaryVersionsMap] = useState<Record<string, PrimaryVersionSummary>>({});
     const [brands, setBrands] = useState<Brand[]>([]);
     const [categories, setCategories] = useState<Category[]>([]);
     const [units, setUnits] = useState<Unit[]>([]);
@@ -110,6 +115,7 @@ export default function FinishedGoodsRegistrationModule() {
     const [categoryOpen, setCategoryOpen] = useState(false);
     const [brandOpen, setBrandOpen] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
+    const [collapsedFamilies, setCollapsedFamilies] = useState<Record<string, boolean>>({});
 
     // Edit Modal states
     const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -126,8 +132,9 @@ export default function FinishedGoodsRegistrationModule() {
         setLoading(true);
         setLoadError(null);
         try {
-            const [prodList, brandList, catList, unitList, classList, segList, secList] = await Promise.all([
+            const [prodList, primaryMap, brandList, catList, unitList, classList, segList, secList] = await Promise.all([
                 fetchFinishedGoodsProducts(),
+                fetchPrimaryVersionsMap(),
                 fetchBrands(),
                 fetchCategories(),
                 fetchUnits(),
@@ -136,6 +143,7 @@ export default function FinishedGoodsRegistrationModule() {
                 fetchSections()
             ]);
             setProducts(prodList);
+            setPrimaryVersionsMap(primaryMap);
             setBrands(brandList);
             setCategories(catList);
             setUnits(unitList);
@@ -233,12 +241,38 @@ export default function FinishedGoodsRegistrationModule() {
         });
     }, [products, searchQuery, statusFilter, categoryFilter, brandFilter]);
 
-    const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
+    const productFamilies = useMemo(() => {
+        const filteredIds = new Set(filteredProducts.map(p => p.id));
+        const childrenByParent = new Map<string, Product[]>();
+        const roots: Product[] = [];
+
+        for (const p of filteredProducts) {
+            const parentKey = p.parent_id ? String(p.parent_id) : null;
+            if (parentKey && filteredIds.has(parentKey)) {
+                const list = childrenByParent.get(parentKey) || [];
+                list.push(p);
+                childrenByParent.set(parentKey, list);
+            } else {
+                roots.push(p);
+            }
+        }
+
+        return roots.map(root => ({
+            parent: root,
+            children: childrenByParent.get(root.id) || []
+        }));
+    }, [filteredProducts]);
+
+    const totalPages = Math.max(1, Math.ceil(productFamilies.length / PAGE_SIZE));
     const safePage = Math.min(currentPage, totalPages);
-    const paginatedProducts = useMemo(() => {
+    const paginatedFamilies = useMemo(() => {
         const start = (safePage - 1) * PAGE_SIZE;
-        return filteredProducts.slice(start, start + PAGE_SIZE);
-    }, [filteredProducts, safePage]);
+        return productFamilies.slice(start, start + PAGE_SIZE);
+    }, [productFamilies, safePage]);
+
+    const toggleFamily = (parentId: string) => {
+        setCollapsedFamilies(prev => ({ ...prev, [parentId]: !prev[parentId] }));
+    };
 
     const handleDetailChange = (field: keyof Product, value: unknown) => {
         setEditedDetails(prev => ({ ...prev, [field]: value }));
@@ -301,7 +335,9 @@ export default function FinishedGoodsRegistrationModule() {
                 unit_of_measurement: unitId,
                 unit_of_measurement_count: editedDetails.unit_of_measurement_count !== undefined ? Number(editedDetails.unit_of_measurement_count) : undefined,
                 price_per_unit: Number(editedDetails.targetSellingPrice ?? 0),
-                density_factor: Number(editedDetails.densityFactor ?? 1),
+                density_factor: editedDetails.densityFactor !== undefined && editedDetails.densityFactor !== null
+                    ? Number(editedDetails.densityFactor)
+                    : null,
                 product_brand: editedDetails.product_brand ?? null,
                 product_category: editedDetails.product_category ?? null,
                 product_class: editedDetails.product_class ?? null,
@@ -344,7 +380,7 @@ export default function FinishedGoodsRegistrationModule() {
                 unit_of_measurement_count: Number(registerForm.uomCount || 0),
                 price_per_unit: Number(registerForm.targetSellingPrice || 0),
                 cost_per_unit: Number(registerForm.costPerUnit || 0),
-                density_factor: Number(registerForm.densityFactor || 1),
+                density_factor: registerForm.densityFactor ? Number(registerForm.densityFactor) : null,
                 product_brand: registerForm.brandId ? Number(registerForm.brandId) : null,
                 product_category: registerForm.categoryId ? Number(registerForm.categoryId) : null,
                 product_class: registerForm.classId ? Number(registerForm.classId) : null,
@@ -684,7 +720,7 @@ export default function FinishedGoodsRegistrationModule() {
                     </div>
 
                     <div className="text-xs text-muted-foreground tabular-nums">
-                        {filteredProducts.length} finished good{filteredProducts.length === 1 ? "" : "s"}
+                        {productFamilies.length} famil{productFamilies.length === 1 ? "y" : "ies"} • {filteredProducts.length} finished good{filteredProducts.length === 1 ? "" : "s"}
                     </div>
                 </div>
 
@@ -694,7 +730,7 @@ export default function FinishedGoodsRegistrationModule() {
                             <div key={i} className="h-12 rounded-lg bg-muted/50 animate-pulse" />
                         ))}
                     </div>
-                ) : paginatedProducts.length === 0 ? (
+                ) : paginatedFamilies.length === 0 ? (
                     <motion.div
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -712,89 +748,193 @@ export default function FinishedGoodsRegistrationModule() {
                             <thead>
                                 <tr className="border-b bg-muted/30 text-muted-foreground font-semibold">
                                     <th className="px-4 py-3">SKU</th>
-                                    <th className="px-4 py-3">Product Name</th>
+                                    <th className="px-4 py-3">Product Name / Family</th>
                                     <th className="px-4 py-3">Brand / Category</th>
                                     <th className="px-4 py-3">Base UOM</th>
                                     <th className="px-4 py-3 text-right">Target Price</th>
                                     <th className="px-4 py-3">Status</th>
-                                    <th className="px-4 py-3">Specs</th>
+                                    <th className="px-4 py-3">Primary Version</th>
                                     <th className="px-4 py-3 text-right">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y">
-                                {paginatedProducts.map((prod, idx) => {
-                                    const bName = prod.product_brand ? brandMap.get(prod.product_brand) : null;
-                                    const cName = prod.product_category ? categoryMap.get(prod.product_category) : null;
+                                {paginatedFamilies.map(({ parent, children }, fIdx) => {
+                                    const isCollapsed = Boolean(collapsedFamilies[parent.id]);
+                                    const parentBrand = parent.product_brand ? brandMap.get(parent.product_brand) : null;
+                                    const parentCat = parent.product_category ? categoryMap.get(parent.product_category) : null;
+
                                     return (
-                                        <motion.tr
-                                            key={prod.id}
-                                            initial={{ opacity: 0, y: -5 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            transition={{ delay: Math.min(idx * 0.025, 0.2) }}
-                                            onClick={() => openEditModal(prod)}
-                                            className="hover:bg-muted/30 transition cursor-pointer"
-                                        >
-                                            <td className="px-4 py-3 font-semibold font-mono whitespace-nowrap">
-                                                {prod.sku}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <div className="font-semibold text-foreground">{prod.title}</div>
-                                                {prod.barcode && (
-                                                    <div className="text-[11px] text-muted-foreground">Barcode: {prod.barcode}</div>
-                                                )}
-                                            </td>
-                                            <td className="px-4 py-3 text-muted-foreground">
-                                                <div>{bName || "-"}</div>
-                                                <div className="text-[11px] opacity-80">{cName || "-"}</div>
-                                            </td>
-                                            <td className="px-4 py-3 whitespace-nowrap">
-                                                <span className="rounded border bg-background px-2 py-0.5 font-medium">
-                                                    {prod.baseUom || "-"}
-                                                </span>
-                                            </td>
-                                            <td className="px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap">
-                                                {formatCurrency(prod.targetSellingPrice)}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                                                    prod.status === "Active"
-                                                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                                        : "border-border bg-muted text-muted-foreground"
-                                                }`}>
-                                                    {prod.status}
-                                                </span>
-                                            </td>
-                                            <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                                <div className="flex items-center gap-1.5">
-                                                    <Link
-                                                        href={`/mm/inventory-warehousing/finished-goods-bom?productId=${encodeURIComponent(prod.id)}`}
-                                                        className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted transition"
-                                                        title="Open BOM & Routes"
+                                        <React.Fragment key={parent.id}>
+                                            <motion.tr
+                                                initial={{ opacity: 0, y: -5 }}
+                                                animate={{ opacity: 1, y: 0 }}
+                                                transition={{ delay: Math.min(fIdx * 0.025, 0.2) }}
+                                                onClick={() => openEditModal(parent)}
+                                                className="hover:bg-muted/30 transition cursor-pointer"
+                                            >
+                                                <td className="px-4 py-3 font-semibold font-mono whitespace-nowrap">
+                                                    <div className="flex items-center gap-1.5">
+                                                        {children.length > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    toggleFamily(parent.id);
+                                                                }}
+                                                                className="inline-flex h-5 w-5 items-center justify-center rounded border bg-background hover:bg-muted text-muted-foreground cursor-pointer shrink-0"
+                                                                title={isCollapsed ? "Expand variants" : "Collapse variants"}
+                                                            >
+                                                                {isCollapsed ? (
+                                                                    <ChevronRight className="h-3.5 w-3.5" />
+                                                                ) : (
+                                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                                )}
+                                                            </button>
+                                                        ) : (
+                                                            <span className="w-5 shrink-0" />
+                                                        )}
+                                                        <span>{parent.sku}</span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="font-semibold text-foreground">{parent.title}</span>
+                                                        {children.length > 0 && (
+                                                            <span className="rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                                                                {children.length} variant{children.length === 1 ? "" : "s"}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {parent.barcode && (
+                                                        <div className="text-[11px] text-muted-foreground">Barcode: {parent.barcode}</div>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3 text-muted-foreground">
+                                                    <div>{parentBrand || "-"}</div>
+                                                    <div className="text-[11px] opacity-80">{parentCat || "-"}</div>
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap">
+                                                    <span className="rounded border bg-background px-2 py-0.5 font-medium">
+                                                        {parent.baseUom || "-"}
+                                                    </span>
+                                                </td>
+                                                <td className="px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                                                    {formatCurrency(parent.targetSellingPrice)}
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                                        parent.status === "Active"
+                                                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                                            : "border-border bg-muted text-muted-foreground"
+                                                    }`}>
+                                                        {parent.status}
+                                                    </span>
+                                                </td>
+                                                <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                                    {primaryVersionsMap[parent.id] ? (
+                                                        <Link
+                                                            href={`/mm/inventory-warehousing/finished-goods-summary?productId=${encodeURIComponent(parent.id)}&versionId=${primaryVersionsMap[parent.id].version_id}`}
+                                                            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
+                                                            title="Open Primary Version in Summary"
+                                                        >
+                                                            <Star className="h-3 w-3 fill-emerald-500 shrink-0" />
+                                                            {primaryVersionsMap[parent.id].version_name}
+                                                        </Link>
+                                                    ) : (
+                                                        <span className="text-muted-foreground">-</span>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3 text-right">
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            openEditModal(parent);
+                                                        }}
+                                                        className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted transition cursor-pointer"
                                                     >
-                                                        <GitFork className="h-3 w-3" /> BOM
-                                                    </Link>
-                                                    <Link
-                                                        href={`/mm/inventory-warehousing/finished-goods-summary?productId=${encodeURIComponent(prod.id)}`}
-                                                        className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted transition"
-                                                        title="Open Summary & Submission"
+                                                        <Pencil className="h-3 w-3" /> Edit
+                                                    </button>
+                                                </td>
+                                            </motion.tr>
+
+                                            {!isCollapsed && children.map((child) => {
+                                                const childBrand = child.product_brand ? brandMap.get(child.product_brand) : null;
+                                                const childCat = child.product_category ? categoryMap.get(child.product_category) : null;
+                                                return (
+                                                    <tr
+                                                        key={child.id}
+                                                        onClick={() => openEditModal(child)}
+                                                        className="bg-muted/20 hover:bg-muted/40 transition cursor-pointer"
                                                     >
-                                                        <ClipboardCheck className="h-3 w-3" /> Summary
-                                                    </Link>
-                                                </div>
-                                            </td>
-                                            <td className="px-4 py-3 text-right">
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        openEditModal(prod);
-                                                    }}
-                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted transition cursor-pointer"
-                                                >
-                                                    <Pencil className="h-3 w-3" /> Edit
-                                                </button>
-                                            </td>
-                                        </motion.tr>
+                                                        <td className="px-4 py-2.5 font-mono whitespace-nowrap">
+                                                            <div className="flex items-center gap-1.5 pl-6 text-muted-foreground">
+                                                                <CornerDownRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                                                                <span className="font-medium text-foreground">{child.sku}</span>
+                                                            </div>
+                                                        </td>
+                                                        <td className="px-4 py-2.5">
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <span className="font-medium text-foreground">{child.title}</span>
+                                                                <span className="rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                                                    Variant
+                                                                </span>
+                                                            </div>
+                                                            {child.barcode && (
+                                                                <div className="text-[11px] text-muted-foreground">Barcode: {child.barcode}</div>
+                                                            )}
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-muted-foreground">
+                                                            <div>{childBrand || "-"}</div>
+                                                            <div className="text-[11px] opacity-80">{childCat || "-"}</div>
+                                                        </td>
+                                                        <td className="px-4 py-2.5 whitespace-nowrap">
+                                                            <span className="rounded border bg-background px-2 py-0.5 font-medium">
+                                                                {child.baseUom || "-"}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap">
+                                                            {formatCurrency(child.targetSellingPrice)}
+                                                        </td>
+                                                        <td className="px-4 py-2.5">
+                                                            <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                                                child.status === "Active"
+                                                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                                                    : "border-border bg-muted text-muted-foreground"
+                                                            }`}>
+                                                                {child.status}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-4 py-2.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                                            {primaryVersionsMap[child.id] ? (
+                                                                <Link
+                                                                    href={`/mm/inventory-warehousing/finished-goods-summary?productId=${encodeURIComponent(child.id)}&versionId=${primaryVersionsMap[child.id].version_id}`}
+                                                                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
+                                                                    title="Open Primary Version in Summary"
+                                                                >
+                                                                    <Star className="h-3 w-3 fill-emerald-500 shrink-0" />
+                                                                    {primaryVersionsMap[child.id].version_name}
+                                                                </Link>
+                                                            ) : (
+                                                                <span className="text-muted-foreground">-</span>
+                                                            )}
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-right">
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    openEditModal(child);
+                                                                }}
+                                                                className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted transition cursor-pointer"
+                                                            >
+                                                                <Pencil className="h-3 w-3" /> Edit
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </React.Fragment>
                                     );
                                 })}
                             </tbody>
@@ -843,7 +983,7 @@ export default function FinishedGoodsRegistrationModule() {
                             initial={{ opacity: 0, scale: 0.97, y: 10 }}
                             animate={{ opacity: 1, scale: 1, y: 0 }}
                             exit={{ opacity: 0, scale: 0.97, y: 10 }}
-                            className="w-full max-w-5xl rounded-xl border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+                            className="w-[96vw] max-w-7xl rounded-xl border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
                         >
                             {/* Modal Header */}
                             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b shrink-0">
@@ -918,12 +1058,8 @@ export default function FinishedGoodsRegistrationModule() {
                             {/* Modal Footer */}
                             <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t bg-muted/20 shrink-0">
                                 <div>
-                                    {hasChanges ? (
+                                    {hasChanges && (
                                         <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
-                                    ) : (
-                                        <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
-                                            <CheckCircle2 className="h-3.5 w-3.5" /> Up to date
-                                        </span>
                                     )}
                                 </div>
                                 <div className="flex items-center gap-2">

@@ -493,11 +493,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1">
-                                    <label className="text-[11px] font-bold text-muted-foreground uppercase">Density (KG/L) <span className="text-red-500">*</span></label>
+                                    <label className="text-[11px] font-bold text-muted-foreground uppercase">Density (KG/L)</label>
                                     <input 
                                         type="number" 
                                         step="0.001"
-                                        required
                                         value={editedDetails.densityFactor !== undefined ? editedDetails.densityFactor : ""}
                                         onChange={e => handleDetailChange("densityFactor", e.target.value === "" ? undefined : Number(e.target.value))}
                                         aria-invalid={!!fieldError("densityFactor")}
@@ -622,7 +621,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                         <div className="space-y-3">
                             <div className="grid grid-cols-2 gap-3 items-center">
                                 <div className="space-y-1">
-                                    <label className="text-[11px] font-bold text-muted-foreground uppercase">Product Master Status</label>
+                                    <label className="text-[11px] font-bold text-muted-foreground uppercase">Status</label>
                                     <select
                                         value={currentMasterStatus}
                                         onChange={e => {

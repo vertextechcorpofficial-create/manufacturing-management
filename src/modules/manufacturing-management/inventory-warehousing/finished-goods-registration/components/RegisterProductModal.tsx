@@ -110,7 +110,6 @@ export function RegisterProductModal({
     handleRegisterProduct,
     savingBOM,
     products,
-    suppliers,
     brandOptions,
     categoryOptions,
     parentOptions,
@@ -229,7 +228,7 @@ export function RegisterProductModal({
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.96, y: -8 }}
                         transition={{ duration: 0.14, ease: "easeOut" }}
-                        className="bg-card border border-border/80 rounded-2xl shadow-2xl w-[95vw] max-w-5xl xl:max-w-6xl max-h-[92vh] overflow-hidden flex flex-col"
+                        className="bg-card border border-border/80 rounded-2xl shadow-2xl w-[96vw] max-w-6xl xl:max-w-7xl max-h-[92vh] overflow-hidden flex flex-col"
                     >
                 {/* Header */}
                 <div className="flex flex-col gap-4 px-6 md:px-8 py-5 border-b shrink-0 bg-muted/20">
@@ -542,7 +541,7 @@ export function RegisterProductModal({
                             </div>
                             <div>
                                 <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">
-                                    {registrationType === "child" ? "Pack Multiplier (UOM Count) *" : "Pack Multiplier *"}
+                                    UOM Count <span className="text-red-500">*</span>
                                 </label>
                                 <input
                                     id="register-uomCount"
@@ -580,7 +579,7 @@ export function RegisterProductModal({
                                 {registerErrorMessage("uomCount")}
                             </div>
                             <div>
-                                <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">Density factor <span className="text-red-500">*</span></label>
+                                <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">Density factor (Optional)</label>
                                 <input
                                     id="register-densityFactor"
                                     type="number"
@@ -773,10 +772,10 @@ export function RegisterProductModal({
                         </div>
                     </div>
 
-                    {/* Group 3: Financials & Suppliers */}
+                    {/* Group 3: Financials */}
                     <div className="bg-muted/10 border border-border/40 rounded-xl p-5 space-y-4">
                         <h4 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                            <Briefcase className="h-4 w-4" /> 3. Financials &amp; Suppliers
+                            <Briefcase className="h-4 w-4" /> 3. Financials
                         </h4>
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                             <div>
@@ -790,73 +789,18 @@ export function RegisterProductModal({
                                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all"
                                 />
                             </div>
-                            <div>
-                                <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">Cost Per Unit (₱)</label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    placeholder="e.g. 110.00"
-                                    value={registerForm.costPerUnit}
-                                    onChange={e => setRegisterForm(prev => ({ ...prev, costPerUnit: e.target.value }))}
-                                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all"
-                                />
-                            </div>
-                            <div className="md:col-span-3 space-y-2">
-                                <label className="text-[11px] font-bold text-muted-foreground uppercase block">Suppliers (Select multiple)</label>
-                                <div className="flex flex-wrap gap-1.5 mb-1.5 min-h-[36px] p-2.5 bg-background border border-dashed rounded-xl">
-                                    {registerForm.supplierIds.map(supId => {
-                                        const name = suppliers.find(s => String(s.id) === String(supId))?.supplier_name || `Supplier #${supId}`;
-                                        return (
-                                            <span key={supId} className="bg-primary/10 text-primary border border-primary/20 rounded-full pl-3 pr-1.5 py-1 text-xs inline-flex items-center gap-1.5 font-semibold transition-all hover:bg-primary/15">
-                                                {name}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setRegisterForm(prev => ({
-                                                        ...prev,
-                                                        supplierIds: prev.supplierIds.filter(id => id !== supId)
-                                                    }))}
-                                                    className="text-primary hover:text-red-500 font-bold w-4 h-4 rounded-full flex items-center justify-center hover:bg-muted transition-colors cursor-pointer"
-                                                >
-                                                    &times;
-                                                </button>
-                                            </span>
-                                        );
-                                    })}
-                                    {registerForm.supplierIds.length === 0 && (
-                                        <span className="text-xs text-muted-foreground/60 italic self-center">No suppliers mapped to this product yet</span>
-                                    )}
-                                </div>
-                                <CreatableSelect
-                                    options={suppliers
-                                        .filter(s => !registerForm.supplierIds.includes(String(s.id)))
-                                        .map(s => ({
-                                            value: String(s.id),
-                                            label: s.supplier_name,
-                                        }))}
-                                    value=""
-                                    onValueChange={(val) => {
-                                        if (!registerForm.supplierIds.includes(val)) {
-                                            setRegisterForm(prev => ({
-                                                ...prev,
-                                                supplierIds: [...prev.supplierIds, val]
-                                            }));
-                                        }
-                                    }}
-                                    placeholder="Choose Supplier to Add..."
-                                />
-                            </div>
                         </div>
                     </div>
 
-                    {/* Group 4: BOM Specification & Version */}
+                    {/* Group 4: BOM Specification */}
                     <div className="bg-muted/10 border border-border/40 rounded-xl p-5 space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/40">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div>
                                 <h4 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                                    <Layers className="h-4 w-4" /> 4. BOM Specification &amp; Version
+                                    <Layers className="h-4 w-4" /> 4. BOM Specification
                                 </h4>
                                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                                    Enable to configure recipe bill of materials, workstation routes, and labor standards.
+                                    Enable if this finished good uses a BOM recipe, workstation routes, and labor standards.
                                 </p>
                             </div>
                             <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -879,27 +823,7 @@ export function RegisterProductModal({
                             </label>
                         </div>
 
-                        {registerForm.hasBom !== false ? (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="md:col-span-2">
-                                    <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">
-                                        Initial Version Name <span className="text-red-500">*</span>
-                                    </label>
-                                    <input
-                                        id="register-versionName"
-                                        type="text"
-                                        required
-                                        placeholder="e.g. FG-SOYA-2L - v1.0"
-                                        value={registerForm.versionName}
-                                        onChange={e => updateRegisterField("versionName", e.target.value)}
-                                        aria-invalid={!!registerError("versionName")}
-                                        aria-describedby={registerError("versionName") ? "register-versionName-error" : undefined}
-                                        className={registerInputClass("versionName")}
-                                    />
-                                    {registerErrorMessage("versionName")}
-                                </div>
-                            </div>
-                        ) : (
+                        {registerForm.hasBom === false && (
                             <div className="p-3.5 rounded-xl bg-muted/40 border border-dashed border-border/60 text-xs text-muted-foreground flex items-center gap-2">
                                 <Layers className="h-4 w-4 text-muted-foreground/60 shrink-0" />
                                 <span>This finished good will be registered directly without a BOM version or workstation routing.</span>

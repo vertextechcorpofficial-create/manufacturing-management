@@ -56,7 +56,7 @@ export const INITIAL_REGISTER_FORM: RegisterFormState = {
     baseUom: "",
     targetSellingPrice: "",
     barcode: "",
-    densityFactor: "1.0",
+    densityFactor: "",
     expectedYield: "100",
     versionName: "v1.0",
     brandId: "",
@@ -195,6 +195,18 @@ export async function fetchFinishedGoodsProducts(search?: string): Promise<Produ
                 has_bom: p.has_bom !== undefined && p.has_bom !== null ? Boolean(p.has_bom) : Boolean(p.has_versions)
             };
         });
+}
+
+export interface PrimaryVersionSummary {
+    version_id: number;
+    version_name: string;
+    is_primary: boolean;
+}
+
+export async function fetchPrimaryVersionsMap(): Promise<Record<string, PrimaryVersionSummary>> {
+    const res = await fetch(`${API_BASE}/primary-versions`, { cache: "no-store" });
+    if (!res.ok) throw await parseError(res, "Failed to load primary versions.");
+    return res.json();
 }
 
 export async function fetchBrands(): Promise<Brand[]> {

@@ -40,6 +40,7 @@ export async function fetchCatalogAndFinishedGoods(): Promise<{
         sku: p.product_code || `SKU-${p.product_id}`,
         title: p.product_name,
         description: p.short_description || p.description || "",
+        identityKey: p.description || null,
         barcode: p.barcode || "",
         baseUom: p.unit_of_measurement?.unit_shortcut || p.unit_of_measurement?.unit_name || "PCS",
         expectedYieldPercent: 100,
@@ -82,16 +83,39 @@ export async function fetchApprovedVersionDetails(productId: number, versionId: 
 
 export async function initiateDraft(payload: {
     productId: number;
+    mode?: "blank" | "duplicate";
     sourceVersionId?: number | null;
+    sourceDraftId?: number | null;
+    versionName?: string;
     baseQuantity?: number;
     expectedYieldPercentage?: number;
-}): Promise<Record<string, unknown>> {
+}): Promise<{ draftId?: number; versionName?: string; draft?: Record<string, unknown> }> {
     const res = await fetch(`${API_BASE}/versions/drafts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
     });
-    if (!res.ok) throw await parseError(res, "Failed to start draft.");
+    if (!res.ok) throw await parseError(res, "Failed to create version draft.");
+    return res.json();
+}
+
+export async function setPrimaryVersion(productId: number, versionId: number): Promise<{ success: boolean }> {
+    const res = await fetch(`${API_BASE}/versions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_primary", productId, versionId })
+    });
+    if (!res.ok) throw await parseError(res, "Failed to set primary version.");
+    return res.json();
+}
+
+export async function archiveVersion(productId: number, versionId: number): Promise<{ success: boolean }> {
+    const res = await fetch(`${API_BASE}/versions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "archive", productId, versionId })
+    });
+    if (!res.ok) throw await parseError(res, "Failed to archive version.");
     return res.json();
 }
 

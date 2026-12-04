@@ -13,8 +13,8 @@ import { cookies } from "next/headers";
 import FinishedGoodsBomModule from "@/modules/manufacturing-management/inventory-warehousing/finished-goods-bom/FinishedGoodsBomModule";
 
 export const metadata = {
-    title: "BOM & Routes",
-    description: "Finished Goods Bill of Materials and Workstation Routings",
+    title: "BOM & Production Line",
+    description: "Finished Goods Bill of Materials and Production Line",
 };
 
 export const runtime = "nodejs";
@@ -76,7 +76,7 @@ export default async function FinishedGoodsBomPage() {
                                 <BreadcrumbSeparator className="hidden md:block shrink-0" />
                                 <BreadcrumbItem className="min-w-0 overflow-hidden">
                                     <BreadcrumbPage className="truncate max-w-[56vw] sm:max-w-[60vw] md:max-w-none">
-                                        BOM &amp; Routes
+                                        BOM &amp; Production Line
                                     </BreadcrumbPage>
                                 </BreadcrumbItem>
                             </BreadcrumbList>

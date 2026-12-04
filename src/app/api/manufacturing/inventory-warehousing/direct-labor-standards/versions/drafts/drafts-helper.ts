@@ -32,7 +32,20 @@ export async function ensureDraftSectionReadinessSchema(): Promise<void> {
         { field: "overhead_status", type: "string", defaultVal: "Pending", maxLen: 20 },
         { field: "overhead_updated_by", type: "integer", defaultVal: null },
         { field: "overhead_updated_at", type: "timestamp", defaultVal: null },
-        { field: "overhead_na_reason", type: "string", defaultVal: null, maxLen: 255 }
+        { field: "overhead_na_reason", type: "string", defaultVal: null, maxLen: 255 },
+        { field: "source_draft_id", type: "integer", defaultVal: null },
+        { field: "copied_from_name", type: "string", defaultVal: null, maxLen: 150 }
+    ];
+    const prodVersionFieldsToEnsure = [
+        { field: "source_version_id", type: "integer", defaultVal: null },
+        { field: "copied_from_name", type: "string", defaultVal: null, maxLen: 150 },
+        { field: "labor_status", type: "string", defaultVal: null, maxLen: 20 },
+        { field: "labor_na_reason", type: "string", defaultVal: null, maxLen: 255 },
+        { field: "overhead_status", type: "string", defaultVal: null, maxLen: 20 },
+        { field: "overhead_na_reason", type: "string", defaultVal: null, maxLen: 255 },
+        { field: "is_deleted", type: "integer", defaultVal: 0 },
+        { field: "deleted_by", type: "integer", defaultVal: null },
+        { field: "deleted_at", type: "timestamp", defaultVal: null }
     ];
     try {
         for (const f of fieldsToEnsure) {
@@ -42,6 +55,28 @@ export async function ensureDraftSectionReadinessSchema(): Promise<void> {
             );
             if (checkRes.status === 404) {
                 await fetch(`${DIRECTUS_URL}/fields/product_manufacturing_version_draft`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        field: f.field,
+                        type: f.type,
+                        meta: { hidden: false, readonly: false, width: "half" },
+                        schema: {
+                            default_value: f.defaultVal,
+                            is_nullable: f.defaultVal === null,
+                            ...(f.maxLen ? { max_length: f.maxLen } : {})
+                        }
+                    })
+                });
+            }
+        }
+        for (const f of prodVersionFieldsToEnsure) {
+            const checkRes = await fetch(
+                `${DIRECTUS_URL}/fields/product_manufacturing_version/${f.field}`,
+                { headers, cache: "no-store" }
+            );
+            if (checkRes.status === 404) {
+                await fetch(`${DIRECTUS_URL}/fields/product_manufacturing_version`, {
                     method: "POST",
                     headers,
                     body: JSON.stringify({
@@ -67,6 +102,8 @@ export interface VersionDraftHeader {
     draft_id: number;
     product_id: number;
     source_version_id?: number | null;
+    source_draft_id?: number | null;
+    copied_from_name?: string | null;
     applied_version_id?: number | null;
     version_name: string;
     base_quantity: number;
@@ -317,34 +354,17 @@ export async function getActiveDraftsForProduct(
     options?: { includeDeleted?: boolean }
 ): Promise<VersionDraftFull[]> {
     try {
-        const url = `${DIRECTUS_URL}/items/product_manufacturing_version_draft?filter[product_id][_eq]=${productId}&filter[status][_in]=Draft,Pending Approval,Revision Required&sort=-draft_id&limit=-1`;
+        const url = `${DIRECTUS_URL}/items/product_manufacturing_version_draft?filter[product_id][_eq]=${productId}&filter[status][_in]=Draft,Pending Approval,Revision Required,Rejected&sort=-draft_id&limit=-1`;
         const res = await fetch(url, { headers, cache: "no-store" });
         if (!res.ok) return [];
 
         const drafts = ((await res.json()).data || []) as VersionDraftHeader[];
         if (drafts.length === 0) return [];
 
-        // At most ONE active draft can exist for a product. Pick the latest one.
-        const latestDraft = drafts[0];
-        const full = await getDraftById(latestDraft.draft_id, options);
-
-        // If redundant duplicate drafts exist from legacy edit cycles, auto-cancel older drafts in background
-        if (drafts.length > 1) {
-            for (let i = 1; i < drafts.length; i++) {
-                if (drafts[i].status === "Draft") {
-                    fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${drafts[i].draft_id}`, {
-                        method: "PATCH",
-                        headers,
-                        body: JSON.stringify({
-                            status: "Cancelled",
-                            cancellation_reason: "Superseded by newer draft revision"
-                        })
-                    }).catch(() => { });
-                }
-            }
-        }
-
-        return full ? [full] : [];
+        const resolved = await Promise.all(
+            drafts.map((d) => getDraftById(d.draft_id, options))
+        );
+        return resolved.filter((item): item is VersionDraftFull => item !== null);
     } catch (err) {
         console.error("Error in getActiveDraftsForProduct:", err);
         return [];
@@ -425,9 +445,99 @@ export async function getNextRevisionName(productId: number, productCode?: strin
  * Create a new revision draft branching from a source production version (or scratch).
  * Validates cross-table version_name uniqueness and source ownership.
  */
+function parseMajorMinorFromName(name: string): { major: number; minor: number } | null {
+    const clean = (name || "").trim();
+    const semMatch = clean.match(/\bv(\d+)(?:\.(\d+))?\b/i);
+    if (semMatch) {
+        return {
+            major: parseInt(semMatch[1], 10) || 1,
+            minor: semMatch[2] !== undefined ? parseInt(semMatch[2], 10) : 0
+        };
+    }
+    const revMatch = clean.match(/\brev\s*(\d+)(?:\.(\d+))?\b/i);
+    if (revMatch) {
+        return {
+            major: parseInt(revMatch[1], 10) || 1,
+            minor: revMatch[2] !== undefined ? parseInt(revMatch[2], 10) : 0
+        };
+    }
+    return null;
+}
+
+export async function getNextSemanticVersionName(
+    productId: number,
+    mode: "blank" | "duplicate",
+    sourceVersionName?: string | null,
+    productCode?: string
+): Promise<string> {
+    let skuPrefix = (productCode || "").trim();
+    if (!skuPrefix) {
+        try {
+            const prodRes = await fetch(`${DIRECTUS_URL}/items/products/${productId}?fields=product_code`, { headers, cache: "no-store" });
+            if (prodRes.ok) {
+                const prodData = (await prodRes.json()).data;
+                if (prodData?.product_code) skuPrefix = String(prodData.product_code).trim();
+            }
+        } catch { }
+    }
+    if (!skuPrefix) skuPrefix = `FG-${productId}`;
+
+    const [prodVerRes, draftRes] = await Promise.all([
+        fetch(`${DIRECTUS_URL}/items/product_manufacturing_version?filter[product_id][_eq]=${productId}&fields=version_name&limit=-1`, { headers, cache: "no-store" }),
+        fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft?filter[product_id][_eq]=${productId}&fields=version_name&limit=-1`, { headers, cache: "no-store" })
+    ]);
+
+    const existingNames: string[] = [];
+    if (prodVerRes.ok) {
+        const list: { version_name?: string }[] = (await prodVerRes.json()).data || [];
+        list.forEach(item => { if (item.version_name) existingNames.push(item.version_name); });
+    }
+    if (draftRes.ok) {
+        const list: { version_name?: string }[] = (await draftRes.json()).data || [];
+        list.forEach(item => { if (item.version_name) existingNames.push(item.version_name); });
+    }
+
+    const existingLower = new Set(existingNames.map(n => n.trim().toLowerCase()));
+
+    if (mode === "duplicate" && sourceVersionName) {
+        const parsedSrc = parseMajorMinorFromName(sourceVersionName);
+        const targetMajor = parsedSrc ? parsedSrc.major : 1;
+        let maxMinor = parsedSrc ? parsedSrc.minor : 0;
+
+        for (const n of existingNames) {
+            const p = parseMajorMinorFromName(n);
+            if (p && p.major === targetMajor && p.minor > maxMinor) {
+                maxMinor = p.minor;
+            }
+        }
+        let nextMinor = maxMinor + 1;
+        let candidate = `${skuPrefix} - v${targetMajor}.${nextMinor}`;
+        while (existingLower.has(candidate.toLowerCase())) {
+            nextMinor += 1;
+            candidate = `${skuPrefix} - v${targetMajor}.${nextMinor}`;
+        }
+        return candidate;
+    }
+
+    let maxMajor = 0;
+    for (const n of existingNames) {
+        const p = parseMajorMinorFromName(n);
+        if (p && p.major > maxMajor) maxMajor = p.major;
+    }
+    let nextMajor = maxMajor + 1;
+    let candidate = `${skuPrefix} - v${nextMajor}.0`;
+    while (existingLower.has(candidate.toLowerCase())) {
+        nextMajor += 1;
+        candidate = `${skuPrefix} - v${nextMajor}.0`;
+    }
+    return candidate;
+}
+
 export async function createDraft(options: {
     productId: number;
     sourceVersionId?: number | null;
+    sourceDraftId?: number | null;
+    mode?: "blank" | "duplicate";
     versionName?: string;
     baseQuantity?: number;
     uomId?: number;
@@ -436,38 +546,15 @@ export async function createDraft(options: {
     isAutoBaseQty?: boolean | number | null;
     userId?: number | null;
 }): Promise<VersionDraftFull> {
-    const { productId, sourceVersionId, versionName, userId } = options;
+    const { productId, mode, versionName, userId } = options;
+    const isBlank = mode === "blank";
+    const sourceVersionId = isBlank ? null : (options.sourceVersionId || null);
+    const sourceDraftId = isBlank ? null : (options.sourceDraftId || null);
 
-    // 0. Idempotency Check: If an open editable draft already exists for this product, return it immediately
-    const existingDraftUrl = `${DIRECTUS_URL}/items/product_manufacturing_version_draft?filter[product_id][_eq]=${productId}&filter[status][_in]=Draft,Revision Required&sort=-draft_id&limit=1`;
-    const existingDraftRes = await fetch(existingDraftUrl, { headers, cache: "no-store" });
-    if (existingDraftRes.ok) {
-        const existingData = (await existingDraftRes.json()).data || [];
-        if (existingData.length > 0 && existingData[0].draft_id) {
-            const existingFullDraft = await getDraftById(Number(existingData[0].draft_id), { includeDeleted: false });
-            if (existingFullDraft) {
-                return existingFullDraft;
-            }
-        }
-    }
-
-    // Check if a draft is already pending approval
-    const pendingDraftUrl = `${DIRECTUS_URL}/items/product_manufacturing_version_draft?filter[product_id][_eq]=${productId}&filter[status][_eq]=Pending Approval&sort=-draft_id&limit=1`;
-    const pendingDraftRes = await fetch(pendingDraftUrl, { headers, cache: "no-store" });
-    if (pendingDraftRes.ok) {
-        const pendingData = (await pendingDraftRes.json()).data || [];
-        if (pendingData.length > 0 && pendingData[0].draft_id) {
-            throw new Error(`A revision draft (${pendingData[0].version_name}) is already pending QA approval for this product.`);
-        }
-    }
-
-    let cleanVersionName = (versionName || "").trim();
-    if (!cleanVersionName) {
-        cleanVersionName = await getNextRevisionName(productId);
-    }
-
-    // 1. Source Version Validation (Ownership Verification)
+    // 1. Source Version or Source Draft Validation (Ownership Verification)
     let sourceVer: Record<string, unknown> | null = null;
+    let sourceDraftFull: VersionDraftFull | null = null;
+
     if (sourceVersionId) {
         const sourceVerRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version/${sourceVersionId}`, { headers, cache: "no-store" });
         if (!sourceVerRes.ok) {
@@ -477,6 +564,26 @@ export async function createDraft(options: {
         if (Number(sourceVer?.product_id) !== Number(productId)) {
             throw new Error(`Source version #${sourceVersionId} does not belong to product #${productId}.`);
         }
+    } else if (sourceDraftId) {
+        sourceDraftFull = await getDraftById(sourceDraftId, { includeDeleted: false });
+        if (!sourceDraftFull) {
+            throw new Error(`Source draft #${sourceDraftId} not found.`);
+        }
+        if (Number(sourceDraftFull.product_id) !== Number(productId)) {
+            throw new Error(`Source draft #${sourceDraftId} does not belong to product #${productId}.`);
+        }
+    }
+
+    let cleanVersionName = (versionName || "").trim();
+    if (!cleanVersionName) {
+        const sourceName = sourceVer?.version_name
+            ? String(sourceVer.version_name)
+            : sourceDraftFull?.version_name || null;
+        cleanVersionName = await getNextSemanticVersionName(
+            productId,
+            sourceVersionId || sourceDraftId ? "duplicate" : "blank",
+            sourceName
+        );
     }
 
     // 2. Cross-Table Uniqueness Check: Check against production table
@@ -498,22 +605,28 @@ export async function createDraft(options: {
     }
 
     // 4. Resolve baseline values
-    const baseQuantity = Number(options.baseQuantity ?? sourceVer?.base_quantity ?? 1);
-    const uomId = Number(options.uomId ?? sourceVer?.uom_id ?? 1);
-    const expectedYieldPercentage = Number(options.expectedYieldPercentage ?? sourceVer?.expected_yield_percentage ?? 100);
-    const customOverhead = Number(options.customOverhead ?? sourceVer?.custom_overhead ?? 0);
+    const baseQuantity = Number(options.baseQuantity ?? sourceVer?.base_quantity ?? sourceDraftFull?.base_quantity ?? 1);
+    const uomId = Number(options.uomId ?? sourceVer?.uom_id ?? sourceDraftFull?.uom_id ?? 1);
+    const expectedYieldPercentage = Number(options.expectedYieldPercentage ?? sourceVer?.expected_yield_percentage ?? sourceDraftFull?.expected_yield_percentage ?? 100);
+    const customOverhead = Number(options.customOverhead ?? sourceVer?.custom_overhead ?? sourceDraftFull?.custom_overhead ?? 0);
 
     // 5. Insert Draft Header Record
     await ensureIsAutoBaseQtyFieldSchema();
     await ensureDraftSectionReadinessSchema();
     const isAutoBaseQty = options.isAutoBaseQty !== undefined
         ? Boolean(options.isAutoBaseQty)
-        : Boolean(sourceVer?.is_auto_base_qty);
+        : Boolean(sourceVer?.is_auto_base_qty ?? sourceDraftFull?.is_auto_base_qty);
 
-    const isRevision = Boolean(sourceVersionId);
+    const clonedFromApproved = Boolean(sourceVersionId);
+    const copiedFromName = sourceVer?.version_name
+        ? String(sourceVer.version_name)
+        : (sourceDraftFull?.version_name ? String(sourceDraftFull.version_name) : null);
+
     const draftHeaderPayload = {
         product_id: productId,
-        source_version_id: sourceVersionId || null,
+        source_version_id: sourceVersionId || sourceDraftFull?.source_version_id || null,
+        source_draft_id: sourceDraftId || null,
+        copied_from_name: copiedFromName,
         version_name: cleanVersionName,
         base_quantity: baseQuantity,
         uom_id: uomId,
@@ -521,9 +634,9 @@ export async function createDraft(options: {
         custom_overhead: customOverhead,
         is_auto_base_qty: isAutoBaseQty ? 1 : 0,
         status: "Draft",
-        bom_status: "Pending",
-        labor_status: isRevision ? "Inherited" : "Pending",
-        overhead_status: isRevision ? "Inherited" : "Pending",
+        bom_status: clonedFromApproved ? "Inherited" : "Pending",
+        labor_status: clonedFromApproved ? "Inherited" : "Pending",
+        overhead_status: clonedFromApproved ? "Inherited" : "Pending",
         created_by: userId || null,
         created_at: nowUtcSql()
     };
@@ -542,16 +655,26 @@ export async function createDraft(options: {
     const createdDraft = (await createDraftRes.json()).data as VersionDraftHeader;
     const draftId = createdDraft.draft_id;
 
-    // 6. If branching from a source version, clone its historical specification baseline
+    // 6. If duplicating from a source version or source draft, clone routes/BOM, direct labor, and overheads
     const createdRoutes: Record<string, unknown>[] = [];
     const createdPositions: Record<string, unknown>[] = [];
     const createdOverheads: Record<string, unknown>[] = [];
 
-    if (sourceVersionId) {
-        const baseline = await getBOMDetailsForVersion(productId, sourceVersionId);
-        const routes = baseline.routes || [];
-        const laborPositions = baseline.version?.labor_positions || [];
-        const overheads = baseline.version?.overhead_items || [];
+    if (sourceVersionId || sourceDraftFull) {
+        let routes: unknown[] = [];
+        let laborPositions: Record<string, unknown>[] = [];
+        let overheads: unknown[] = [];
+
+        if (sourceVersionId) {
+            const baseline = await getBOMDetailsForVersion(productId, sourceVersionId);
+            routes = baseline.routes || [];
+            laborPositions = (baseline.version?.labor_positions || []) as unknown as Record<string, unknown>[];
+            overheads = baseline.version?.overhead_items || [];
+        } else if (sourceDraftFull) {
+            routes = sourceDraftFull.routes || [];
+            laborPositions = sourceDraftFull.labor_positions || [];
+            overheads = sourceDraftFull.overheads || [];
+        }
 
         // Pre-fetch operations and units for relational label & key mapping
         const [opsRes, unitsRes] = await Promise.all([
@@ -1405,10 +1528,11 @@ export async function submitDraftForApproval(
     const bomStatus = fullDraft.bom_status || "Pending";
     const laborStatus = fullDraft.labor_status || "Pending";
     const overheadStatus = fullDraft.overhead_status || "Pending";
+    const validBomStatuses = new Set(["Ready", "Inherited"]);
     const validOptionalStatuses = new Set(["Ready", "Inherited", "N/A"]);
 
     const incomplete: string[] = [];
-    if (bomStatus !== "Ready") incomplete.push(`BOM & Routes (${bomStatus})`);
+    if (!validBomStatuses.has(bomStatus)) incomplete.push(`BOM & Routes (${bomStatus})`);
     if (!validOptionalStatuses.has(laborStatus)) incomplete.push(`Direct Labor (${laborStatus})`);
     if (!validOptionalStatuses.has(overheadStatus)) incomplete.push(`Manufacturing Overhead (${overheadStatus})`);
 
@@ -1528,15 +1652,23 @@ export async function applyApprovedDraft(
             }
         }
 
-        // 6. INSERT new row in product_manufacturing_version
+        // 6. INSERT new row in product_manufacturing_version (preserving lineage + N/A status)
+        await ensureDraftSectionReadinessSchema();
         const newVerPayload = {
             product_id: draft.product_id,
+            source_version_id: draft.source_version_id || null,
+            copied_from_name: draft.copied_from_name || null,
             version_name: draft.version_name,
             base_quantity: draft.base_quantity,
             uom_id: draft.uom_id,
             expected_yield_percentage: draft.expected_yield_percentage,
             custom_overhead: draft.custom_overhead,
             is_auto_base_qty: draft.is_auto_base_qty ? 1 : 0,
+            labor_status: draft.labor_status || null,
+            labor_na_reason: draft.labor_na_reason || null,
+            overhead_status: draft.overhead_status || null,
+            overhead_na_reason: draft.overhead_na_reason || null,
+            is_deleted: 0,
             status: "Active",
             is_primary: 1,
             created_by: draft.created_by || userId || null,

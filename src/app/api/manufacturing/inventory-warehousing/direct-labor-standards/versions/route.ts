@@ -84,15 +84,25 @@ export async function GET(request: Request) {
         if (!res) throw new Error("Directus version request did not return a response");
         if (!res.ok) throw new Error(`Directus failed to fetch versions: ${res.status}`);
         const json = await res.json();
-        const rawData = json.data || [];
+        const rawData = (json.data || []).filter((v: Record<string, unknown>) => {
+            const st = String(v.status || "").toLowerCase();
+            const deleted = v.is_deleted === 1 || v.is_deleted === true || String(v.is_deleted) === "1";
+            return st !== "archived" && !deleted;
+        });
 
-        const versionsList = rawData.map((v: Record<string, unknown> & { version_id: number; version_name?: string; status?: string; is_primary?: boolean | number | string; is_auto_base_qty?: boolean | number | string; expected_yield_percentage?: number; base_quantity?: number; uom_id?: number | null; valid_from?: string | null; valid_to?: string | null; rejection_reason?: string | null; approval_remarks?: string | null; created_at?: string | null; updated_at?: string | null; created_by?: number | string | null; approved_by?: number | string | null; approved_at?: string | null }) => {
+        const versionsList = rawData.map((v: Record<string, unknown> & { version_id: number; version_name?: string; status?: string; is_primary?: boolean | number | string; is_auto_base_qty?: boolean | number | string; expected_yield_percentage?: number; base_quantity?: number; uom_id?: number | null; valid_from?: string | null; valid_to?: string | null; rejection_reason?: string | null; approval_remarks?: string | null; created_at?: string | null; updated_at?: string | null; created_by?: number | string | null; approved_by?: number | string | null; approved_at?: string | null; source_version_id?: number | null; copied_from_name?: string | null; labor_status?: string | null; labor_na_reason?: string | null; overhead_status?: string | null; overhead_na_reason?: string | null }) => {
             const isActive = v.status === "Active";
             return {
                 version_id: v.version_id,
                 id: v.version_id, // compatibility
                 product_id: productId,
                 version_name: v.version_name || `Version #${v.version_id}`,
+                source_version_id: v.source_version_id ?? null,
+                copied_from_name: v.copied_from_name ?? null,
+                labor_status: v.labor_status ?? null,
+                labor_na_reason: v.labor_na_reason ?? null,
+                overhead_status: v.overhead_status ?? null,
+                overhead_na_reason: v.overhead_na_reason ?? null,
                 base_quantity: v.base_quantity ?? 1,
                 uom_id: v.uom_id ?? null,
                 expected_yield_percentage: v.expected_yield_percentage ?? 100,
@@ -661,6 +671,33 @@ export async function PATCH(request: Request) {
             }).catch(() => {});
 
             return NextResponse.json({ success: true });
+        } else if (action === "archive" || action === "soft_delete") {
+            const targetVer = versions.find((v: VersionRecord) => v.version_id === numericVersionId);
+            if (!targetVer) {
+                return NextResponse.json({ error: "Target version not found" }, { status: 404 });
+            }
+            if (targetVer.is_primary) {
+                return NextResponse.json(
+                    { error: "Cannot archive the Primary default version. Set another Active version as Primary first." },
+                    { status: 400 }
+                );
+            }
+            const userId = await getUserIdFromToken();
+            const nowUtc = new Date().toISOString().slice(0, 19).replace("T", " ");
+            const archRes = await patchVersionItem(numericVersionId, {
+                status: "Archived",
+                is_primary: 0,
+                is_deleted: 1,
+                deleted_by: userId || null,
+                deleted_at: nowUtc,
+                updated_by: userId || null,
+                updated_at: nowUtc
+            });
+            if (!archRes.ok) {
+                const errText = await archRes.text().catch(() => "");
+                throw new Error(errText || "Failed to archive version");
+            }
+            return NextResponse.json({ success: true, archived: true });
         } else if (action === "submit_for_approval") {
             const targetVer = versions.find((v: VersionRecord) => v.version_id === numericVersionId);
             if (targetVer && targetVer.status !== "Draft" && targetVer.status !== "Revision" && targetVer.status !== "Revision Required") {

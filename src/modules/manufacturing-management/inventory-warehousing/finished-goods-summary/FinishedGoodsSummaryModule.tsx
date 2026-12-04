@@ -17,7 +17,12 @@ import {
     Edit3,
     Undo2,
     ArrowUpRight,
-    GitFork
+    Star,
+    Copy,
+    Plus,
+    Layers,
+    Eye,
+    Archive
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
@@ -42,8 +47,10 @@ import {
     DraftContextHeader,
     type DraftSummaryInfo,
     type ActiveVersionInfo,
-    type DraftSectionStatus
+    type DraftSectionStatus,
+    type VersionSelection
 } from "./components/DraftContextHeader";
+import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { CancelRevisionModal } from "./components/CancelRevisionModal";
 import { ConfirmActionModal, type ConfirmActionModalProps } from "./components/ConfirmActionModal";
 import { CostingTabSkeleton } from "./components/FinishedGoodsSkeleton";
@@ -54,6 +61,8 @@ import {
     fetchActiveDrafts,
     fetchApprovedVersionDetails,
     initiateDraft,
+    setPrimaryVersion,
+    archiveVersion,
     submitDraftForApproval,
     reopenDraft,
     cancelDraft
@@ -78,6 +87,8 @@ export default function FinishedGoodsSummaryModule() {
     const searchParams = useSearchParams();
     const router = useRouter();
     const requestedProductId = searchParams.get("productId");
+    const requestedDraftId = searchParams.get("draftId");
+    const requestedVersionId = searchParams.get("versionId");
     const { formatDateTime } = useTimeZone();
 
     const [products, setProducts] = useState<Product[]>([]);
@@ -85,19 +96,30 @@ export default function FinishedGoodsSummaryModule() {
     const [workCenters, setWorkCenters] = useState<WorkCenter[]>([]);
 
     const [selectedProductId, setSelectedProductId] = useState<string>("");
-    const [activeDraft, setActiveDraft] = useState<DraftSummaryInfo | null>(null);
-    const [activeVersion, setActiveVersion] = useState<ActiveVersionInfo | null>(null);
+    const [versions, setVersions] = useState<ActiveVersionInfo[]>([]);
+    const [drafts, setDrafts] = useState<DraftSummaryInfo[]>([]);
+    const [rawDrafts, setRawDrafts] = useState<Record<string, unknown>[]>([]);
+    const [selection, setSelection] = useState<VersionSelection>(null);
+
     const [workingDetails, setWorkingDetails] = useState<Partial<ProductVersion>>({});
     const [workingRoutes, setWorkingRoutes] = useState<RouteStep[]>([]);
 
     const [loadingMeta, setLoadingMeta] = useState(true);
     const [loadingSpec, setLoadingSpec] = useState(false);
-    const [startingDraft, setStartingDraft] = useState(false);
+    const [creatingVersion, setCreatingVersion] = useState(false);
+    const [settingPrimary, setSettingPrimary] = useState(false);
+    const [archiving, setArchiving] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [reopening, setReopening] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
+
+    const [createModalState, setCreateModalState] = useState<{
+        isOpen: boolean;
+        mode: "blank" | "duplicate";
+        sourceOverride?: VersionSelection;
+    }>({ isOpen: false, mode: "blank" });
 
     const [confirmModal, setConfirmModal] = useState<ConfirmActionModalProps>({
         isOpen: false,
@@ -154,71 +176,139 @@ export default function FinishedGoodsSummaryModule() {
         [products, selectedProductId]
     );
 
-    const loadSpec = useCallback(async (productId: number) => {
+    const applySelection = useCallback(async (
+        productId: number,
+        target: VersionSelection,
+        versionList: ActiveVersionInfo[],
+        draftList: Record<string, unknown>[]
+    ) => {
+        setSelection(target);
+
+        if (!target) {
+            setWorkingDetails({});
+            setWorkingRoutes([]);
+            setSimulationYield(100);
+            return;
+        }
+
+        if (target.kind === "draft") {
+            const foundDraft = draftList.find(d => Number(d.draft_id) === target.id);
+            if (foundDraft) {
+                const draftOverheads = Array.isArray(foundDraft.overheads)
+                    ? (foundDraft.overheads as VersionOverheadItem[])
+                    : [];
+                const totalOvh = draftOverheads.length > 0
+                    ? draftOverheads.filter(o => o.is_active !== false).reduce((s, o) => s + Number(o.cost_per_unit || 0), 0)
+                    : Number(foundDraft.custom_overhead ?? 0);
+
+                setWorkingDetails({
+                    version_id: Number(foundDraft.draft_id),
+                    draft_id: Number(foundDraft.draft_id),
+                    is_draft: true,
+                    version_name: String(foundDraft.version_name || ""),
+                    status: String(foundDraft.status || "Draft"),
+                    base_quantity: Number(foundDraft.base_quantity ?? 1),
+                    expected_yield_percentage: Number(foundDraft.expected_yield_percentage ?? 100),
+                    custom_overhead: totalOvh,
+                    labor_positions: Array.isArray(foundDraft.labor_positions)
+                        ? (foundDraft.labor_positions as VersionLaborPosition[])
+                        : [],
+                    overhead_items: draftOverheads
+                });
+                setWorkingRoutes(Array.isArray(foundDraft.routes) ? (foundDraft.routes as RouteStep[]) : []);
+                setSimulationYield(Number(foundDraft.expected_yield_percentage ?? 100));
+                return;
+            }
+        }
+
+        if (target.kind === "version") {
+            const foundVer = versionList.find(v => v.version_id === target.id);
+            if (foundVer) {
+                const full = await fetchApprovedVersionDetails(productId, foundVer.version_id);
+                setWorkingDetails(full || {
+                    version_id: foundVer.version_id,
+                    version_name: foundVer.version_name,
+                    status: foundVer.status,
+                    is_primary: foundVer.is_primary,
+                    base_quantity: Number(foundVer.base_quantity ?? 1),
+                    expected_yield_percentage: Number(foundVer.expected_yield_percentage ?? 100)
+                });
+                setWorkingRoutes(Array.isArray(full?.routes) ? full.routes : []);
+                setSimulationYield(Number(full?.expected_yield_percentage ?? foundVer.expected_yield_percentage ?? 100));
+            }
+        }
+    }, []);
+
+    const loadSpec = useCallback(async (
+        productId: number,
+        preferredSelection?: VersionSelection
+    ) => {
         setLoadingSpec(true);
         try {
-            const [versions, drafts] = await Promise.all([
+            const [verList, draftList] = await Promise.all([
                 fetchVersions(productId),
                 fetchActiveDrafts(productId)
             ]);
 
-            const approved = versions.find(v => v.is_primary)
-                || versions.find(v => v.status === "Active")
-                || null;
+            const mappedVersions: ActiveVersionInfo[] = verList.map(v => {
+                const extra = v as unknown as {
+                    source_version_id?: number | null;
+                    copied_from_name?: string | null;
+                    labor_status?: string | null;
+                    labor_na_reason?: string | null;
+                    overhead_status?: string | null;
+                    overhead_na_reason?: string | null;
+                };
+                return {
+                    version_id: v.version_id,
+                    source_version_id: extra.source_version_id ?? null,
+                    copied_from_name: extra.copied_from_name ?? null,
+                    labor_status: extra.labor_status ?? null,
+                    labor_na_reason: extra.labor_na_reason ?? null,
+                    overhead_status: extra.overhead_status ?? null,
+                    overhead_na_reason: extra.overhead_na_reason ?? null,
+                    version_name: v.version_name,
+                    status: v.status,
+                    is_primary: Boolean(v.is_primary),
+                    base_quantity: v.base_quantity,
+                    expected_yield_percentage: v.expected_yield_percentage,
+                    rejection_reason: v.rejection_reason ?? null
+                };
+            });
 
-            setActiveVersion(approved ? {
-                version_id: approved.version_id,
-                version_name: approved.version_name,
-                status: approved.status,
-                base_quantity: approved.base_quantity,
-                expected_yield_percentage: approved.expected_yield_percentage
-            } : null);
+            const mappedDrafts = draftList as unknown as DraftSummaryInfo[];
+            setVersions(mappedVersions);
+            setDrafts(mappedDrafts);
+            setRawDrafts(draftList);
 
-            const openDraft = drafts.find(d => d.status === "Draft" || d.status === "Pending Approval") || null;
-
-            if (openDraft) {
-                const draftOverheads = Array.isArray(openDraft.overheads)
-                    ? (openDraft.overheads as VersionOverheadItem[])
-                    : [];
-                const totalOvh = draftOverheads.length > 0
-                    ? draftOverheads.filter(o => o.is_active !== false).reduce((s, o) => s + Number(o.cost_per_unit || 0), 0)
-                    : Number(openDraft.custom_overhead ?? 0);
-
-                setActiveDraft(openDraft as unknown as DraftSummaryInfo);
-                setWorkingDetails({
-                    version_id: Number(openDraft.draft_id),
-                    draft_id: Number(openDraft.draft_id),
-                    is_draft: true,
-                    version_name: String(openDraft.version_name || ""),
-                    status: String(openDraft.status || "Draft"),
-                    base_quantity: Number(openDraft.base_quantity ?? 1),
-                    expected_yield_percentage: Number(openDraft.expected_yield_percentage ?? 100),
-                    custom_overhead: totalOvh,
-                    labor_positions: Array.isArray(openDraft.labor_positions)
-                        ? (openDraft.labor_positions as VersionLaborPosition[])
-                        : [],
-                    overhead_items: draftOverheads
-                });
-                setWorkingRoutes(Array.isArray(openDraft.routes) ? (openDraft.routes as RouteStep[]) : []);
-                setSimulationYield(Number(openDraft.expected_yield_percentage ?? 100));
-            } else if (approved) {
-                setActiveDraft(null);
-                const full = await fetchApprovedVersionDetails(productId, approved.version_id);
-                setWorkingDetails(full || approved);
-                setWorkingRoutes(Array.isArray(full?.routes) ? full.routes : []);
-                setSimulationYield(Number(full?.expected_yield_percentage ?? approved.expected_yield_percentage ?? 100));
+            let nextSel: VersionSelection = null;
+            if (preferredSelection?.kind === "draft" && mappedDrafts.some(d => d.draft_id === preferredSelection.id)) {
+                nextSel = preferredSelection;
+            } else if (preferredSelection?.kind === "version" && mappedVersions.some(v => v.version_id === preferredSelection.id)) {
+                nextSel = preferredSelection;
+            } else if (requestedDraftId && mappedDrafts.some(d => d.draft_id === Number(requestedDraftId))) {
+                nextSel = { kind: "draft", id: Number(requestedDraftId) };
+            } else if (requestedVersionId && mappedVersions.some(v => v.version_id === Number(requestedVersionId))) {
+                nextSel = { kind: "version", id: Number(requestedVersionId) };
             } else {
-                setActiveDraft(null);
-                setWorkingDetails({});
-                setWorkingRoutes([]);
-                setSimulationYield(100);
+                const firstEditableDraft = mappedDrafts.find(d => d.status === "Draft" || d.status === "Revision Required");
+                const firstPendingDraft = mappedDrafts.find(d => d.status === "Pending Approval");
+                const primaryActive = mappedVersions.find(v => v.is_primary && v.status === "Active")
+                    || mappedVersions.find(v => v.status === "Active")
+                    || mappedVersions[0];
+
+                if (firstEditableDraft) nextSel = { kind: "draft", id: firstEditableDraft.draft_id };
+                else if (firstPendingDraft) nextSel = { kind: "draft", id: firstPendingDraft.draft_id };
+                else if (primaryActive) nextSel = { kind: "version", id: primaryActive.version_id };
             }
+
+            await applySelection(productId, nextSel, mappedVersions, draftList);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to load specification summary.");
         } finally {
             setLoadingSpec(false);
         }
-    }, []);
+    }, [requestedDraftId, requestedVersionId, applySelection]);
 
     useEffect(() => {
         if (selectedProduct) {
@@ -226,6 +316,21 @@ export default function FinishedGoodsSummaryModule() {
             loadSpec(Number(selectedProduct.id));
         }
     }, [selectedProduct, loadSpec]);
+
+    const activeDraft = useMemo(
+        () => (selection?.kind === "draft" ? drafts.find(d => d.draft_id === selection.id) || null : null),
+        [selection, drafts]
+    );
+
+    const selectedVersion = useMemo(
+        () => (selection?.kind === "version" ? versions.find(v => v.version_id === selection.id) || null : null),
+        [selection, versions]
+    );
+
+    const versionNameById = useMemo(
+        () => new Map(versions.map(v => [v.version_id, v.version_name])),
+        [versions]
+    );
 
     const flatBomItems: BOMItem[] = useMemo(() => {
         const items: BOMItem[] = [];
@@ -306,38 +411,121 @@ export default function FinishedGoodsSummaryModule() {
         [simulationTargetPrice, simulatedBreakdown.unitCost, simulatedOverheads.excludedFromCogs]
     );
 
-    // Readiness evaluation
+    // Readiness evaluation (supports Inherited on approved duplicates)
     const bomStatus: DraftSectionStatus = activeDraft?.bom_status || "Pending";
     const laborStatus: DraftSectionStatus = activeDraft?.labor_status || "Pending";
     const overheadStatus: DraftSectionStatus = activeDraft?.overhead_status || "Pending";
 
-    const isBomSubmitReady = bomStatus === "Ready" && workingRoutes.length > 0;
+    const isBomSubmitReady = (bomStatus === "Ready" || bomStatus === "Inherited") && workingRoutes.length > 0;
     const isLaborSubmitReady = laborStatus === "Ready" || laborStatus === "Inherited" || laborStatus === "N/A";
     const isOverheadSubmitReady = overheadStatus === "Ready" || overheadStatus === "Inherited" || overheadStatus === "N/A";
     const canSubmitDraft = Boolean(activeDraft && activeDraft.status === "Draft" && isBomSubmitReady && isLaborSubmitReady && isOverheadSubmitReady);
+
+    const updateUrlParams = useCallback((productId: string, sel: VersionSelection) => {
+        const params = new URLSearchParams({ productId });
+        if (sel?.kind === "draft") params.set("draftId", String(sel.id));
+        else if (sel?.kind === "version") params.set("versionId", String(sel.id));
+        router.replace(`/mm/inventory-warehousing/finished-goods-summary?${params.toString()}`);
+    }, [router]);
 
     const handleSelectProduct = (id: string) => {
         setSelectedProductId(id);
         router.replace(`/mm/inventory-warehousing/finished-goods-summary?productId=${encodeURIComponent(id)}`);
     };
 
-    const handleStartOrReviseDraft = async () => {
+    const handleSelectVersionOrDraft = async (sel: { kind: "draft" | "version"; id: number }) => {
         if (!selectedProduct) return;
-        setStartingDraft(true);
+        setLoadingSpec(true);
+        try {
+            await applySelection(Number(selectedProduct.id), sel, versions, rawDrafts);
+            updateUrlParams(selectedProduct.id, sel);
+        } finally {
+            setLoadingSpec(false);
+        }
+    };
+
+    const handleCreateVersion = async (payload: CreateVersionPayload) => {
+        if (!selectedProduct) return;
+        setCreatingVersion(true);
         try {
             const res = await initiateDraft({
                 productId: Number(selectedProduct.id),
-                sourceVersionId: activeVersion ? activeVersion.version_id : null,
-                baseQuantity: activeVersion?.base_quantity ? Number(activeVersion.base_quantity) : 1,
-                expectedYieldPercentage: activeVersion?.expected_yield_percentage ? Number(activeVersion.expected_yield_percentage) : 100
+                mode: payload.mode,
+                versionName: payload.versionName,
+                sourceVersionId: payload.sourceVersionId ?? null,
+                sourceDraftId: payload.sourceDraftId ?? null,
+                baseQuantity: payload.baseQuantity,
+                expectedYieldPercentage: payload.expectedYieldPercentage
             });
-            toast.success(`Draft "${String(res.versionName || "Specification")}" created.`);
-            await loadSpec(Number(selectedProduct.id));
+            const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
+            setCreateModalState({ isOpen: false, mode: "blank" });
+            toast.success(
+                payload.mode === "duplicate"
+                    ? `Duplicated into new draft "${payload.versionName}".`
+                    : `Created new blank draft "${payload.versionName}".`
+            );
+            const nextSel: VersionSelection = newDraftId > 0 ? { kind: "draft", id: newDraftId } : null;
+            if (nextSel) updateUrlParams(selectedProduct.id, nextSel);
+            await loadSpec(Number(selectedProduct.id), nextSel);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to start draft.");
+            toast.error(err instanceof Error ? err.message : "Failed to create version.");
         } finally {
-            setStartingDraft(false);
+            setCreatingVersion(false);
         }
+    };
+
+    const handleRequestSetPrimary = (ver: ActiveVersionInfo) => {
+        if (!selectedProduct) return;
+        setConfirmModal({
+            isOpen: true,
+            title: `Set "${ver.version_name}" as Primary Version?`,
+            description: `New Job Orders and standard costing for ${selectedProduct.sku} will default to "${ver.version_name}". Other approved versions remain Active and selectable.`,
+            confirmText: "Set as Primary",
+            cancelText: "Cancel",
+            variant: "success",
+            icon: "star",
+            onCancel: () => setConfirmModal(prev => ({ ...prev, isOpen: false })),
+            onConfirm: async () => {
+                setConfirmModal(prev => ({ ...prev, isOpen: false }));
+                setSettingPrimary(true);
+                try {
+                    await setPrimaryVersion(Number(selectedProduct.id), ver.version_id);
+                    toast.success(`"${ver.version_name}" is now the Primary default version.`);
+                    await loadSpec(Number(selectedProduct.id), { kind: "version", id: ver.version_id });
+                } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to update primary version.");
+                } finally {
+                    setSettingPrimary(false);
+                }
+            }
+        });
+    };
+
+    const handleRequestArchiveVersion = (ver: ActiveVersionInfo) => {
+        if (!selectedProduct) return;
+        setConfirmModal({
+            isOpen: true,
+            title: `Archive "${ver.version_name}"?`,
+            description: `This will soft-delete "${ver.version_name}" from active version lists while keeping historical Job Orders and audit records intact.`,
+            confirmText: "Archive Version",
+            cancelText: "Cancel",
+            variant: "danger",
+            icon: "warning",
+            onCancel: () => setConfirmModal(prev => ({ ...prev, isOpen: false })),
+            onConfirm: async () => {
+                setConfirmModal(prev => ({ ...prev, isOpen: false }));
+                setArchiving(true);
+                try {
+                    await archiveVersion(Number(selectedProduct.id), ver.version_id);
+                    toast.success(`"${ver.version_name}" archived.`);
+                    await loadSpec(Number(selectedProduct.id), null);
+                } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to archive version.");
+                } finally {
+                    setArchiving(false);
+                }
+            }
+        });
     };
 
     const handleRequestSubmit = () => {
@@ -365,7 +553,7 @@ export default function FinishedGoodsSummaryModule() {
                 try {
                     await submitDraftForApproval(activeDraft.draft_id);
                     toast.success(`"${activeDraft.version_name}" submitted for approval!`);
-                    await loadSpec(Number(selectedProduct.id));
+                    await loadSpec(Number(selectedProduct.id), { kind: "draft", id: activeDraft.draft_id });
                 } catch (err) {
                     toast.error(err instanceof Error ? err.message : "Failed to submit draft.");
                 } finally {
@@ -381,7 +569,7 @@ export default function FinishedGoodsSummaryModule() {
         try {
             await reopenDraft(activeDraft.draft_id);
             toast.success(`"${activeDraft.version_name}" reopened for editing.`);
-            await loadSpec(Number(selectedProduct.id));
+            await loadSpec(Number(selectedProduct.id), { kind: "draft", id: activeDraft.draft_id });
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to reopen draft.");
         } finally {
@@ -395,16 +583,22 @@ export default function FinishedGoodsSummaryModule() {
         try {
             await cancelDraft(activeDraft.draft_id, reason);
             setIsCancelModalOpen(false);
-            toast.success(`Revision draft "${activeDraft.version_name}" cancelled.`);
-            await loadSpec(Number(selectedProduct.id));
+            toast.success(`Draft "${activeDraft.version_name}" cancelled.`);
+            await loadSpec(Number(selectedProduct.id), null);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to cancel revision draft.");
+            toast.error(err instanceof Error ? err.message : "Failed to cancel draft.");
         } finally {
             setCancelling(false);
         }
     };
 
-    const productIdParam = selectedProduct ? `?productId=${encodeURIComponent(selectedProduct.id)}` : "";
+    const sectionQuerySuffix = useMemo(() => {
+        if (!selectedProduct) return "";
+        const params = new URLSearchParams({ productId: selectedProduct.id });
+        if (selection?.kind === "draft") params.set("draftId", String(selection.id));
+        else if (selection?.kind === "version") params.set("versionId", String(selection.id));
+        return `?${params.toString()}`;
+    }, [selectedProduct, selection]);
 
     const headerActions = activeDraft?.status === "Draft" ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -414,7 +608,7 @@ export default function FinishedGoodsSummaryModule() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/15 transition cursor-pointer"
             >
                 <Undo2 className="h-3.5 w-3.5" />
-                Cancel Revision
+                Cancel Draft
             </button>
             <button
                 type="button"
@@ -447,10 +641,79 @@ export default function FinishedGoodsSummaryModule() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/15 transition cursor-pointer"
             >
                 <Undo2 className="h-3.5 w-3.5" />
-                Cancel Revision
+                Cancel Draft
+            </button>
+        </div>
+    ) : selectedVersion && selectedVersion.status === "Active" && !selectedVersion.is_primary ? (
+        <div className="flex flex-wrap items-center gap-2">
+            <button
+                type="button"
+                disabled={settingPrimary}
+                onClick={() => handleRequestSetPrimary(selectedVersion)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 transition cursor-pointer"
+            >
+                {settingPrimary ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Star className="h-3.5 w-3.5" />}
+                Set as Primary
+            </button>
+            <button
+                type="button"
+                disabled={archiving}
+                onClick={() => handleRequestArchiveVersion(selectedVersion)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/15 disabled:opacity-50 transition cursor-pointer"
+            >
+                {archiving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Archive className="h-3.5 w-3.5" />}
+                Archive
             </button>
         </div>
     ) : null;
+
+    const allVersionRows = useMemo(() => {
+        const rows: Array<{
+            key: string;
+            kind: "draft" | "version";
+            id: number;
+            name: string;
+            basedOn: string;
+            status: string;
+            isPrimary: boolean;
+            baseQty: number | null;
+            yieldPct: number | null;
+            rawVersion?: ActiveVersionInfo;
+        }> = [];
+
+        drafts.forEach(d => {
+            rows.push({
+                key: `draft-${d.draft_id}`,
+                kind: "draft",
+                id: d.draft_id,
+                name: d.version_name,
+                basedOn: d.copied_from_name
+                    || (d.source_version_id ? (versionNameById.get(Number(d.source_version_id)) || `Version #${d.source_version_id}`) : "New Major"),
+                status: d.status,
+                isPrimary: false,
+                baseQty: d.base_quantity ?? null,
+                yieldPct: d.expected_yield_percentage ?? null
+            });
+        });
+
+        versions.forEach(v => {
+            rows.push({
+                key: `ver-${v.version_id}`,
+                kind: "version",
+                id: v.version_id,
+                name: v.version_name,
+                basedOn: v.copied_from_name
+                    || (v.source_version_id ? (versionNameById.get(Number(v.source_version_id)) || `Version #${v.source_version_id}`) : "Approved Production"),
+                status: v.status,
+                isPrimary: Boolean(v.is_primary),
+                baseQty: v.base_quantity ?? null,
+                yieldPct: v.expected_yield_percentage ?? null,
+                rawVersion: v
+            });
+        });
+
+        return rows;
+    }, [drafts, versions, versionNameById]);
 
     return (
         <div className="space-y-4">
@@ -461,7 +724,7 @@ export default function FinishedGoodsSummaryModule() {
                         Specification Summary &amp; Approval Submission
                     </h1>
                     <p className="text-xs text-muted-foreground">
-                        Review BOM, Direct Labor, and Manufacturing Overhead cost rollups, verify department readiness, and submit for QA approval.
+                        Review BOM, Direct Labor, and Manufacturing Overhead cost rollups, manage all versions, set the Primary default, and submit drafts for QA approval.
                     </p>
                 </div>
             </div>
@@ -483,16 +746,20 @@ export default function FinishedGoodsSummaryModule() {
                 products={products}
                 selectedProduct={selectedProduct}
                 onSelectProduct={handleSelectProduct}
+                versions={versions}
+                drafts={drafts}
+                selection={selection}
+                onSelectVersionOrDraft={handleSelectVersionOrDraft}
                 activeDraft={activeDraft}
-                activeVersion={activeVersion}
+                selectedVersion={selectedVersion}
                 loadingSpec={loadingMeta || loadingSpec}
-                startingDraft={startingDraft}
-                onStartOrReviseDraft={handleStartOrReviseDraft}
+                onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
+                onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate", sourceOverride: selection })}
                 rightExtraActions={headerActions}
             />
 
             {/* Department Readiness Checklist (Shown when a Draft is open) */}
-            {activeDraft && (
+            {activeDraft && (activeDraft.status === "Draft" || activeDraft.status === "Pending Approval") && (
                 <motion.div
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -520,11 +787,11 @@ export default function FinishedGoodsSummaryModule() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         {[
                             {
-                                title: "1. BOM & Routes",
+                                title: "1. BOM & Production Line",
                                 status: bomStatus,
                                 updatedAt: activeDraft.bom_updated_at,
-                                note: workingRoutes.length === 0 ? "No route steps defined yet" : `${workingRoutes.length} route step(s), ${flatBomItems.length} material(s)`,
-                                href: `/mm/inventory-warehousing/finished-goods-bom${productIdParam}`
+                                note: workingRoutes.length === 0 ? "No production line steps defined yet" : `${workingRoutes.length} step(s), ${flatBomItems.length} material(s)`,
+                                href: `/mm/inventory-warehousing/finished-goods-bom${sectionQuerySuffix}`
                             },
                             {
                                 title: "2. Direct Labor",
@@ -533,7 +800,7 @@ export default function FinishedGoodsSummaryModule() {
                                 note: laborStatus === "N/A"
                                     ? `N/A: ${activeDraft.labor_na_reason || "No reason provided"}`
                                     : `${(workingDetails.labor_positions || []).length} labor position(s)`,
-                                href: `/mm/inventory-warehousing/direct-labor-standards${productIdParam}`
+                                href: `/mm/inventory-warehousing/direct-labor-standards${sectionQuerySuffix}`
                             },
                             {
                                 title: "3. Manufacturing Overhead",
@@ -542,7 +809,7 @@ export default function FinishedGoodsSummaryModule() {
                                 note: overheadStatus === "N/A"
                                     ? `N/A: ${activeDraft.overhead_na_reason || "No reason provided"}`
                                     : `${(workingDetails.overhead_items || []).length} overhead line(s)`,
-                                href: `/mm/inventory-warehousing/manufacturing-overhead${productIdParam}`
+                                href: `/mm/inventory-warehousing/manufacturing-overhead${sectionQuerySuffix}`
                             }
                         ].map((card) => {
                             const { cls, icon: Icon } = getChecklistBadge(card.status);
@@ -573,9 +840,131 @@ export default function FinishedGoodsSummaryModule() {
                 </motion.div>
             )}
 
+            {/* All Versions Overview Table for Selected Product */}
+            {selectedProduct && allVersionRows.length > 0 && (
+                <div className="rounded-xl border bg-card shadow-2xs overflow-hidden">
+                    <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <Layers className="h-4 w-4 text-primary" />
+                            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                                All Versions for {selectedProduct.sku} ({allVersionRows.length})
+                            </h2>
+                        </div>
+                        <span className="text-[11px] text-muted-foreground">
+                            Approved versions are immutable. Click Duplicate to branch a new minor version (v1.1, v1.2...).
+                        </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                                <tr className="border-b bg-muted/30 text-muted-foreground font-semibold">
+                                    <th className="px-4 py-2.5">Version</th>
+                                    <th className="px-4 py-2.5">Origin</th>
+                                    <th className="px-4 py-2.5">Status</th>
+                                    <th className="px-4 py-2.5">Batch Qty / Yield</th>
+                                    <th className="px-4 py-2.5 text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y">
+                                {allVersionRows.map((row) => {
+                                    const isCurrent = selection?.kind === row.kind && selection.id === row.id;
+                                    const statusCls = row.status === "Active"
+                                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                        : row.status === "Pending Approval"
+                                            ? "border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                                            : row.status === "Rejected"
+                                                ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                                                : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+
+                                    return (
+                                        <tr
+                                            key={row.key}
+                                            className={`transition ${isCurrent ? "bg-primary/6" : "hover:bg-muted/25"}`}
+                                        >
+                                            <td className="px-4 py-2.5 font-semibold">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {row.isPrimary && <Star className="h-3.5 w-3.5 text-emerald-500 fill-emerald-500 shrink-0" />}
+                                                    <span>{row.name}</span>
+                                                    {row.isPrimary && (
+                                                        <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                                            Primary Default
+                                                        </span>
+                                                    )}
+                                                    {isCurrent && (
+                                                        <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                                            Viewing
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className="px-4 py-2.5 text-muted-foreground">{row.basedOn}</td>
+                                            <td className="px-4 py-2.5">
+                                                <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusCls}`}>
+                                                    {row.status}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-2.5 tabular-nums text-muted-foreground">
+                                                {row.baseQty !== null ? String(row.baseQty) : "-"} • {row.yieldPct !== null ? `${row.yieldPct}%` : "-"}
+                                            </td>
+                                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                                {isCurrent ? (
+                                                    <span className="text-[11px] text-muted-foreground">Currently open</span>
+                                                ) : (
+                                                    <div className="inline-flex items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleSelectVersionOrDraft({ kind: row.kind, id: row.id })}
+                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-[11px] font-semibold hover:bg-muted transition cursor-pointer"
+                                                        >
+                                                            <Eye className="h-3 w-3" /> Open
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setCreateModalState({
+                                                                isOpen: true,
+                                                                mode: "duplicate",
+                                                                sourceOverride: { kind: row.kind, id: row.id }
+                                                            })}
+                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-[11px] font-semibold hover:bg-muted transition cursor-pointer"
+                                                        >
+                                                            <Copy className="h-3 w-3" /> Duplicate
+                                                        </button>
+                                                        {row.kind === "version" && row.status === "Active" && !row.isPrimary && row.rawVersion && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={settingPrimary}
+                                                                    onClick={() => handleRequestSetPrimary(row.rawVersion!)}
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition cursor-pointer"
+                                                                >
+                                                                    <Star className="h-3 w-3" /> Set Primary
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={archiving}
+                                                                    onClick={() => handleRequestArchiveVersion(row.rawVersion!)}
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-destructive/35 bg-destructive/10 px-2 py-1 text-[11px] font-semibold text-destructive hover:bg-destructive/15 transition cursor-pointer"
+                                                                    title="Archive (Soft Delete) Version"
+                                                                >
+                                                                    <Archive className="h-3 w-3" />
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
             {loadingMeta || loadingSpec ? (
                 <CostingTabSkeleton />
-            ) : !selectedProduct || (!activeDraft && !activeVersion) ? (
+            ) : !selectedProduct || (!activeDraft && !selectedVersion) ? (
                 <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -584,16 +973,16 @@ export default function FinishedGoodsSummaryModule() {
                     <ClipboardCheck className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
                     <h2 className="text-sm font-semibold">No Specification to Summarize Yet</h2>
                     <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                        Start an initial specification to define BOM, Direct Labor, and Manufacturing Overhead before reviewing cost rollups and submitting for approval.
+                        Create the first version to define BOM, Direct Labor, and Manufacturing Overhead before reviewing cost rollups and submitting for approval.
                     </p>
                     <button
                         type="button"
-                        disabled={startingDraft || !selectedProduct}
-                        onClick={handleStartOrReviseDraft}
+                        disabled={!selectedProduct}
+                        onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
                     >
-                        {startingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitFork className="h-3.5 w-3.5" />}
-                        Start Initial Specification
+                        <Plus className="h-3.5 w-3.5" />
+                        Create First Version
                     </button>
                 </motion.div>
             ) : (
@@ -615,7 +1004,7 @@ export default function FinishedGoodsSummaryModule() {
                         setSimulationPriceOverrides={setSimulationPriceOverrides}
                         editedBOM={flatBomItems}
                         selectedProduct={selectedProduct}
-                        selectedVersionId={activeDraft ? activeDraft.draft_id : activeVersion?.version_id}
+                        selectedVersionId={activeDraft ? activeDraft.draft_id : selectedVersion?.version_id}
                         simulatedGrossProfit={simulatedMargin.grossProfit}
                         simulatedGrossMarginPercent={simulatedMargin.grossMarginPercent}
                         simulatedNetProfit={simulatedMargin.netProfit}
@@ -640,6 +1029,22 @@ export default function FinishedGoodsSummaryModule() {
             />
 
             <ConfirmActionModal {...confirmModal} />
+
+            {selectedProduct && (
+                <CreateVersionModal
+                    isOpen={createModalState.isOpen}
+                    initialMode={createModalState.mode}
+                    initialSource={createModalState.sourceOverride ?? selection}
+                    productSku={selectedProduct.sku}
+                    productName={selectedProduct.title}
+                    baseUom={selectedProduct.baseUom}
+                    versions={versions}
+                    drafts={drafts}
+                    creating={creatingVersion}
+                    onClose={() => setCreateModalState({ isOpen: false, mode: "blank" })}
+                    onSubmit={handleCreateVersion}
+                />
+            )}
         </div>
     );
 }

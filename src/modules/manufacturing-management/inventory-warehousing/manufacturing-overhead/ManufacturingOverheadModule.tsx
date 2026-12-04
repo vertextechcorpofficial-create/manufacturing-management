@@ -12,7 +12,7 @@ import {
     AlertCircle,
     RotateCcw,
     Ban,
-    GitFork
+    Plus
 } from "lucide-react";
 import { toast } from "sonner";
 import { Product, ProductVersion, OverheadType, VersionOverheadItem } from "./types";
@@ -20,8 +20,10 @@ import { OverheadManagementTab } from "./components/OverheadManagementTab";
 import {
     DraftContextHeader,
     type DraftSummaryInfo,
-    type ActiveVersionInfo
+    type ActiveVersionInfo,
+    type VersionSelection
 } from "./components/DraftContextHeader";
+import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { MarkNaModal } from "./components/MarkNaModal";
 import { VersionRecipeSkeleton } from "./components/FinishedGoodsSkeleton";
 import {
@@ -38,21 +40,30 @@ export default function ManufacturingOverheadModule() {
     const searchParams = useSearchParams();
     const router = useRouter();
     const requestedProductId = searchParams.get("productId");
+    const requestedDraftId = searchParams.get("draftId");
+    const requestedVersionId = searchParams.get("versionId");
 
     const [products, setProducts] = useState<Product[]>([]);
     const [overheadTypes, setOverheadTypes] = useState<OverheadType[]>([]);
     const [selectedProductId, setSelectedProductId] = useState<string>("");
-    const [activeDraft, setActiveDraft] = useState<DraftSummaryInfo | null>(null);
-    const [activeVersion, setActiveVersion] = useState<ActiveVersionInfo | null>(null);
+    const [versions, setVersions] = useState<ActiveVersionInfo[]>([]);
+    const [drafts, setDrafts] = useState<DraftSummaryInfo[]>([]);
+    const [rawDrafts, setRawDrafts] = useState<Record<string, unknown>[]>([]);
+    const [selection, setSelection] = useState<VersionSelection>(null);
     const [editedVersionDetails, setEditedVersionDetails] = useState<Partial<ProductVersion>>({});
 
     const [loadingMeta, setLoadingMeta] = useState(true);
     const [loadingSpec, setLoadingSpec] = useState(false);
-    const [startingDraft, setStartingDraft] = useState(false);
+    const [creatingVersion, setCreatingVersion] = useState(false);
     const [saving, setSaving] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [isNaModalOpen, setIsNaModalOpen] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
+
+    const [createModalState, setCreateModalState] = useState<{
+        isOpen: boolean;
+        mode: "blank" | "duplicate";
+    }>({ isOpen: false, mode: "blank" });
 
     const loadMetadata = useCallback(async () => {
         setLoadingMeta(true);
@@ -94,59 +105,112 @@ export default function ManufacturingOverheadModule() {
         [products, selectedProductId]
     );
 
-    const loadSpec = useCallback(async (productId: number) => {
-        setLoadingSpec(true);
+    const applySelection = useCallback(async (
+        productId: number,
+        target: VersionSelection,
+        versionList: ActiveVersionInfo[],
+        draftList: Record<string, unknown>[]
+    ) => {
+        setSelection(target);
         setHasUnsavedChanges(false);
+
+        if (!target) {
+            setEditedVersionDetails({});
+            return;
+        }
+
+        if (target.kind === "draft") {
+            const foundDraft = draftList.find(d => Number(d.draft_id) === target.id);
+            if (foundDraft) {
+                const draftOverheads = Array.isArray(foundDraft.overheads)
+                    ? (foundDraft.overheads as VersionOverheadItem[])
+                    : [];
+                setEditedVersionDetails({
+                    version_id: Number(foundDraft.draft_id),
+                    draft_id: Number(foundDraft.draft_id),
+                    is_draft: true,
+                    version_name: String(foundDraft.version_name || ""),
+                    status: String(foundDraft.status || "Draft"),
+                    base_quantity: Number(foundDraft.base_quantity ?? 1),
+                    expected_yield_percentage: Number(foundDraft.expected_yield_percentage ?? 100),
+                    custom_overhead: Number(foundDraft.custom_overhead ?? 0),
+                    overhead_items: draftOverheads
+                });
+                return;
+            }
+        }
+
+        if (target.kind === "version") {
+            const foundVer = versionList.find(v => v.version_id === target.id);
+            if (foundVer) {
+                const full = await fetchApprovedVersionDetails(productId, foundVer.version_id);
+                setEditedVersionDetails(full || {
+                    version_id: foundVer.version_id,
+                    version_name: foundVer.version_name,
+                    status: foundVer.status,
+                    is_primary: foundVer.is_primary,
+                    base_quantity: Number(foundVer.base_quantity ?? 1),
+                    expected_yield_percentage: Number(foundVer.expected_yield_percentage ?? 100),
+                    overhead_items: []
+                });
+            }
+        }
+    }, []);
+
+    const loadSpec = useCallback(async (
+        productId: number,
+        preferredSelection?: VersionSelection
+    ) => {
+        setLoadingSpec(true);
         try {
-            const [versions, drafts] = await Promise.all([
+            const [verList, draftList] = await Promise.all([
                 fetchVersions(productId),
                 fetchActiveDrafts(productId)
             ]);
 
-            const approved = versions.find(v => v.is_primary)
-                || versions.find(v => v.status === "Active")
-                || null;
+            const mappedVersions: ActiveVersionInfo[] = verList.map(v => ({
+                version_id: v.version_id,
+                version_name: v.version_name,
+                status: v.status,
+                is_primary: Boolean(v.is_primary),
+                base_quantity: v.base_quantity,
+                expected_yield_percentage: v.expected_yield_percentage,
+                rejection_reason: v.rejection_reason ?? null
+            }));
 
-            setActiveVersion(approved ? {
-                version_id: approved.version_id,
-                version_name: approved.version_name,
-                status: approved.status,
-                base_quantity: approved.base_quantity,
-                expected_yield_percentage: approved.expected_yield_percentage
-            } : null);
+            const mappedDrafts = draftList as unknown as DraftSummaryInfo[];
+            setVersions(mappedVersions);
+            setDrafts(mappedDrafts);
+            setRawDrafts(draftList);
 
-            const openDraft = drafts.find(d => d.status === "Draft" || d.status === "Pending Approval") || null;
-
-            if (openDraft) {
-                const draftOverheads = Array.isArray(openDraft.overheads)
-                    ? (openDraft.overheads as VersionOverheadItem[])
-                    : [];
-                setActiveDraft(openDraft as unknown as DraftSummaryInfo);
-                setEditedVersionDetails({
-                    version_id: Number(openDraft.draft_id),
-                    draft_id: Number(openDraft.draft_id),
-                    is_draft: true,
-                    version_name: String(openDraft.version_name || ""),
-                    status: String(openDraft.status || "Draft"),
-                    base_quantity: Number(openDraft.base_quantity ?? 1),
-                    expected_yield_percentage: Number(openDraft.expected_yield_percentage ?? 100),
-                    custom_overhead: Number(openDraft.custom_overhead ?? 0),
-                    overhead_items: draftOverheads
-                });
-            } else if (approved) {
-                setActiveDraft(null);
-                const full = await fetchApprovedVersionDetails(productId, approved.version_id);
-                setEditedVersionDetails(full || approved);
+            let nextSel: VersionSelection = null;
+            if (preferredSelection?.kind === "draft" && mappedDrafts.some(d => d.draft_id === preferredSelection.id)) {
+                nextSel = preferredSelection;
+            } else if (preferredSelection?.kind === "version" && mappedVersions.some(v => v.version_id === preferredSelection.id)) {
+                nextSel = preferredSelection;
+            } else if (requestedDraftId && mappedDrafts.some(d => d.draft_id === Number(requestedDraftId))) {
+                nextSel = { kind: "draft", id: Number(requestedDraftId) };
+            } else if (requestedVersionId && mappedVersions.some(v => v.version_id === Number(requestedVersionId))) {
+                nextSel = { kind: "version", id: Number(requestedVersionId) };
             } else {
-                setActiveDraft(null);
-                setEditedVersionDetails({});
+                const firstEditableDraft = mappedDrafts.find(d => d.status === "Draft" || d.status === "Revision Required");
+                const firstPendingDraft = mappedDrafts.find(d => d.status === "Pending Approval");
+                const primaryActive = mappedVersions.find(v => v.is_primary && v.status === "Active")
+                    || mappedVersions.find(v => v.status === "Active")
+                    || mappedVersions[0];
+
+                if (firstEditableDraft) nextSel = { kind: "draft", id: firstEditableDraft.draft_id };
+                else if (firstPendingDraft) nextSel = { kind: "draft", id: firstPendingDraft.draft_id };
+                else if (primaryActive) nextSel = { kind: "version", id: primaryActive.version_id };
             }
+
+            await applySelection(productId, nextSel, mappedVersions, draftList);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to load manufacturing overheads.");
         } finally {
             setLoadingSpec(false);
         }
-    }, []);
+    }, [requestedDraftId, requestedVersionId, applySelection]);
 
     useEffect(() => {
         if (selectedProduct) {
@@ -154,27 +218,66 @@ export default function ManufacturingOverheadModule() {
         }
     }, [selectedProduct, loadSpec]);
 
+    const activeDraft = useMemo(
+        () => (selection?.kind === "draft" ? drafts.find(d => d.draft_id === selection.id) || null : null),
+        [selection, drafts]
+    );
+
+    const selectedVersion = useMemo(
+        () => (selection?.kind === "version" ? versions.find(v => v.version_id === selection.id) || null : null),
+        [selection, versions]
+    );
+
+    const updateUrlParams = useCallback((productId: string, sel: VersionSelection) => {
+        const params = new URLSearchParams({ productId });
+        if (sel?.kind === "draft") params.set("draftId", String(sel.id));
+        else if (sel?.kind === "version") params.set("versionId", String(sel.id));
+        router.replace(`/mm/inventory-warehousing/manufacturing-overhead?${params.toString()}`);
+    }, [router]);
+
     const handleSelectProduct = (id: string) => {
         setSelectedProductId(id);
         router.replace(`/mm/inventory-warehousing/manufacturing-overhead?productId=${encodeURIComponent(id)}`);
     };
 
-    const handleStartOrReviseDraft = async () => {
+    const handleSelectVersionOrDraft = async (sel: { kind: "draft" | "version"; id: number }) => {
         if (!selectedProduct) return;
-        setStartingDraft(true);
+        setLoadingSpec(true);
+        try {
+            await applySelection(Number(selectedProduct.id), sel, versions, rawDrafts);
+            updateUrlParams(selectedProduct.id, sel);
+        } finally {
+            setLoadingSpec(false);
+        }
+    };
+
+    const handleCreateVersion = async (payload: CreateVersionPayload) => {
+        if (!selectedProduct) return;
+        setCreatingVersion(true);
         try {
             const res = await initiateDraft({
                 productId: Number(selectedProduct.id),
-                sourceVersionId: activeVersion ? activeVersion.version_id : null,
-                baseQuantity: activeVersion?.base_quantity ? Number(activeVersion.base_quantity) : 1,
-                expectedYieldPercentage: activeVersion?.expected_yield_percentage ? Number(activeVersion.expected_yield_percentage) : 100
+                mode: payload.mode,
+                versionName: payload.versionName,
+                sourceVersionId: payload.sourceVersionId ?? null,
+                sourceDraftId: payload.sourceDraftId ?? null,
+                baseQuantity: payload.baseQuantity,
+                expectedYieldPercentage: payload.expectedYieldPercentage
             });
-            toast.success(`Draft "${String(res.versionName || "Specification")}" opened for editing.`);
-            await loadSpec(Number(selectedProduct.id));
+            const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
+            setCreateModalState(prev => ({ ...prev, isOpen: false }));
+            toast.success(
+                payload.mode === "duplicate"
+                    ? `Duplicated into new draft "${payload.versionName}".`
+                    : `Created new blank draft "${payload.versionName}".`
+            );
+            const nextSel: VersionSelection = newDraftId > 0 ? { kind: "draft", id: newDraftId } : null;
+            if (nextSel) updateUrlParams(selectedProduct.id, nextSel);
+            await loadSpec(Number(selectedProduct.id), nextSel);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to start draft.");
+            toast.error(err instanceof Error ? err.message : "Failed to create version.");
         } finally {
-            setStartingDraft(false);
+            setCreatingVersion(false);
         }
     };
 
@@ -183,6 +286,12 @@ export default function ManufacturingOverheadModule() {
     const handleSaveOverhead = async (markReady: boolean) => {
         if (!activeDraft || activeDraft.status !== "Draft") return;
         const items = (editedVersionDetails.overhead_items || []) as VersionOverheadItem[];
+
+        if (markReady && items.length === 0) {
+            toast.error("Add at least one overhead allocation, or click 'Mark as N/A' if no manufacturing overhead applies.");
+            return;
+        }
+
         const totalCustom = items
             .filter(i => i.is_active !== false)
             .reduce((sum, i) => sum + Number(i.cost_per_unit || 0), 0);
@@ -197,10 +306,12 @@ export default function ManufacturingOverheadModule() {
             });
             setHasUnsavedChanges(false);
             if (res.draft) {
+                const updatedInfo = res.draft as unknown as DraftSummaryInfo;
                 const updatedOverheads = Array.isArray(res.draft.overheads)
                     ? (res.draft.overheads as VersionOverheadItem[])
                     : items;
-                setActiveDraft(res.draft as unknown as DraftSummaryInfo);
+                setDrafts(prev => prev.map(d => (d.draft_id === updatedInfo.draft_id ? updatedInfo : d)));
+                setRawDrafts(prev => prev.map(d => (Number(d.draft_id) === updatedInfo.draft_id ? res.draft : d)));
                 setEditedVersionDetails(prev => ({
                     ...prev,
                     custom_overhead: totalCustom,
@@ -229,7 +340,9 @@ export default function ManufacturingOverheadModule() {
             setHasUnsavedChanges(false);
             setIsNaModalOpen(false);
             if (res.draft) {
-                setActiveDraft(res.draft as unknown as DraftSummaryInfo);
+                const updatedInfo = res.draft as unknown as DraftSummaryInfo;
+                setDrafts(prev => prev.map(d => (d.draft_id === updatedInfo.draft_id ? updatedInfo : d)));
+                setRawDrafts(prev => prev.map(d => (Number(d.draft_id) === updatedInfo.draft_id ? res.draft : d)));
                 setEditedVersionDetails(prev => ({ ...prev, custom_overhead: 0, overhead_items: [] }));
             }
             toast.success("Manufacturing Overhead marked as Not Applicable (N/A).");
@@ -249,7 +362,7 @@ export default function ManufacturingOverheadModule() {
                         Manufacturing Overhead
                     </h1>
                     <p className="text-xs text-muted-foreground">
-                        Allocate indirect manufacturing overhead costs linked to Chart of Accounts for the active revision draft.
+                        Allocate indirect manufacturing overhead costs linked to Chart of Accounts. Approved versions are locked—duplicate or create a new version to edit.
                     </p>
                 </div>
 
@@ -258,7 +371,15 @@ export default function ManufacturingOverheadModule() {
                         {hasUnsavedChanges && (
                             <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
                         )}
-
+                        <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => setIsNaModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                        >
+                            <Ban className="h-3.5 w-3.5" />
+                            Mark as N/A
+                        </button>
                         <button
                             type="button"
                             disabled={saving}
@@ -298,11 +419,15 @@ export default function ManufacturingOverheadModule() {
                 products={products}
                 selectedProduct={selectedProduct}
                 onSelectProduct={handleSelectProduct}
+                versions={versions}
+                drafts={drafts}
+                selection={selection}
+                onSelectVersionOrDraft={handleSelectVersionOrDraft}
                 activeDraft={activeDraft}
-                activeVersion={activeVersion}
+                selectedVersion={selectedVersion}
                 loadingSpec={loadingMeta || loadingSpec}
-                startingDraft={startingDraft}
-                onStartOrReviseDraft={handleStartOrReviseDraft}
+                onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
+                onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate" })}
             />
 
             {activeDraft?.overhead_status === "Needs Recheck" && (
@@ -335,7 +460,7 @@ export default function ManufacturingOverheadModule() {
 
             {loadingMeta || loadingSpec ? (
                 <VersionRecipeSkeleton />
-            ) : !activeDraft && !activeVersion ? (
+            ) : !activeDraft && !selectedVersion ? (
                 <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -344,16 +469,16 @@ export default function ManufacturingOverheadModule() {
                     <Calculator className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
                     <h2 className="text-sm font-semibold">No Specification Yet</h2>
                     <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                        Start an initial specification draft (or let Engineering create it in BOM first) before assigning Manufacturing Overhead allocations.
+                        Create an initial version draft (or let Engineering create it in BOM first) before assigning Manufacturing Overhead allocations.
                     </p>
                     <button
                         type="button"
-                        disabled={startingDraft || !selectedProduct}
-                        onClick={handleStartOrReviseDraft}
+                        disabled={!selectedProduct}
+                        onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
                     >
-                        {startingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitFork className="h-3.5 w-3.5" />}
-                        Start Initial Specification
+                        <Plus className="h-3.5 w-3.5" />
+                        Create First Version
                     </button>
                 </motion.div>
             ) : (
@@ -377,6 +502,22 @@ export default function ManufacturingOverheadModule() {
                 onClose={() => setIsNaModalOpen(false)}
                 onConfirm={handleConfirmNa}
             />
+
+            {selectedProduct && (
+                <CreateVersionModal
+                    isOpen={createModalState.isOpen}
+                    initialMode={createModalState.mode}
+                    initialSource={selection}
+                    productSku={selectedProduct.sku}
+                    productName={selectedProduct.title}
+                    baseUom={selectedProduct.baseUom}
+                    versions={versions}
+                    drafts={drafts}
+                    creating={creatingVersion}
+                    onClose={() => setCreateModalState(prev => ({ ...prev, isOpen: false }))}
+                    onSubmit={handleCreateVersion}
+                />
+            )}
         </div>
     );
 }

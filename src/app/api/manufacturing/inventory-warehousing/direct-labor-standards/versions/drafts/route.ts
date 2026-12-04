@@ -59,6 +59,8 @@ export async function POST(request: Request) {
         const {
             productId,
             sourceVersionId,
+            sourceDraftId,
+            mode,
             versionName,
             baseQuantity,
             uomId,
@@ -74,11 +76,15 @@ export async function POST(request: Request) {
 
         const numProductId = Number(productId);
         const numSourceVerId = sourceVersionId ? Number(sourceVersionId) : null;
+        const numSourceDraftId = sourceDraftId ? Number(sourceDraftId) : null;
+        const resolvedMode = mode === "blank" || mode === "duplicate" ? mode : undefined;
         const userId = await getUserIdFromToken();
 
         const draft = await createDraft({
             productId: numProductId,
             sourceVersionId: numSourceVerId,
+            sourceDraftId: numSourceDraftId,
+            mode: resolvedMode,
             versionName: versionName && typeof versionName === "string" ? versionName.trim() : undefined,
             baseQuantity: baseQuantity !== undefined ? Number(baseQuantity) : undefined,
             uomId: uomId !== undefined ? Number(uomId) : undefined,

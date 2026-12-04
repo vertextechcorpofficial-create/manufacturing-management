@@ -17,7 +17,7 @@ export interface ValidatedProductEditDetails {
     productCategory: number;
     unitOfMeasurement: number;
     unitOfMeasurementCount: number;
-    densityFactor: number;
+    densityFactor: number | null;
     expectedYield: number;
     productShelfLife: number;
     maintainingQuantity: number;
@@ -31,7 +31,7 @@ export interface ValidatedProductRegistrationDetails {
     productCategory: number;
     unitOfMeasurement: number;
     unitOfMeasurementCount: number;
-    densityFactor: number;
+    densityFactor: number | null;
     expectedYield?: number;
     productShelfLife: number;
     versionName?: string;
@@ -96,7 +96,7 @@ function addEditValidationErrors(input: unknown): ProductValidationFields {
     }
 
     const densityFactor = readNumber(details.densityFactor);
-    if (densityFactor === null || densityFactor <= 0) {
+    if (densityFactor !== null && densityFactor <= 0) {
         fields.densityFactor = "Density Factor must be greater than 0.";
     }
 
@@ -145,7 +145,7 @@ export function validateProductEditDetails(input: unknown): ValidatedProductEdit
         productCategory: readPositiveId(details.productCategory) as number,
         unitOfMeasurement: readPositiveId(details.unit_of_measurement) as number,
         unitOfMeasurementCount: readNumber(details.unitOfMeasurementCount) as number,
-        densityFactor: readNumber(details.densityFactor) as number,
+        densityFactor: readNumber(details.densityFactor),
         expectedYield: (readNumber(details.expected_yield_percentage ?? details.expectedYieldPercent) ?? 100) as number,
         productShelfLife: readNumber(details.productShelfLife) as number,
         maintainingQuantity: (readNumber(details.maintaining_quantity ?? details.maintainingQuantity) ?? 0) as number,
@@ -165,10 +165,10 @@ function addRegistrationValidationErrors(input: unknown): ProductValidationField
     if (readPositiveId(productDetails.unit_of_measurement) === null) fields.baseUom = "Base UOM is required.";
 
     const uomCount = readNumber(productDetails.unit_of_measurement_count);
-    if (uomCount === null || uomCount <= 0) fields.uomCount = "UOM Count (Pack Mult) must be greater than 0.";
+    if (uomCount === null || uomCount <= 0) fields.uomCount = "UOM Count must be greater than 0.";
 
     const densityFactor = readNumber(productDetails.density_factor);
-    if (densityFactor === null || densityFactor <= 0) fields.densityFactor = "Density conversion factor must be greater than 0.";
+    if (densityFactor !== null && densityFactor <= 0) fields.densityFactor = "Density conversion factor must be greater than 0.";
 
     const shelfLife = readNumber(productDetails.product_shelf_life);
     if (shelfLife === null || shelfLife <= 0) fields.shelfLife = "Shelf Life is required and must be greater than 0.";
@@ -220,7 +220,7 @@ export function validateProductRegistration(input: unknown): ValidatedProductReg
         productCategory: readPositiveId(productDetails.product_category) as number,
         unitOfMeasurement: readPositiveId(productDetails.unit_of_measurement) as number,
         unitOfMeasurementCount: readNumber(productDetails.unit_of_measurement_count) as number,
-        densityFactor: readNumber(productDetails.density_factor) as number,
+        densityFactor: readNumber(productDetails.density_factor),
         expectedYield: resolvedExpectedYield,
         productShelfLife: readNumber(productDetails.product_shelf_life) as number,
         versionName: resolvedVersionName,
