@@ -1,6 +1,6 @@
 import React from "react";
 import { cookies } from "next/headers";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { MdBackButton } from "@/app/(master-data)/md/_components/md-back-button";
 import { Separator } from "@/components/ui/separator";
 import { NavUser } from "@/components/shared/app-sidebar/nav-user";
 import {
@@ -84,7 +84,7 @@ export default async function LotRegistryPage() {
             {/* Topbar */}
             <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b shadow-sm bg-background sm:h-16 overflow-hidden">
                 <div className="flex h-full min-w-0 items-center gap-2 px-3 sm:px-4 overflow-hidden">
-                    <SidebarTrigger className="-ml-1 shrink-0" />
+                    <MdBackButton />
                     <Separator
                         orientation="vertical"
                         className="hidden sm:block mr-2 data-[orientation=vertical]:h-4 shrink-0"
@@ -93,15 +93,11 @@ export default async function LotRegistryPage() {
                         <Breadcrumb>
                             <BreadcrumbList className="min-w-0 overflow-hidden">
                                 <BreadcrumbItem className="hidden md:block shrink-0">
-                                    <BreadcrumbLink href="#">Manufacturing</BreadcrumbLink>
-                                </BreadcrumbItem>
-                                <BreadcrumbSeparator className="hidden md:block shrink-0" />
-                                <BreadcrumbItem className="hidden md:block shrink-0">
-                                    <BreadcrumbLink href="#">Inventory & Warehousing</BreadcrumbLink>
+                                    <BreadcrumbLink href="/md">Master Data</BreadcrumbLink>
                                 </BreadcrumbItem>
                                 <BreadcrumbSeparator className="hidden md:block shrink-0" />
                                 <BreadcrumbItem className="min-w-0 overflow-hidden">
-                                    <BreadcrumbPage className="truncate max-w-[56vw] sm:max-w-[60vw] md:max-w-none">
+                                    <BreadcrumbPage className="truncate">
                                         Lot Registry
                                     </BreadcrumbPage>
                                 </BreadcrumbItem>
