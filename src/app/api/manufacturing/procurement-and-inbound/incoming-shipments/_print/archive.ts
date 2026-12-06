@@ -54,6 +54,8 @@ export interface PurchaseOrderArchiveDocument {
     documentType: string;
     fileId: string;
     fileName: string;
+    fileSize: number | null;
+    uploadedAt: string;
     workflowRevision: number;
     generatedBy: string;
     generatedAt: string;
@@ -96,17 +98,50 @@ export async function loadPurchaseOrderArchiveStatus(purchaseOrderId: number): P
     }
 
     const records = (await responseData<ArchiveRecord[]>(response)) || [];
+    const fileIds = [...new Set(records.map(record => archiveFileId(record.directus_file_id)).filter(Boolean))];
+    const fileMetadata = new Map<string, { fileSize: number | null; uploadedAt: string }>();
+    if (fileIds.length > 0) {
+        try {
+            const fileParams = new URLSearchParams({
+                "filter[id][_in]": fileIds.join(","),
+                fields: "id,filesize,uploaded_on",
+                limit: "-1"
+            });
+            const fileResponse = await procurementDirectusFetch(`/files?${fileParams.toString()}`);
+            if (fileResponse.ok) {
+                const fileBody = await fileResponse.json().catch(() => ({})) as { data?: Array<Record<string, unknown>> };
+                const fileRows = Array.isArray(fileBody?.data) ? fileBody.data : [];
+                for (const file of fileRows) {
+                    const fileId = String(file.id || "");
+                    if (!fileId) continue;
+                    const fileSize = Number(file.filesize);
+                    fileMetadata.set(fileId, {
+                        fileSize: Number.isFinite(fileSize) && fileSize >= 0 ? fileSize : null,
+                        uploadedAt: String(file.uploaded_on || "")
+                    });
+                }
+            }
+        } catch {
+            // File metadata is optional; the archive list must still render without sizes.
+        }
+    }
     const documents = records
-        .map(record => ({
-            archiveId: String(record.id || ""),
-            documentType: String(record.document_type || ""),
-            fileId: archiveFileId(record.directus_file_id),
-            fileName: String(record.file_name || ""),
-            workflowRevision: Number(record.workflow_revision) || 0,
-            generatedBy: String(record.generated_by || ""),
-            generatedAt: String(record.generated_at || ""),
-            pageCount: Number(record.page_count) || 0
-        }))
+        .map(record => {
+            const fileId = archiveFileId(record.directus_file_id);
+            const metadata = fileMetadata.get(fileId);
+            return {
+                archiveId: String(record.id || ""),
+                documentType: String(record.document_type || ""),
+                fileId,
+                fileName: String(record.file_name || ""),
+                fileSize: metadata?.fileSize ?? null,
+                uploadedAt: metadata?.uploadedAt || String(record.generated_at || ""),
+                workflowRevision: Number(record.workflow_revision) || 0,
+                generatedBy: String(record.generated_by || ""),
+                generatedAt: String(record.generated_at || ""),
+                pageCount: Number(record.page_count) || 0
+            };
+        })
         .filter(document => document.archiveId && document.documentType && document.fileId);
     const archivedDocumentTypes = [...new Set(documents.map(document => document.documentType))];
     const missingDocumentTypes = PURCHASE_ORDER_ARCHIVE_CORE_DOCUMENT_TYPES.filter(

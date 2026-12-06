@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useDebounce } from "use-debounce";
 import { toast } from "sonner";
+import { parseUtc } from "@/lib/datetime";
 import {
     Product,
     ProductVersion,
@@ -401,8 +402,8 @@ export function useFinishedGoods(initialTab: string = "details") {
 
                 const combinedList = [...draftVersions, ...(list || [])];
                 const sortedList = combinedList.sort((a: any, b: any) => {
-                    const timeA = a.updated_at ? new Date(a.updated_at).getTime() : (a.created_at ? new Date(a.created_at).getTime() : 0);
-                    const timeB = b.updated_at ? new Date(b.updated_at).getTime() : (b.created_at ? new Date(b.created_at).getTime() : 0);
+                    const timeA = parseUtc(a.updated_at || a.created_at)?.getTime() ?? 0;
+                    const timeB = parseUtc(b.updated_at || b.created_at)?.getTime() ?? 0;
                     if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) return timeB - timeA;
                     return b.version_id - a.version_id;
                 });
@@ -1414,8 +1415,8 @@ export function useFinishedGoods(initialTab: string = "details") {
                     setActiveBOMId(targetVersionId);
                     const list = await fetchVersions(numericProductId);
                     const sortedList = (list || []).sort((a: any, b: any) => {
-                        const timeA = a.updated_at ? new Date(a.updated_at).getTime() : (a.created_at ? new Date(a.created_at).getTime() : 0);
-                        const timeB = b.updated_at ? new Date(b.updated_at).getTime() : (b.created_at ? new Date(b.created_at).getTime() : 0);
+                        const timeA = parseUtc(a.updated_at || a.created_at)?.getTime() ?? 0;
+                        const timeB = parseUtc(b.updated_at || b.created_at)?.getTime() ?? 0;
                         if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) return timeB - timeA;
                         return b.version_id - a.version_id;
                     });
@@ -1549,8 +1550,8 @@ export function useFinishedGoods(initialTab: string = "details") {
                     }));
                     const combinedList = [...localDrafts, ...draftVersions, ...(vList || [])];
                     const sortedList = combinedList.sort((a: any, b: any) => {
-                        const timeA = a.updated_at ? new Date(a.updated_at).getTime() : (a.created_at ? new Date(a.created_at).getTime() : 0);
-                        const timeB = b.updated_at ? new Date(b.updated_at).getTime() : (b.created_at ? new Date(b.created_at).getTime() : 0);
+                        const timeA = parseUtc(a.updated_at || a.created_at)?.getTime() ?? 0;
+                        const timeB = parseUtc(b.updated_at || b.created_at)?.getTime() ?? 0;
                         if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) return timeB - timeA;
                         return b.version_id - a.version_id;
                     });
@@ -1993,8 +1994,8 @@ export function useFinishedGoods(initialTab: string = "details") {
                     }));
                     const combinedList = [...draftVersions, ...(list || [])];
                     const sortedList = combinedList.sort((a: any, b: any) => {
-                        const timeA = a.updated_at ? new Date(a.updated_at).getTime() : (a.created_at ? new Date(a.created_at).getTime() : 0);
-                        const timeB = b.updated_at ? new Date(b.updated_at).getTime() : (b.created_at ? new Date(b.created_at).getTime() : 0);
+                        const timeA = parseUtc(a.updated_at || a.created_at)?.getTime() ?? 0;
+                        const timeB = parseUtc(b.updated_at || b.created_at)?.getTime() ?? 0;
                         if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) return timeB - timeA;
                         return b.version_id - a.version_id;
                     });
@@ -2058,8 +2059,8 @@ export function useFinishedGoods(initialTab: string = "details") {
                 }));
                 const combinedList = [...draftVersions, ...(list || [])];
                 const sortedList = combinedList.sort((a: any, b: any) => {
-                    const timeA = a.updated_at ? new Date(a.updated_at).getTime() : (a.created_at ? new Date(a.created_at).getTime() : 0);
-                    const timeB = b.updated_at ? new Date(b.updated_at).getTime() : (b.created_at ? new Date(b.created_at).getTime() : 0);
+                    const timeA = parseUtc(a.updated_at || a.created_at)?.getTime() ?? 0;
+                    const timeB = parseUtc(b.updated_at || b.created_at)?.getTime() ?? 0;
                     if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) return timeB - timeA;
                     return b.version_id - a.version_id;
                 });

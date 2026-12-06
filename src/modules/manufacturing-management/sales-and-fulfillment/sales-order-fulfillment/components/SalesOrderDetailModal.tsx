@@ -36,6 +36,7 @@ import {
     AlertTriangle,
 } from "lucide-react";
 import { SalesOrderDetailData } from "../types";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface SalesOrderDetailModalProps {
     isOpen: boolean;
@@ -58,6 +59,7 @@ export const SalesOrderDetailModal: React.FC<SalesOrderDetailModalProps> = ({
     isProceeding,
     onProceed,
 }) => {
+    const { formatDateTime } = useTimeZone();
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
 
@@ -226,7 +228,7 @@ export const SalesOrderDetailModal: React.FC<SalesOrderDetailModalProps> = ({
                                         </div>
                                         <p className="font-semibold text-foreground text-sm leading-tight">
                                             {header.delivery_date
-                                                ? new Date(header.delivery_date).toLocaleDateString()
+                                                ? formatDateTime(header.delivery_date)
                                                 : "Not scheduled"}
                                         </p>
                                         <p className="text-[11px] text-muted-foreground mt-0.5">Target Fulfillment</p>

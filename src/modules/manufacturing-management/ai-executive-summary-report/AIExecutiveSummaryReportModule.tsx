@@ -252,14 +252,8 @@ export default function AIExecutiveSummaryReportModule() {
             {/* Main Content when loaded */}
             {payload && (
                 <>
-                    {/* Sleek Color-Themed Metric Cards */}
-                    <MetricKPICards
-                        kpis={payload.kpiCards}
-                        onSelectKpi={(key) => {
-                            const match = payload.detailedRows.find((r) => r.key.includes(key) || key.includes(r.key));
-                            if (match) handleOpenDrilldown(match);
-                        }}
-                    />
+                    {/* Sleek Color-Themed Metric Cards (Read-Only) */}
+                    <MetricKPICards kpis={payload.kpiCards} />
 
                     {/* Detailed Verified KPI Grid with Directional Variance */}
                     <DetailMetricsGrid
@@ -271,6 +265,7 @@ export default function AIExecutiveSummaryReportModule() {
 
             {/* Module-Local Dedicated Record Drilldown Modal (Expanded & Responsive) */}
             <RecordDrilldownModal
+                key={`${selectedDrilldownRow?.key ?? "none"}-${drilldownOpen ? "open" : "closed"}`}
                 row={selectedDrilldownRow}
                 open={drilldownOpen}
                 onClose={() => setDrilldownOpen(false)}

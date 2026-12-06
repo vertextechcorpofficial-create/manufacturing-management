@@ -41,6 +41,7 @@ import {
 import { useStockAdjustmentManualForm } from "../../hooks/useStockAdjustmentManualForm";
 import { isPostedStatus } from "../../utils/status-utils";
 import { formatPhDateTime, getPhCurrentTimestamp } from "../../utils/date-utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { decodeJwtPayload } from "../../utils/auth-utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -555,6 +556,7 @@ export function StockAdjustmentManualForm({
   onSelectId,
   userFullName,
 }: StockAdjustmentManualFormProps) {
+  const { timeZone } = useTimeZone();
   const router = useRouter();
   const {
     fetchById,
@@ -792,7 +794,7 @@ export function StockAdjustmentManualForm({
       doc.setFont("helvetica", "normal");
       doc.setTextColor(15, 23, 42);
       const dateStr = values.postedAt || getPhCurrentTimestamp();
-      doc.text(formatPhDateTime(dateStr, { formatType: "pdf" }), margins.left + 30, metaY + 6);
+      doc.text(formatPhDateTime(dateStr, { formatType: "pdf", timeZone }), margins.left + 30, metaY + 6);
 
       // Right Column
       const rightColX = pageWidth / 2 + 10;
@@ -1090,7 +1092,7 @@ export function StockAdjustmentManualForm({
     });
 
     doc.save(`StockAdjustmentManual_${values.doc_no}.pdf`);
-  }, [branches, companyData, form, userFullName]);
+  }, [branches, companyData, form, timeZone, userFullName]);
 
 
   // ——————————————————————————————————————————————————————————————————————————————
@@ -1807,7 +1809,7 @@ export function StockAdjustmentManualForm({
             <div className="flex items-center gap-2 bg-primary/5 dark:bg-blue-900/10 px-3 py-1.5 rounded-lg border border-primary/30 dark:border-blue-800/30">
               <span className="text-[10px] uppercase font-black text-primary/70">Posted At:</span>
               <span className="text-xs font-bold text-primary/90 dark:text-blue-300">
-                {watchedPostedAt ? formatPhDateTime(watchedPostedAt) : "-"}
+                {watchedPostedAt ? formatPhDateTime(watchedPostedAt, { timeZone }) : "-"}
               </span>
             </div>
             <div className="flex items-center gap-2 bg-primary/5 dark:bg-blue-900/10 px-3 py-1.5 rounded-lg border border-primary/30 dark:border-blue-800/30">

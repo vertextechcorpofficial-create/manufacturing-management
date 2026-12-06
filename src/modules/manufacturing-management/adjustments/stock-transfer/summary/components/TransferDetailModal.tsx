@@ -38,6 +38,7 @@ import type { OrderGroupItem, ProductRow, BranchRow } from '../../types/stock-tr
 import type { SummaryOrderGroup, SummaryAttachmentItem } from '../hooks/use-stock-transfer-summary';
 import { calculateUnitPrice, formatQuantity, resolveBranchSalesman, formatStatusForUi } from '../../services/stock-transfer.helpers';
 import { formatPhDateTime } from '../../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { SummaryPrintPreview } from './SummaryPrintPreview';
 import { getAssetUrl } from '@/lib/assets';
 
@@ -180,6 +181,7 @@ export function TransferDetailModal({
   getUnitName,
   branches,
 }: TransferDetailModalProps) {
+  const { timeZone } = useTimeZone();
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<SummaryAttachmentItem | null>(null);
 
@@ -243,11 +245,11 @@ export function TransferDetailModal({
               </div>
               <div>
                 <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest mb-1">Requested On</p>
-                <p className="font-semibold text-sm">{formatPhDateTime(group.dateRequested, { formatType: 'short' })}</p>
+                <p className="font-semibold text-sm">{formatPhDateTime(group.dateRequested, { formatType: 'short', timeZone })}</p>
               </div>
               <div>
                 <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest mb-1">Lead Date</p>
-                <p className="font-semibold text-sm">{formatPhDateTime(group.leadDate, { formatType: 'dateOnly' })}</p>
+                <p className="font-semibold text-sm">{formatPhDateTime(group.leadDate, { formatType: 'dateOnly', timeZone })}</p>
               </div>
             </div>
           </DialogHeader>
@@ -415,7 +417,7 @@ export function TransferDetailModal({
                           </span>
                           <span className="text-[10px] text-muted-foreground font-mono">
                             {formatFileSize(att.fileSize)}
-                            {att.uploadedAt ? ` • ${formatPhDateTime(att.uploadedAt, { formatType: 'dateOnly' })}` : ''}
+                            {att.uploadedAt ? ` • ${formatPhDateTime(att.uploadedAt, { formatType: 'dateOnly', timeZone })}` : ''}
                           </span>
                         </div>
 
@@ -477,25 +479,25 @@ export function TransferDetailModal({
               <div className="space-y-1">
                 <p className="text-[9px] text-muted-foreground uppercase font-bold tracking-tighter">Requested By</p>
                 <p className="text-xs font-semibold">{getUserName(group.encoderId)}</p>
-                <p className="text-[10px] text-muted-foreground">{formatPhDateTime(group.dateRequested, { formatType: 'short' })}</p>
+                <p className="text-[10px] text-muted-foreground">{formatPhDateTime(group.dateRequested, { formatType: 'short', timeZone })}</p>
               </div>
               
               <div className="space-y-1">
                 <p className="text-[9px] text-muted-foreground uppercase font-bold tracking-tighter">Approved By</p>
                 <p className="text-xs font-semibold">{group.dateApproved ? getUserName(group.approverId) : '—'}</p>
-                <p className="text-[10px] text-muted-foreground">{group.dateApproved ? formatPhDateTime(group.dateApproved, { formatType: 'short' }) : '—'}</p>
+                <p className="text-[10px] text-muted-foreground">{group.dateApproved ? formatPhDateTime(group.dateApproved, { formatType: 'short', timeZone }) : '—'}</p>
               </div>
               
               <div className="space-y-1">
                 <p className="text-[9px] text-muted-foreground uppercase font-bold tracking-tighter">Dispatched By</p>
                 <p className="text-xs font-semibold">{group.dateDispatched ? getUserName(group.dispatcherId) : '—'}</p>
-                <p className="text-[10px] text-muted-foreground">{group.dateDispatched ? formatPhDateTime(group.dateDispatched, { formatType: 'short' }) : '—'}</p>
+                <p className="text-[10px] text-muted-foreground">{group.dateDispatched ? formatPhDateTime(group.dateDispatched, { formatType: 'short', timeZone }) : '—'}</p>
               </div>
               
               <div className="space-y-1">
                 <p className="text-[9px] text-muted-foreground uppercase font-bold tracking-tighter">Received By</p>
                 <p className="text-xs font-semibold">{group.dateReceived ? getUserName(group.receiverId) : '—'}</p>
-                <p className="text-[10px] text-muted-foreground">{group.dateReceived ? formatPhDateTime(group.dateReceived, { formatType: 'short' }) : '—'}</p>
+                <p className="text-[10px] text-muted-foreground">{group.dateReceived ? formatPhDateTime(group.dateReceived, { formatType: 'short', timeZone }) : '—'}</p>
               </div>
             </div>
           </div>

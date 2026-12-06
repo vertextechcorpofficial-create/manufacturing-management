@@ -2,6 +2,7 @@ import type { CanonicalJobOrderStatus } from "../job-order-status";
 
 /** Restricted to the stored Job Order vocabulary — see job-order-status.ts. */
 export type PPRStatusFilter = "all" | CanonicalJobOrderStatus;
+export type PPRUnitMode = "highest" | "lowest";
 
 export interface ProductionPerformanceFilters {
     dateFrom: string;
@@ -9,12 +10,17 @@ export interface ProductionPerformanceFilters {
     productId: string;
     workCenterId: string;
     status: PPRStatusFilter;
+    unitMode: PPRUnitMode;
 }
 
 export interface PPRFilterProductOption {
     id: number;
     code: string;
     name: string;
+    rawName?: string;
+    baseUnitLabel?: string;
+    highestUnitLabel?: string;
+    lowestUnitLabel?: string;
     categoryName?: string;
 }
 
@@ -41,6 +47,11 @@ export interface PPRKpiMetrics {
     totalDowntimeHrs: number | null;
     totalJobOrders: number;
     completedJobOrders: number;
+    evaluatedJobOrders?: number;
+    excludedJobOrders?: number;
+    inProcessScrapQty?: number;
+    qaRejectedQty?: number;
+    totalRejectedQty?: number;
     completionRatePct: number | null;
 }
 
@@ -79,6 +90,9 @@ export interface PPRRouteHeatmapCell {
     operationName: string;
     scrapRatePct: number | null;
     yieldQty: number | null;
+    rejectedQty?: number;
+    scrapQty?: number;
+    totalLossQty?: number;
     ledgerRowCount: number;
 }
 
@@ -114,7 +128,11 @@ export interface PPRJobOrderRow {
     jobOrderId: number;
     jobOrderNo: string;
     productId: number;
+    parentProductId?: number;
     productName: string;
+    baseUnitLabel?: string;
+    sourceUnitLabel?: string | null;
+    conversionFactor?: number;
     status: string;
     startDate: string | null;
     endDate: string | null;
@@ -128,6 +146,9 @@ export interface PPRJobOrderRow {
     cycleTimeHrs: number | null;
     workCenterId: number | null;
     workCenterName: string | null;
+    excludedFromAverages?: boolean;
+    exclusionReason?: string | null;
+    bomStandardQty?: number | null;
 }
 
 export interface PPRYieldLedgerRow {
@@ -175,6 +196,9 @@ export interface PPRJobOrderDetail {
     jobOrderId: number;
     jobOrderNo: string;
     productName: string;
+    baseUnitLabel?: string;
+    sourceUnitLabel?: string | null;
+    conversionFactor?: number;
     status: string;
     targetQty: number;
     actualQtyProduced: number | null;
@@ -245,6 +269,7 @@ export interface ProductionPerformanceReportPayload {
         productLabel: string;
         workCenterLabel: string;
         statusLabel: string;
+        unitMode?: PPRUnitMode;
         freshnessCutoff: string;
         totalRecordsEvaluated: number;
         aiTier?: AiTierInfo;

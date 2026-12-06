@@ -13,6 +13,7 @@ import type {
 import { CreateStockTransferSchema, UpdateStockTransferSchema, UpdateItemValue } from "../types/stock-transfer.schema";
 import { ensureLotForBranch } from "../services/lot-tracking.service";
 import { allocateStock } from "../services/stock-allocation.engine";
+import { nowUtcSql } from "@/lib/datetime";
 import type { LotAllocationGroup, QAStatus } from "../types/lot-tracking.types";
 
 /**
@@ -691,15 +692,8 @@ export async function createTransfer(payload: CreateTransferPayload, userId?: nu
   const validated = CreateStockTransferSchema.parse(payload);
   
   const orderNo = helpers.generateOrderNo(validated.sourceBranch, validated.targetBranch);
-  const nowPHT = new Date().toLocaleString("sv-SE", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).replace(" ", "T");
+  const nowPHT = nowUtcSql();
+  if (!nowPHT) throw new Error("Failed to generate UTC timestamp.");
 
   // 2. Prepare Directus payloads (1 row per product item in mm_stock_transfer)
   interface ItemWithAllocations {
@@ -862,15 +856,8 @@ export async function updateTransferStatus(payload: UpdateTransferPayload): Prom
   const validated = UpdateStockTransferSchema.parse(payload);
 
   // 2. Normalize updates (handle both 'items' and 'ids' formats)
-  const nowPHT = new Date().toLocaleString("sv-SE", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).replace(" ", "T");
+  const nowPHT = nowUtcSql();
+  if (!nowPHT) throw new Error("Failed to generate UTC timestamp.");
   const rawItems: UpdateItemValue[] = validated.items || (validated.ids || []).map(id => ({
     id,
     status: validated.status || "REQUESTED"
@@ -1509,15 +1496,8 @@ export async function manualReceiveItems(ids: number[], status: string, userId?:
   if (targetItems.length === 0) return { success: true };
 
   const dbStatus = helpers.formatStatusForDb(status);
-  const nowPHT = new Date().toLocaleString("sv-SE", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).replace(" ", "T");
+  const nowPHT = nowUtcSql();
+  if (!nowPHT) throw new Error("Failed to generate UTC timestamp.");
 
   const updates = targetItems.map(item => ({
     id: item.id,

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 import { authorizeProductionPerformanceReport } from "../auth";
 import { resolveServerAiTier } from "../_report-service";
-import { runCoreAiAnalysis, parseJsonSafe } from "@/lib/ai";
+import { runCoreAiAnalysis, parseJsonSafe, aiJsonSuccess, aiJsonError } from "@/lib/ai";
 import type { GlobalAiTierSlug } from "@/lib/ai";
+import { PPR_THRESHOLDS } from "@/modules/manufacturing-management/production-performance-report/constants";
 import type {
     PPRBottleneckItem,
     PPRCorrectiveActionItem,
@@ -87,12 +89,13 @@ function buildDeterministicAnalysis(report: ProductionPerformanceReportPayload):
         });
     }
 
-    if (worstWorkCenter && (worstWorkCenter.avgScrapRatePct || 0) > 2) {
+    if (worstWorkCenter && (worstWorkCenter.avgScrapRatePct || 0) > PPR_THRESHOLDS.scrap.goodMax) {
         bottlenecks.push({
             id: "btn-2",
             area: `Station: ${worstWorkCenter.workCenterName}`,
             impact: `Elevated station scrap rate of ${worstWorkCenter.avgScrapRatePct}% across ${worstWorkCenter.jobOrderCount} batches.`,
-            severity: worstWorkCenter.avgScrapRatePct! > 5 ? "critical" : "medium",
+            severity:
+                worstWorkCenter.avgScrapRatePct! > PPR_THRESHOLDS.scrap.warnMax ? "critical" : "medium",
             evidence: `Throughput log shows ${worstWorkCenter.actualQty.toLocaleString()} produced units with active scrap generation.`
         });
     }
@@ -115,7 +118,11 @@ function buildDeterministicAnalysis(report: ProductionPerformanceReportPayload):
             title: `Station Recalibration for ${worstWorkCenter.workCenterName}`,
             description:
                 "Inspect mechanical condition, tooling alignment and feed speed on the station carrying the highest recorded scrap share.",
-            priority: worstWorkCenter.avgScrapRatePct && worstWorkCenter.avgScrapRatePct > 5 ? "critical" : "high",
+            priority:
+                worstWorkCenter.avgScrapRatePct &&
+                worstWorkCenter.avgScrapRatePct > PPR_THRESHOLDS.scrap.warnMax
+                    ? "critical"
+                    : "high",
             targetMetric: "Scrap Rate"
         });
     }
@@ -145,7 +152,7 @@ function buildDeterministicAnalysis(report: ProductionPerformanceReportPayload):
     }
 
     const riskFlags: PPRRiskFlagItem[] = [];
-    if (kpis.avgScrapRatePct && kpis.avgScrapRatePct > 5) {
+    if (kpis.avgScrapRatePct && kpis.avgScrapRatePct > PPR_THRESHOLDS.scrap.warnMax) {
         riskFlags.push({
             id: "risk-1",
             flag: "Excess Material Scrap Loss",
@@ -161,11 +168,11 @@ function buildDeterministicAnalysis(report: ProductionPerformanceReportPayload):
             severity: "high"
         });
     }
-    if (kpis.avgYieldRatePct && kpis.avgYieldRatePct < 85) {
+    if (kpis.avgYieldRatePct && kpis.avgYieldRatePct < PPR_THRESHOLDS.yield.warnMin) {
         riskFlags.push({
             id: "risk-3",
             flag: "Below-Target Yield Completion",
-            detail: `Average yield of ${kpis.avgYieldRatePct}% is below the 85% level this report colours as attention.`,
+            detail: `Average yield of ${kpis.avgYieldRatePct}% is below the ${PPR_THRESHOLDS.yield.warnMin}% level this report colours as attention.`,
             severity: "medium"
         });
     }
@@ -311,16 +318,17 @@ Rules:
             meta: {
                 modelUsed: coreRes.governance?.modelUsed || "Unspecified model",
                 isFallback: isDeterministic,
-                generatedAt: new Date().toISOString(),
+                generatedAt: nowUtcSql(),
                 freshnessCutoff: report.meta.freshnessCutoff,
                 aiTier: tierInfo
             }
         };
 
-        return NextResponse.json(finalPayload);
+        return aiJsonSuccess(finalPayload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to generate AI production analysis.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "production-performance-report",
+            context: "ai"
+        });
     }
 }

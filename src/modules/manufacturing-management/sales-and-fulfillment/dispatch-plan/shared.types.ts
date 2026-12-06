@@ -2,12 +2,12 @@
 // Used by both dispatch-plan-creation and dispatch-plan-approval sub-modules.
 
 export type DispatchPlanStatus =
-  | "Pending"
   | "For Approval"
-  | "Approved"
-  | "Rejected"
-  | "Returned for Correction"
-  | "Dispatched";
+  | "For Clearance"
+  | "Posted"
+  | "Reject"
+  | "For Dispatch"
+  | "For Inbound";
 
 export type SalesOrderStatus =
   | "Draft"

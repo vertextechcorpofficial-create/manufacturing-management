@@ -12,6 +12,7 @@ export interface WarehouseReceivingPrintableLine {
     previouslyReceivedQuantity: number;
     receivingQuantity: number;
     overageOrRemaining: string;
+    isUnlisted?: boolean;
 }
 
 export interface WarehouseReceivingPrintableSnapshot {
@@ -145,7 +146,7 @@ async function loadPurchaseOrder(purchaseOrderId: number): Promise<DirectusRecor
 async function loadLines(purchaseOrderId: number): Promise<DirectusRecord[]> {
     const params = new URLSearchParams({
         "filter[purchase_order_id][_eq]": String(purchaseOrderId),
-        fields: "purchase_order_product_id,purchase_order_id,product_id,ordered_quantity",
+        fields: "purchase_order_product_id,purchase_order_id,product_id,ordered_quantity,is_unlisted",
         limit: "-1",
         sort: "purchase_order_product_id"
     });
@@ -257,21 +258,24 @@ export async function loadWarehouseReceivingPrintableData(input: {
     const printableLines = lines.map((line, index) => {
         const id = lineId(line) || 0;
         const product = productsById.get(productId(line) || 0);
-        const orderedQuantity = Math.max(0, numberValue(line.ordered_quantity));
-        const previouslyReceivedQuantity = previousByLine.get(id) || 0;
+        const isUnlisted = isOne(line.is_unlisted);
+        const orderedQuantity = isUnlisted ? 0 : Math.max(0, numberValue(line.ordered_quantity));
+        const previouslyReceivedQuantity = isUnlisted ? 0 : (previousByLine.get(id) || 0);
         const receivingQuantity = currentByLine.get(id) || 0;
         const allowableQuantity = Math.max(0, orderedQuantity - previouslyReceivedQuantity);
         const overage = Math.max(0, receivingQuantity - allowableQuantity);
         const remaining = Math.max(0, allowableQuantity - receivingQuantity);
+        const productName = textValue(product?.product_name, `Product #${productId(line) || ""}`);
         return {
             lineNumber: index + 1,
             itemCode: textValue(product?.product_code, `LINE-${index + 1}`),
-            description: textValue(product?.product_name, `Product #${productId(line) || ""}`),
+            description: isUnlisted ? `[UNLISTED] ${productName}` : productName,
             uom: productUnit(product),
             orderedQuantity,
             previouslyReceivedQuantity,
             receivingQuantity,
-            overageOrRemaining: overage > 1e-9 ? `+${quantity(overage)}` : quantity(remaining)
+            overageOrRemaining: isUnlisted ? "Unlisted" : overage > 1e-9 ? `+${quantity(overage)}` : quantity(remaining),
+            isUnlisted
         };
     });
     const totalEntered = printableLines.reduce((sum, line) => sum + line.receivingQuantity, 0);

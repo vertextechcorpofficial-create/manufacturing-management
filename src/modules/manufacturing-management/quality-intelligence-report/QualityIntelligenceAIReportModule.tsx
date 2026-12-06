@@ -21,6 +21,12 @@ import { RootCauseHypothesesTab } from "./components/RootCauseHypothesesTab";
 import { BatchTraceDetailModal } from "./components/BatchTraceDetailModal";
 import { QualityAICopilotDrawer } from "./components/QualityAICopilotDrawer";
 import { getThisMonthDates } from "./utils/dateUtils";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import {
+    resolveAiToastFeedback,
+    sanitizeUserErrorMessage
+} from "@/lib/ai/user-friendly-errors";
 import type {
     QualityAICommentaryPayload,
     QualityFilterCatalogPayload,
@@ -37,7 +43,8 @@ function defaultFilters(): QualityFilters {
         productId: "all",
         workCenterId: "all",
         shiftName: "all",
-        status: "all"
+        status: "all",
+        unitMode: "highest"
     };
 }
 
@@ -54,6 +61,7 @@ const TABS: Array<{
 ];
 
 export default function QualityIntelligenceAIReportModule() {
+    const { timeZone } = useTimeZone();
     // Dual filter state: draft vs applied
     const [draftFilters, setDraftFilters] = useState<QualityFilters>(INITIAL_FILTERS);
     const [appliedFilters, setAppliedFilters] = useState<QualityFilters>(INITIAL_FILTERS);
@@ -97,7 +105,7 @@ export default function QualityIntelligenceAIReportModule() {
                 );
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${res.status}`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "filters"));
                 }
                 const data = (await res.json()) as QualityFilterCatalogPayload;
                 setCatalog({
@@ -107,7 +115,7 @@ export default function QualityIntelligenceAIReportModule() {
                 });
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                toast.error("Unable to load quality filter options.");
+                toast.error(sanitizeUserErrorMessage(err, "filters"));
             } finally {
                 setCatalogLoading(false);
             }
@@ -132,7 +140,8 @@ export default function QualityIntelligenceAIReportModule() {
                     productId: appliedFilters.productId,
                     workCenterId: appliedFilters.workCenterId,
                     shiftName: appliedFilters.shiftName,
-                    status: appliedFilters.status
+                    status: appliedFilters.status,
+                    unitMode: appliedFilters.unitMode
                 });
 
                 const res = await fetch(
@@ -142,7 +151,7 @@ export default function QualityIntelligenceAIReportModule() {
 
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${res.status}`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "report"));
                 }
 
                 const data = (await res.json()) as QualityReportPayload;
@@ -159,7 +168,7 @@ export default function QualityIntelligenceAIReportModule() {
             } catch (err: unknown) {
                 appliedReasonRef.current = null;
                 if ((err as Error)?.name === "AbortError") return;
-                const msg = (err as Error)?.message || "Failed to load quality report telemetry.";
+                const msg = sanitizeUserErrorMessage(err, "report");
                 setError(msg);
                 toast.error(msg);
             } finally {
@@ -174,6 +183,13 @@ export default function QualityIntelligenceAIReportModule() {
         loadReport(controller.signal);
         return () => controller.abort();
     }, [loadReport]);
+
+    // Handle instant Highest/Lowest Unit toggle switch
+    const handleUnitModeSwitch = (unitMode: QualityFilters["unitMode"]) => {
+        const updated: QualityFilters = { ...draftFilters, unitMode };
+        setDraftFilters(updated);
+        setAppliedFilters(updated);
+    };
 
     // Handle Apply button click: mark reason and update applied filters
     const handleApplyFilters = () => {
@@ -205,16 +221,35 @@ export default function QualityIntelligenceAIReportModule() {
                 }
             );
 
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || `HTTP ${res.status}`);
+            const data = (await res.json().catch(() => null)) as
+                | (QualityAICommentaryPayload & { error?: unknown })
+                | null;
+
+            if (!res.ok || !data || data.error) {
+                throw new Error(sanitizeUserErrorMessage(data?.error ?? data, "ai"));
             }
 
-            const data = (await res.json()) as QualityAICommentaryPayload;
+            const summaryText = typeof data.executiveSummary === "string" ? data.executiveSummary.trim() : "";
+            if (
+                !summaryText ||
+                summaryText.startsWith('{"error"') ||
+                (summaryText.startsWith("{") && summaryText.includes('"UNAVAILABLE"'))
+            ) {
+                throw new Error(sanitizeUserErrorMessage(summaryText || "Empty AI response", "ai"));
+            }
+
             setAiCommentary(data);
-            toast.success("Quality Copilot analysis synthesized.");
+            const feedback = resolveAiToastFeedback(
+                data.meta,
+                "Quality Copilot analysis synthesized."
+            );
+            if (feedback.level === "warning") {
+                toast.warning(feedback.message);
+            } else {
+                toast.success(feedback.message);
+            }
         } catch (err: unknown) {
-            const msg = (err as Error)?.message || "Failed to generate Quality AI analysis.";
+            const msg = sanitizeUserErrorMessage(err, "ai");
             setAiError(msg);
             toast.error(msg);
         } finally {
@@ -239,7 +274,7 @@ export default function QualityIntelligenceAIReportModule() {
 
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || `HTTP ${res.status}`);
+                throw new Error(sanitizeUserErrorMessage(err.error, "export"));
             }
 
             if (format === "pdf") {
@@ -258,16 +293,16 @@ export default function QualityIntelligenceAIReportModule() {
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
-            a.download = `Quality-Intelligence-Report-${new Date().toISOString().slice(0, 10)}.xlsx`;
+            const todayFmt = formatInZone(new Date(), timeZone);
+            const fileDate = todayFmt !== "-" ? todayFmt.slice(0, 10) : nowUtcSql().slice(0, 10);
+            a.download = `Quality-Intelligence-Report-${fileDate}.xlsx`;
             document.body.appendChild(a);
             a.click();
             window.URL.revokeObjectURL(url);
             document.body.removeChild(a);
             toast.success("Excel report downloaded successfully.");
         } catch (err: unknown) {
-            const msg =
-                (err as Error)?.message ||
-                (format === "pdf" ? "Failed to prepare printable report." : "Failed to download Excel workbook.");
+            const msg = sanitizeUserErrorMessage(err, "export");
             toast.error(msg);
         } finally {
             setExportingFormat(null);
@@ -295,6 +330,7 @@ export default function QualityIntelligenceAIReportModule() {
                     onDraftChange={(updates) =>
                         setDraftFilters((prev) => ({ ...prev, ...updates }))
                     }
+                    onUnitModeSwitch={handleUnitModeSwitch}
                     onApplyFilters={handleApplyFilters}
                     onResetFilters={handleResetFilters}
                     onOpenAiInsights={() => setIsAiDrawerOpen(true)}
@@ -392,6 +428,7 @@ export default function QualityIntelligenceAIReportModule() {
             {/* Batch Trace Detail Drilldown Modal */}
             <BatchTraceDetailModal
                 jobOrderId={selectedJobOrderId}
+                unitMode={appliedFilters.unitMode}
                 open={isDetailModalOpen}
                 onOpenChange={setIsDetailModalOpen}
             />

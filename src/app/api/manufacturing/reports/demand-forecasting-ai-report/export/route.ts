@@ -4,6 +4,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { authorizeDemandForecastingReport } from "../auth";
 import { buildDemandForecastReport } from "../_report-service";
+import { aiJsonError } from "@/lib/ai";
 import type {
     DemandAICommentaryPayload,
     DemandForecastFilters,
@@ -56,6 +57,10 @@ async function buildExcelBuffer(
         { field: "Branch", value: report.meta.branchLabel },
         { field: "Product Scope", value: report.meta.productLabel },
         { field: "Customer Region Scope", value: report.meta.regionLabel },
+        {
+            field: "Unit Aggregation",
+            value: report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"
+        },
         { field: "Unit Scope", value: unitTag },
         {
             field: "Expected Demand (Baseline)",
@@ -258,7 +263,7 @@ function buildPdfBuffer(
         58
     );
     doc.text(
-        `Units: ${unitTag} | Scenario: ${assumptions.demandAdjustmentPct >= 0 ? "+" : ""}${assumptions.demandAdjustmentPct}% demand, ${assumptions.confidenceLevel}% confidence, ${assumptions.safetyStockDays}d safety stock | Generated: ${report.meta.freshnessCutoff}`,
+        `Units: ${unitTag} (${report.meta.unitMode === "lowest" ? "Lowest Unit" : "Highest Unit"}) | Scenario: ${assumptions.demandAdjustmentPct >= 0 ? "+" : ""}${assumptions.demandAdjustmentPct}% demand, ${assumptions.confidenceLevel}% confidence, ${assumptions.safetyStockDays}d safety stock | Generated: ${report.meta.freshnessCutoff}`,
         40,
         72
     );
@@ -475,8 +480,9 @@ export async function POST(request: Request) {
             }
         });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to export demand forecasting report.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "export"
+        });
     }
 }

@@ -1,5 +1,5 @@
 import React from "react";
-import { Search, RefreshCw, Pencil, Loader2, Boxes, ChevronsLeft, ChevronsRight, Plus } from "lucide-react";
+import { Search, RefreshCw, Pencil, Loader2, Boxes, ChevronsLeft, ChevronsRight, Plus, Printer } from "lucide-react";
 import { Lot } from "../types";
 import {
     Table,
@@ -27,6 +27,8 @@ interface LotTableProps {
     onEdit: (lot: Lot) => void;
     onRefresh: () => void;
     onAddClick?: () => void;
+    onPrintAll: () => void;
+    onPrintLot: (lot: Lot) => void;
 }
 
 export default function LotTable({
@@ -36,7 +38,9 @@ export default function LotTable({
     onSearchChange,
     onEdit,
     onRefresh,
-    onAddClick
+    onAddClick,
+    onPrintAll,
+    onPrintLot
 }: LotTableProps) {
     const [currentPage, setCurrentPage] = React.useState(1);
     const [pageSize, setPageSize] = React.useState(10);
@@ -72,6 +76,15 @@ export default function LotTable({
                 <div className="flex items-center gap-2 w-full sm:w-auto shrink-0 justify-end">
                     <Button variant="outline" size="icon" onClick={onRefresh} className="h-9 w-9">
                         <RefreshCw className="h-4 w-4" />
+                    </Button>
+                    <Button
+                        variant="outline"
+                        onClick={onPrintAll}
+                        disabled={loading || filteredLots.length === 0}
+                        className="h-9 gap-1.5 shrink-0"
+                    >
+                        <Printer className="h-4 w-4" />
+                        Print Barcodes
                     </Button>
                     {onAddClick && (
                         <Button
@@ -110,7 +123,7 @@ export default function LotTable({
                                 <TableHead>UOM</TableHead>
                                 <TableHead>Max Capacity</TableHead>
                                 <TableHead>Created By</TableHead>
-                                <TableHead className="text-right w-[100px]">Actions</TableHead>
+                                <TableHead className="text-right w-[130px]">Actions</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -162,6 +175,16 @@ export default function LotTable({
                                         </TableCell>
                                         <TableCell className="text-right">
                                             <div className="flex justify-end gap-1">
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    onClick={() => onPrintLot(lot)}
+                                                    title="Print rack barcode"
+                                                    aria-label="Print rack barcode"
+                                                    className="h-8 w-8 text-muted-foreground hover:text-primary"
+                                                >
+                                                    <Printer className="h-4 w-4" />
+                                                </Button>
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"

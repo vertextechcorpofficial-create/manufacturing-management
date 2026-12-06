@@ -71,27 +71,30 @@ interface DirectusSalesOrder {
     remarks?: string;
 }
 
-interface DirectusDispatchPlan {
-    dispatch_id: number;
-    dispatch_no: string;
-    dispatch_date?: string | null;
-    departure_date?: string | null;
-    arrival_date?: string | null;
+interface DirectusPostDispatchPlan {
+    id: number;
+    doc_no?: string | null;
     driver_id?: number | null;
-    helper_id?: number | null;
     vehicle_id?: number | null;
-    branch_id?: number | null;
+    starting_point?: number | null;
     status: string;
-    total_amount?: number | null;
+    amount?: number | null;
     remarks?: string | null;
-    created_at?: string | null;
-    is_delete?: number | boolean | string | { type?: string; data?: number[] } | null;
+    date_encoded?: string | null;
+    estimated_time_of_dispatch?: string | null;
+    time_of_dispatch?: string | null;
+    time_of_arrival?: string | null;
+    cleared_by?: number | null;
 }
 
-interface DirectusDispatchDetail {
-    detail_id: number;
-    dispatch_id: number;
-    sales_order_id: number;
+interface DirectusPostDispatchInvoice {
+    id: number;
+    post_dispatch_plan_id: number;
+    invoice_id: number;
+    sequence?: number | null;
+    status?: string | null;
+    isCleared?: number | null;
+    remarks?: string | null;
 }
 
 interface DirectusSalesOrderDetail {
@@ -155,31 +158,25 @@ export async function GET(req: NextRequest) {
         const branches: DirectusBranch[] = branchRes.ok ? (await branchRes.json()).data || [] : [];
         const branchMap = new Map<number, DirectusBranch>(branches.map((b) => [Number(b.id), b]));
 
-        // 2. Fetch candidate dispatch plans (lightweight list with only existing fields)
+        // 2. Fetch candidate post_dispatch_plan records
         const dispatchQs = new URLSearchParams();
         dispatchQs.set("limit", "-1");
-        dispatchQs.set("sort", "-created_at,-dispatch_id");
-        dispatchQs.set("fields", "dispatch_id,dispatch_no,dispatch_date,driver_id,vehicle_id,branch_id,status,total_amount,remarks,created_at,is_delete");
-        dispatchQs.set("filter[status][_in]", "Dispatched,Approved,Completed,Delivered,Audited");
+        dispatchQs.set("sort", "-date_encoded,-id");
+        dispatchQs.set(
+            "fields",
+            "id,doc_no,driver_id,vehicle_id,starting_point,status,amount,remarks,date_encoded,estimated_time_of_dispatch,time_of_dispatch,time_of_arrival,cleared_by"
+        );
+        dispatchQs.set("filter[status][_in]", "For Clearance,Posted,For Dispatch,For Inbound");
 
         if (branchIdParam && branchIdParam !== "All") {
-            dispatchQs.set("filter[branch_id][_eq]", String(branchIdParam));
+            dispatchQs.set("filter[starting_point][_eq]", String(branchIdParam));
         }
 
         const dpRes = await fetch(
-            `${DIRECTUS_URL}/items/dispatch_plan?${dispatchQs.toString()}`,
+            `${DIRECTUS_URL}/items/post_dispatch_plan?${dispatchQs.toString()}`,
             { headers: directusHeaders, cache: "no-store" }
         );
-        const allDispatchPlansRaw: DirectusDispatchPlan[] = dpRes.ok ? (await dpRes.json()).data || [] : [];
-        const allDispatchPlans = allDispatchPlansRaw.filter((dp) => {
-            const isDel = dp.is_delete;
-            if (isDel === true || isDel === 1 || isDel === "1") return false;
-            if (isDel && typeof isDel === "object" && "data" in isDel) {
-                const d = (isDel as { data?: number[] }).data;
-                if (Array.isArray(d) && d.length > 0 && d[0] === 1) return false;
-            }
-            return true;
-        });
+        const allDispatchPlans: DirectusPostDispatchPlan[] = dpRes.ok ? (await dpRes.json()).data || [] : [];
 
         // 3. Fetch drivers and vehicles only for candidate plans
         const candidateDriverIds = [...new Set(allDispatchPlans.map((dp) => Number(dp.driver_id)).filter(Boolean))];
@@ -230,43 +227,69 @@ export async function GET(req: NextRequest) {
                 : Promise.resolve(null),
         ]);
 
-        // 4. Search matching dispatch_ids if a search term was provided
+        // 4. Search matching post_dispatch_plan IDs if a search term was provided
         const matchingDispatchIdsFromSearch = new Set<number>();
         if (search) {
             try {
                 const [soSearchRes, invSearchRes, custSearchRes] = await Promise.all([
-                    fetch(`${DIRECTUS_URL}/items/sales_order?filter[order_no][_icontains]=${encodeURIComponent(search)}&fields=order_id&limit=50`, { headers: directusHeaders, cache: "no-store" }),
+                    fetch(`${DIRECTUS_URL}/items/sales_order?filter[order_no][_icontains]=${encodeURIComponent(search)}&fields=order_id,order_no&limit=50`, { headers: directusHeaders, cache: "no-store" }),
                     fetch(`${DIRECTUS_URL}/items/sales_invoice?filter[invoice_no][_icontains]=${encodeURIComponent(search)}&fields=order_id,invoice_id&limit=50`, { headers: directusHeaders, cache: "no-store" }),
                     fetch(`${DIRECTUS_URL}/items/customer?filter[customer_name][_icontains]=${encodeURIComponent(search)}&fields=customer_code&limit=50`, { headers: directusHeaders, cache: "no-store" }),
                 ]);
-                const soIds: number[] = [];
+                const orderKeys: string[] = [];
+                const directInvoiceIds: number[] = [];
                 if (soSearchRes.ok) {
                     const data = (await soSearchRes.json()).data || [];
-                    soIds.push(...data.map((x: { order_id: number }) => Number(x.order_id)));
+                    for (const x of data as Array<{ order_id: number; order_no?: string }>) {
+                        if (x.order_id) orderKeys.push(String(x.order_id));
+                        if (x.order_no) orderKeys.push(x.order_no);
+                    }
                 }
                 if (invSearchRes.ok) {
                     const data = (await invSearchRes.json()).data || [];
-                    for (const i of data) {
-                        if (i.order_id && !isNaN(Number(i.order_id))) soIds.push(Number(i.order_id));
+                    for (const i of data as Array<{ invoice_id?: number }>) {
+                        if (i.invoice_id) directInvoiceIds.push(Number(i.invoice_id));
                     }
                 }
                 if (custSearchRes.ok) {
                     const custCodes = ((await custSearchRes.json()).data || []).map((x: { customer_code: string }) => x.customer_code).filter(Boolean);
                     if (custCodes.length > 0) {
-                        const custSoRes = await fetch(`${DIRECTUS_URL}/items/sales_order?filter[customer_code][_in]=${custCodes.map(encodeURIComponent).join(",")}&fields=order_id&limit=50`, { headers: directusHeaders, cache: "no-store" });
+                        const custSoRes = await fetch(`${DIRECTUS_URL}/items/sales_order?filter[customer_code][_in]=${custCodes.map(encodeURIComponent).join(",")}&fields=order_id,order_no&limit=50`, { headers: directusHeaders, cache: "no-store" });
                         if (custSoRes.ok) {
                             const cSoData = (await custSoRes.json()).data || [];
-                            soIds.push(...cSoData.map((x: { order_id: number }) => Number(x.order_id)));
+                            for (const x of cSoData as Array<{ order_id: number; order_no?: string }>) {
+                                if (x.order_id) orderKeys.push(String(x.order_id));
+                                if (x.order_no) orderKeys.push(x.order_no);
+                            }
                         }
                     }
                 }
-                const distinctSearchOrderIds = [...new Set(soIds)].filter(Boolean);
-                if (distinctSearchOrderIds.length > 0) {
-                    const dpdRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan_details?filter[sales_order_id][_in]=${distinctSearchOrderIds.slice(0, 100).join(",")}&fields=dispatch_id&limit=-1`, { headers: directusHeaders, cache: "no-store" });
-                    if (dpdRes.ok) {
-                        const dpdData = (await dpdRes.json()).data || [];
-                        for (const d of dpdData) {
-                            if (d.dispatch_id) matchingDispatchIdsFromSearch.add(Number(d.dispatch_id));
+                const distinctOrderKeys = [...new Set(orderKeys)].filter(Boolean);
+                if (distinctOrderKeys.length > 0) {
+                    const invByOrderRes = await fetch(
+                        `${DIRECTUS_URL}/items/sales_invoice?filter[order_id][_in]=${distinctOrderKeys.slice(0, 100).map(encodeURIComponent).join(",")}&fields=invoice_id&limit=-1`,
+                        { headers: directusHeaders, cache: "no-store" }
+                    );
+                    if (invByOrderRes.ok) {
+                        const invRows = (await invByOrderRes.json()).data || [];
+                        for (const ir of invRows as Array<{ invoice_id: number }>) {
+                            if (ir.invoice_id) directInvoiceIds.push(Number(ir.invoice_id));
+                        }
+                    }
+                }
+                const distinctInvIds = [...new Set(directInvoiceIds)].filter(Boolean);
+                if (distinctInvIds.length > 0) {
+                    const pdiRes = await fetch(
+                        `${DIRECTUS_URL}/items/post_dispatch_invoices?filter[invoice_id][_in]=${distinctInvIds.slice(0, 100).join(",")}&fields=post_dispatch_plan_id&limit=-1`,
+                        { headers: directusHeaders, cache: "no-store" }
+                    );
+                    if (pdiRes.ok) {
+                        const pdiData = (await pdiRes.json()).data || [];
+                        for (const p of pdiData as Array<{ post_dispatch_plan_id?: number | { id?: number } }>) {
+                            const pId = typeof p.post_dispatch_plan_id === "object" && p.post_dispatch_plan_id !== null
+                                ? Number(p.post_dispatch_plan_id.id)
+                                : Number(p.post_dispatch_plan_id);
+                            if (pId) matchingDispatchIdsFromSearch.add(pId);
                         }
                     }
                 }
@@ -277,11 +300,11 @@ export async function GET(req: NextRequest) {
 
         // 5. Filter candidate plans by search and status
         const filteredPlans = allDispatchPlans.filter((dp) => {
-            const dpId = Number(dp.dispatch_id);
-            const bName = (branchMap.get(Number(dp.branch_id))?.branch_name || "").toLowerCase();
+            const dpId = Number(dp.id);
+            const bName = (branchMap.get(Number(dp.starting_point))?.branch_name || "").toLowerCase();
             const dName = (driverNameMap.get(Number(dp.driver_id)) || "").toLowerCase();
             const vName = (vehicleMap.get(Number(dp.vehicle_id)) || "").toLowerCase();
-            const dNo = (dp.dispatch_no || "").toLowerCase();
+            const dNo = (dp.doc_no || "").toLowerCase();
 
             const matchesSearch =
                 !search ||
@@ -296,11 +319,11 @@ export async function GET(req: NextRequest) {
             if (statusFilter === "All") return true;
             const st = (dp.status || "").toLowerCase();
             const sFilter = statusFilter.toLowerCase();
-            if (sFilter === "completed" || sFilter === "delivered" || sFilter === "fulfilled") {
-                return st === "completed" || st === "delivered";
+            if (sFilter === "completed" || sFilter === "delivered" || sFilter === "fulfilled" || sFilter === "posted") {
+                return st === "posted";
             }
-            if (sFilter === "pending") {
-                return st === "dispatched" || st === "approved";
+            if (sFilter === "pending" || sFilter === "for clearance" || sFilter === "dispatched" || sFilter === "approved") {
+                return st === "for clearance" || st === "for dispatch" || st === "for inbound";
             }
             return st === sFilter;
         });
@@ -308,10 +331,10 @@ export async function GET(req: NextRequest) {
         // 6. Compute lightweight summary metrics
         const totalDispatched = allDispatchPlans.length;
         const pendingClearance = allDispatchPlans.filter(
-            (dp) => dp.status === "Dispatched" || dp.status === "Approved"
+            (dp) => dp.status === "For Clearance" || dp.status === "For Dispatch" || dp.status === "For Inbound"
         ).length;
         const fulfilledCount = allDispatchPlans.filter(
-            (dp) => dp.status === "Completed" || dp.status === "Delivered" || dp.status === "Audited"
+            (dp) => dp.status === "Posted"
         ).length;
 
         let concernsAndReturnsCount = 0;
@@ -349,32 +372,93 @@ export async function GET(req: NextRequest) {
             });
         }
 
-        // 8. Fetch details ONLY for the paginated plans
-        const pageDispatchIds = paginatedPlans.map((dp) => Number(dp.dispatch_id)).filter(Boolean);
+        // 8. Fetch details ONLY for the paginated plans from post_dispatch_invoices
+        const pageDispatchIds = paginatedPlans.map((dp) => Number(dp.id)).filter(Boolean);
 
-        const dpDetRes = await fetch(
-            `${DIRECTUS_URL}/items/dispatch_plan_details?filter[dispatch_id][_in]=${pageDispatchIds.join(",")}&limit=-1&fields=detail_id,dispatch_id,sales_order_id`,
+        const pdiDetRes = await fetch(
+            `${DIRECTUS_URL}/items/post_dispatch_invoices?filter[post_dispatch_plan_id][_in]=${pageDispatchIds.join(",")}&limit=-1&sort=sequence,id&fields=id,post_dispatch_plan_id,invoice_id,sequence,status,isCleared,remarks`,
             { headers: directusHeaders, cache: "no-store" }
         );
-        const dispatchDetails: DirectusDispatchDetail[] = dpDetRes.ok ? (await dpDetRes.json()).data || [] : [];
+        const pdiRows: DirectusPostDispatchInvoice[] = pdiDetRes.ok ? (await pdiDetRes.json()).data || [] : [];
+
+        const pdiInvoiceIds = [...new Set(pdiRows.map((p) => Number(p.invoice_id)).filter(Boolean))];
+        const pdiInvoicesRes =
+            pdiInvoiceIds.length > 0
+                ? await fetch(
+                    `${DIRECTUS_URL}/items/sales_invoice?filter[invoice_id][_in]=${pdiInvoiceIds.join(",")}&fields=invoice_id,order_id,invoice_no&limit=-1`,
+                    { headers: directusHeaders, cache: "no-store" }
+                )
+                : null;
+        const pdiInvoicesRaw: DirectusInvoice[] =
+            pdiInvoicesRes && pdiInvoicesRes.ok ? (await pdiInvoicesRes.json()).data || [] : [];
+
+        // Resolve sales_order rows referenced by sales_invoice.order_id (numeric ID or order_no string)
+        const numericOrderRefs = new Set<number>();
+        const stringOrderRefs = new Set<string>();
+        const invRefById = new Map<number, { num: number | null; str: string | null }>();
+        for (const inv of pdiInvoicesRaw) {
+            const invId = Number(inv.invoice_id || inv.id);
+            let num: number | null = null;
+            let str: string | null = null;
+            if (typeof inv.order_id === "object" && inv.order_id !== null) {
+                const rel = inv.order_id as Record<string, unknown>;
+                const n = Number(rel.order_id || rel.id || 0);
+                if (n > 0) num = n;
+                if (rel.order_no) str = String(rel.order_no).trim();
+            } else if (inv.order_id !== undefined && inv.order_id !== null) {
+                const rawStr = String(inv.order_id).trim();
+                if (/^\d+$/.test(rawStr)) num = Number(rawStr);
+                else if (rawStr) str = rawStr;
+            }
+            if (invId) invRefById.set(invId, { num, str });
+            if (num) numericOrderRefs.add(num);
+            if (str) stringOrderRefs.add(str);
+        }
+
+        const [soByIdRes, soByNoRes] = await Promise.all([
+            numericOrderRefs.size > 0
+                ? fetch(
+                    `${DIRECTUS_URL}/items/sales_order?filter[order_id][_in]=${Array.from(numericOrderRefs).join(",")}&fields=order_id,order_no&limit=-1`,
+                    { headers: directusHeaders, cache: "no-store" }
+                )
+                : Promise.resolve(null),
+            stringOrderRefs.size > 0
+                ? fetch(
+                    `${DIRECTUS_URL}/items/sales_order?filter[order_no][_in]=${Array.from(stringOrderRefs).map(encodeURIComponent).join(",")}&fields=order_id,order_no&limit=-1`,
+                    { headers: directusHeaders, cache: "no-store" }
+                )
+                : Promise.resolve(null),
+        ]);
+        const resolvedSoRows: Array<{ order_id: number; order_no: string }> = [
+            ...(soByIdRes && soByIdRes.ok ? (await soByIdRes.json()).data || [] : []),
+            ...(soByNoRes && soByNoRes.ok ? (await soByNoRes.json()).data || [] : []),
+        ];
+        const soIdByNoMap = new Map<string, number>();
+        for (const s of resolvedSoRows) {
+            if (s.order_no && s.order_id) soIdByNoMap.set(s.order_no.trim().toLowerCase(), Number(s.order_id));
+        }
 
         const dpSoMap = new Map<number, number[]>();
         const dispatchNoByOrderId = new Map<number, string>();
-        for (const dd of dispatchDetails) {
-            const dpId = Number(dd.dispatch_id);
-            const soId = Number(dd.sales_order_id);
+        for (const pdi of pdiRows) {
+            const dpId = typeof pdi.post_dispatch_plan_id === "object" && pdi.post_dispatch_plan_id !== null
+                ? Number((pdi.post_dispatch_plan_id as { id?: number }).id)
+                : Number(pdi.post_dispatch_plan_id);
+            const invId = Number(pdi.invoice_id);
+            const ref = invRefById.get(invId);
+            const soId = ref?.num || (ref?.str ? soIdByNoMap.get(ref.str.toLowerCase()) || 0 : 0);
             if (dpId && soId) {
                 const list = dpSoMap.get(dpId) || [];
-                list.push(soId);
+                if (!list.includes(soId)) list.push(soId);
                 dpSoMap.set(dpId, list);
-                const plan = paginatedPlans.find((p) => Number(p.dispatch_id) === dpId);
-                if (plan?.dispatch_no) {
-                    dispatchNoByOrderId.set(soId, plan.dispatch_no);
+                const plan = paginatedPlans.find((p) => Number(p.id) === dpId);
+                if (plan?.doc_no) {
+                    dispatchNoByOrderId.set(soId, plan.doc_no);
                 }
             }
         }
 
-        const targetOrderIds = [...new Set(dispatchDetails.map((dd) => Number(dd.sales_order_id)).filter(Boolean))];
+        const targetOrderIds = [...new Set(Array.from(dpSoMap.values()).flat().filter(Boolean))];
 
         // 9. Fetch sales_order, sales_order_details, and sales_invoice strictly for targetOrderIds
         const [soRes, sodRes] = await Promise.all([
@@ -389,10 +473,13 @@ export async function GET(req: NextRequest) {
         const salesOrders: DirectusSalesOrder[] = soRes && soRes.ok ? (await soRes.json()).data || [] : [];
         const salesOrderDetails: DirectusSalesOrderDetail[] = sodRes && sodRes.ok ? (await sodRes.json()).data || [] : [];
 
-        const candidateInvIds = [...new Set(salesOrders.map((s) => Number(s.invoice_id)).filter(Boolean))];
+        const candidateInvIds = [...new Set([
+            ...pdiInvoiceIds,
+            ...salesOrders.map((s) => Number(s.invoice_id)).filter(Boolean),
+        ])];
         const candidateOrderNos = [...new Set(salesOrders.map((s) => s.order_no ? s.order_no.trim() : "").filter(Boolean))];
 
-        const [invByOrderRes, invByIdRes, invByNoRes, sidByOrderRes] = await Promise.all([
+        const [invByOrderRes, invByIdRes, invByNoRes, sidByOrderRes, sidByOrderNoRes] = await Promise.all([
             targetOrderIds.length > 0
                 ? fetch(`${DIRECTUS_URL}/items/sales_invoice?filter[order_id][_in]=${targetOrderIds.join(",")}&fields=*&limit=-1`, { headers: directusHeaders, cache: "no-store" })
                 : Promise.resolve(null),
@@ -405,14 +492,29 @@ export async function GET(req: NextRequest) {
             targetOrderIds.length > 0
                 ? fetch(`${DIRECTUS_URL}/items/sales_invoice_details?filter[order_id][_in]=${targetOrderIds.join(",")}&fields=detail_id,order_id,invoice_no,product_id,quantity&limit=-1`, { headers: directusHeaders, cache: "no-store" })
                 : Promise.resolve(null),
+            candidateOrderNos.length > 0
+                ? fetch(`${DIRECTUS_URL}/items/sales_invoice_details?filter[order_id][_in]=${candidateOrderNos.map(encodeURIComponent).join(",")}&fields=detail_id,order_id,invoice_no,product_id,quantity&limit=-1`, { headers: directusHeaders, cache: "no-store" })
+                : Promise.resolve(null),
         ]);
 
         const invByOrder = invByOrderRes && invByOrderRes.ok ? (await invByOrderRes.json()).data || [] : [];
         const invById = invByIdRes && invByIdRes.ok ? (await invByIdRes.json()).data || [] : [];
         const invByNo = invByNoRes && invByNoRes.ok ? (await invByNoRes.json()).data || [] : [];
         const allInvoices: DirectusInvoice[] = [...invByOrder, ...invById, ...invByNo].filter((v, idx, arr) => arr.findIndex(x => (x.invoice_id || x.id) === (v.invoice_id || v.id)) === idx);
-        const rawSidList: Array<{ detail_id: number; order_id: string | number; invoice_no: number | string; product_id?: number; quantity?: number }> =
-            sidByOrderRes && sidByOrderRes.ok ? (await sidByOrderRes.json()).data || [] : [];
+
+        const discoveredInvoiceIds = [...new Set(allInvoices.map((i) => Number(i.invoice_id || i.id)).filter(Boolean))];
+        const sidByInvIdRes = discoveredInvoiceIds.length > 0
+            ? await fetch(`${DIRECTUS_URL}/items/sales_invoice_details?filter[invoice_no][_in]=${discoveredInvoiceIds.join(",")}&fields=detail_id,order_id,invoice_no,product_id,quantity&limit=-1`, { headers: directusHeaders, cache: "no-store" })
+            : null;
+
+        const sidByOrder = sidByOrderRes && sidByOrderRes.ok ? (await sidByOrderRes.json()).data || [] : [];
+        const sidByOrderNo = sidByOrderNoRes && sidByOrderNoRes.ok ? (await sidByOrderNoRes.json()).data || [] : [];
+        const sidByInvId = sidByInvIdRes && sidByInvIdRes.ok ? (await sidByInvIdRes.json()).data || [] : [];
+        const rawSidList: Array<{ detail_id: number; order_id: string | number; invoice_no: number | string; product_id?: number; quantity?: number }> = [
+            ...sidByInvId,
+            ...sidByOrderNo,
+            ...sidByOrder,
+        ];
 
         // Check if any invoice_ids referenced in sales_invoice_details are missing
         const existingInvIds = new Set(allInvoices.map((i) => Number(i.invoice_id || i.id)));
@@ -655,6 +757,8 @@ export async function GET(req: NextRequest) {
             created_at?: string;
         }
 
+        const candidateConsolidatorDocIds = [...new Set([...targetOrderIds, ...pageInvoiceIds])].filter(Boolean);
+
         const [
             batchRes,
             resvRes,
@@ -664,6 +768,8 @@ export async function GET(req: NextRequest) {
             smRes,
             srRes,
             ustRes,
+            conInvRes,
+            conDetRes,
         ] = await Promise.all([
             pageInvoiceIds.length > 0
                 ? fetch(`${DIRECTUS_URL}/items/sales_invoice_batches?filter[invoice_id][_in]=${pageInvoiceIds.join(",")}&fields=id,invoice_id,invoice_detail_id,product_id,inventory_lot_id,lot_id,batch_no,quantity&limit=-1`, { headers: directusHeaders, cache: "no-store" })
@@ -687,6 +793,12 @@ export async function GET(req: NextRequest) {
             pageInvoiceIds.length > 0
                 ? fetch(`${DIRECTUS_URL}/items/unfulfilled_sales_transaction?filter[sales_invoice_id][_in]=${pageInvoiceIds.join(",")}&limit=-1&fields=id,sales_invoice_id,nte,isCleared,checked_by,date_acknowledged,date_created,variance_amount`, { headers: directusHeaders, cache: "no-store" })
                 : Promise.resolve(null),
+            candidateConsolidatorDocIds.length > 0
+                ? fetch(`${DIRECTUS_URL}/items/consolidator_invoices?filter[invoice_id][_in]=${candidateConsolidatorDocIds.join(",")}&fields=id,consolidator_id,invoice_id&sort=-id&limit=-1`, { headers: directusHeaders, cache: "no-store" }).catch(() => null)
+                : Promise.resolve(null),
+            pageSodDetailIds.length > 0
+                ? fetch(`${DIRECTUS_URL}/items/consolidator_details?filter[sales_order_detail_id][_in]=${pageSodDetailIds.join(",")}&fields=id,consolidator_id,sales_order_detail_id&sort=-id&limit=-1`, { headers: directusHeaders, cache: "no-store" }).catch(() => null)
+                : Promise.resolve(null),
         ]);
 
         const invoiceBatches: DirectusInvoiceBatch[] = batchRes && batchRes.ok ? (await batchRes.json()).data || [] : [];
@@ -697,6 +809,59 @@ export async function GET(req: NextRequest) {
         const salesmanList: DirectusSalesman[] = smRes && smRes.ok ? (await smRes.json()).data || [] : [];
         const salesReturnsRaw = srRes && srRes.ok ? (await srRes.json()).data || [] : [];
         const ustList: DirectusUstRecord[] = ustRes && ustRes.ok ? (await ustRes.json()).data || [] : [];
+        const rawConInvoices: Array<{ id: number; consolidator_id: number | { id?: number }; invoice_id: number }> =
+            conInvRes && conInvRes.ok ? (await conInvRes.json()).data || [] : [];
+        const rawConDetails: Array<{ id: number; consolidator_id: number | { id?: number }; sales_order_detail_id: number }> =
+            conDetRes && conDetRes.ok ? (await conDetRes.json()).data || [] : [];
+
+        // Resolve consolidator_no per order_id / invoice_id
+        const extractConId = (val: unknown): number => {
+            if (typeof val === "object" && val !== null) return Number((val as { id?: number }).id || 0);
+            return Number(val || 0);
+        };
+        const discoveredConsolidatorIds = [...new Set([
+            ...rawConInvoices.map((ci) => extractConId(ci.consolidator_id)),
+            ...rawConDetails.map((cd) => extractConId(cd.consolidator_id)),
+        ])].filter((id) => id > 0);
+
+        const consolidatorNoById = new Map<number, string>();
+        if (discoveredConsolidatorIds.length > 0) {
+            try {
+                const conRes = await fetch(
+                    `${DIRECTUS_URL}/items/consolidator?filter[id][_in]=${discoveredConsolidatorIds.join(",")}&fields=id,consolidator_no&limit=-1`,
+                    { headers: directusHeaders, cache: "no-store" }
+                );
+                if (conRes.ok) {
+                    const conData: Array<{ id: number; consolidator_no?: string }> = (await conRes.json()).data || [];
+                    for (const c of conData) {
+                        if (c.id && c.consolidator_no) {
+                            consolidatorNoById.set(Number(c.id), String(c.consolidator_no).trim());
+                        }
+                    }
+                }
+            } catch (e) {
+                console.warn("[fulfilment-and-deliveries] Error fetching consolidator headers:", e);
+            }
+        }
+
+        const consolidatorNoByDocId = new Map<number, string>();
+        for (const ci of rawConInvoices) {
+            const docId = Number(ci.invoice_id);
+            const cNo = consolidatorNoById.get(extractConId(ci.consolidator_id));
+            if (docId && cNo && !consolidatorNoByDocId.has(docId)) {
+                consolidatorNoByDocId.set(docId, cNo);
+            }
+        }
+        const orderIdBySodDetailId = new Map<number, number>(
+            salesOrderDetails.map((sod) => [Number(sod.detail_id), Number(sod.order_id)])
+        );
+        for (const cd of rawConDetails) {
+            const oId = orderIdBySodDetailId.get(Number(cd.sales_order_detail_id));
+            const cNo = consolidatorNoById.get(extractConId(cd.consolidator_id));
+            if (oId && cNo && !consolidatorNoByDocId.has(oId)) {
+                consolidatorNoByDocId.set(oId, cNo);
+            }
+        }
 
         // Fetch UST details if any ustList records exist
         const ustIds = ustList.map((u) => u.id).filter(Boolean);
@@ -959,7 +1124,7 @@ export async function GET(req: NextRequest) {
                         : [];
 
                     let sodLinesToUse = relevantSodDetails;
-                    if (targetInvoices.length > 1 && curInv) {
+                    if (curInv) {
                         const curInvIdNum = Number(curInv.invoice_id || curInv.id);
                         const invSpecificLines = relevantSodDetails.filter((sod) => {
                             const pId = Number(sod.product_id);
@@ -1383,7 +1548,10 @@ export async function GET(req: NextRequest) {
                         order_no: so?.order_no || `SO-${orderId}`,
                         order_status: so?.order_status || fallbackStatus || "Dispatched",
                         dispatch_no: tripDispatchNo || dispatchNoByOrderId.get(Number(so?.order_id || orderId)) || null,
-                        consolidator_no: null,
+                        consolidator_no:
+                            (invoiceId ? consolidatorNoByDocId.get(Number(invoiceId)) : null) ||
+                            consolidatorNoByDocId.get(Number(so?.order_id || orderId)) ||
+                            null,
                         invoice_id: invoiceId || 0,
                         invoice_no: invoiceNo,
                         invoice_date: invoiceDate ? String(invoiceDate) : "",
@@ -1410,9 +1578,11 @@ export async function GET(req: NextRequest) {
         // 11. Assemble final ConsolidatedDeliveryRecord for each paginated plan
         const dispatchRecords: ConsolidatedDeliveryRecord[] = paginatedPlans
             .map((dp) => {
-                const dpId = Number(dp.dispatch_id);
-                const branchId = Number(dp.branch_id || 1);
+                const dpId = Number(dp.id);
+                const docNo = dp.doc_no || `DP-${dpId}`;
+                const branchId = Number(dp.starting_point || 1);
                 const branchName = branchMap.get(branchId)?.branch_name || `Branch #${branchId}`;
+                const tripDate = dp.estimated_time_of_dispatch || dp.time_of_dispatch || dp.date_encoded || new Date().toISOString();
 
                 const orderIds = dpSoMap.get(dpId) || [];
                 const distinctOrderIds = [...new Set(orderIds)];
@@ -1433,15 +1603,15 @@ export async function GET(req: NextRequest) {
                     return isSoDelivered || isInvDelivered;
                 });
 
-                const isTripCleared = dp.status === "Completed" || dp.status === "Delivered" || dp.status === "Audited" || allDpOrdersCleared;
-                const effectiveTripStatus = (dp.status === "Completed" || allDpOrdersCleared) ? "Completed" : (dp.status || "Dispatched");
+                const isTripCleared = dp.status === "Posted" || allDpOrdersCleared;
+                const effectiveTripStatus = (dp.status === "Posted" || allDpOrdersCleared) ? "Posted" : (dp.status || "For Clearance");
 
                 let childOrders: ConsolidatedSalesOrderRecord[] = [];
                 if (distinctOrderIds.length > 0) {
                     childOrders = buildChildOrdersForTrip(
                         distinctOrderIds,
-                        dp.dispatch_date || dp.created_at,
-                        dp.dispatch_no,
+                        tripDate,
+                        docNo,
                         isTripCleared,
                         effectiveTripStatus
                     );
@@ -1449,19 +1619,19 @@ export async function GET(req: NextRequest) {
                     childOrders = [
                         {
                             order_id: dpId,
-                            order_no: dp.dispatch_no || `DP-${dpId}`,
-                            order_status: dp.status || "Dispatched",
-                            dispatch_no: dp.dispatch_no || `DP-${dpId}`,
+                            order_no: docNo,
+                            order_status: dp.status || "For Clearance",
+                            dispatch_no: docNo,
                             consolidator_no: null,
                             invoice_id: 0,
                             invoice_no: "---",
-                            invoice_date: dp.dispatch_date || dp.created_at || new Date().toISOString(),
+                            invoice_date: tripDate,
                             customer_code: "-",
                             customer_name: "-",
                             salesman_id: null,
                             salesman_code: null,
                             salesman_name: null,
-                            amount: Number(dp.total_amount || 0),
+                            amount: Number(dp.amount || 0),
                             remarks: dp.remarks || "",
                             fulfillment_status: isTripCleared ? "Fulfilled" : "Pending",
                             is_cleared: isTripCleared,
@@ -1478,7 +1648,7 @@ export async function GET(req: NextRequest) {
                 const totalOrdersCount = childOrders.length;
                 const totalItemsCount = childOrders.reduce((sum, o) => sum + o.items.length, 0);
                 const childOrdersSum = childOrders.reduce((sum, o) => sum + o.amount, 0);
-                const totalAmount = (dp.total_amount && Number(dp.total_amount) > 0) ? Number(dp.total_amount) : childOrdersSum;
+                const totalAmount = (dp.amount && Number(dp.amount) > 0) ? Number(dp.amount) : childOrdersSum;
 
                 if (childOrdersSum === 0 && totalAmount > 0 && childOrders.length > 0) {
                     const avgAmt = Math.round((totalAmount / childOrders.length) * 100) / 100;
@@ -1506,15 +1676,15 @@ export async function GET(req: NextRequest) {
 
                 return {
                     consolidator_id: dpId,
-                    consolidator_no: dp.dispatch_no || `DP-${dpId}`,
+                    consolidator_no: docNo,
                     dispatch_id: dpId,
-                    dispatch_no: dp.dispatch_no || `DP-${dpId}`,
+                    dispatch_no: docNo,
                     driver_name: driverNameMap.get(Number(dp.driver_id)) || (dp.driver_id ? `Driver #${dp.driver_id}` : "-"),
                     vehicle_name: dp.vehicle_id && vehicleMap.has(Number(dp.vehicle_id)) ? vehicleMap.get(Number(dp.vehicle_id))! : "3PL — Third Party Logistics",
                     status: effectiveTripStatus,
                     branch_id: branchId,
                     branch_name: branchName,
-                    dispatch_date: dp.dispatch_date || dp.created_at || new Date().toISOString(),
+                    dispatch_date: tripDate,
                     total_orders: totalOrdersCount,
                     total_items: totalItemsCount,
                     total_amount: totalAmount,
@@ -2013,6 +2183,43 @@ export async function POST(req: NextRequest) {
                     headers: directusHeaders,
                     body: JSON.stringify(invoicePayload),
                 }).catch((err) => console.warn(`[POST] Failed to update sales_invoice #${effectiveInvoiceId}:`, err));
+
+                // Update post_dispatch_invoices clearance status for this invoice on the trip
+                const targetPlanIdForPdi = Number(dispatch_id || consolidator_id);
+                if (targetPlanIdForPdi) {
+                    try {
+                        const pdiLookupRes = await fetch(
+                            `${DIRECTUS_URL}/items/post_dispatch_invoices?filter[post_dispatch_plan_id][_eq]=${targetPlanIdForPdi}&filter[invoice_id][_eq]=${effectiveInvoiceId}&fields=id&limit=1`,
+                            { headers: directusHeaders, cache: "no-store" }
+                        );
+                        if (pdiLookupRes.ok) {
+                            const pdiMatches = (await pdiLookupRes.json()).data || [];
+                            const pdiId = pdiMatches[0]?.id;
+                            if (pdiId) {
+                                const pdiStatus =
+                                    derivedStatus === "Unfulfilled / Returns"
+                                        ? "Not Fulfilled"
+                                        : derivedStatus === "Fulfilled with Returns"
+                                        ? "Fulfilled With Returns"
+                                        : derivedStatus === "Fulfilled with Concerns"
+                                        ? "Fulfilled With Concerns"
+                                        : "Fulfilled";
+                                await fetch(`${DIRECTUS_URL}/items/post_dispatch_invoices/${pdiId}`, {
+                                    method: "PATCH",
+                                    headers: directusHeaders,
+                                    body: JSON.stringify({
+                                        status: pdiStatus,
+                                        isCleared: 1,
+                                        invoiceAt: userId,
+                                        remarks: typeof orderRemarks === "string" && orderRemarks.trim().length > 0 ? orderRemarks.trim() : null,
+                                    }),
+                                }).catch((err) => console.warn(`[POST] Failed to update post_dispatch_invoices #${pdiId}:`, err));
+                            }
+                        }
+                    } catch (pdiErr) {
+                        console.warn(`[POST] Error updating post_dispatch_invoices for invoice #${effectiveInvoiceId}:`, pdiErr);
+                    }
+                }
             }
 
             // Update sales_order_reservation status for lot-level inventory movement reflection
@@ -2354,36 +2561,29 @@ export async function POST(req: NextRequest) {
             }).catch((err) => console.warn(`[POST] Failed to update composite sales_order #${targetOrderId}:`, err));
         }
 
-        // Update dispatch plan / consolidator status to Completed, keeping phNow
+        // Update post_dispatch_plan status to 'Posted', recording cleared_by and time_of_arrival (UTC)
         const targetPlanId = Number(dispatch_id || consolidator_id);
         if (targetPlanId) {
             try {
-                const dpRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan/${targetPlanId}`, {
+                const pdpRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_plan/${targetPlanId}`, {
                     method: "PATCH",
                     headers: directusHeaders,
                     body: JSON.stringify({
-                        status: "Completed",
-                        updated_at: phNow,
+                        status: "Posted",
+                        cleared_by: userId,
+                        time_of_arrival: phNow,
                     }),
                 });
-                if (!dpRes.ok) {
-                    const errText = await dpRes.text().catch(() => "");
-                    console.warn(`[POST] Failed to update dispatch_plan #${targetPlanId} with updated_at (${dpRes.status}):`, errText);
-                    // Fallback without updated_at if Directus schema rejects the field:
-                    await fetch(`${DIRECTUS_URL}/items/dispatch_plan/${targetPlanId}`, {
-                        method: "PATCH",
-                        headers: directusHeaders,
-                        body: JSON.stringify({
-                            status: "Completed",
-                        }),
-                    }).catch(() => null);
+                if (!pdpRes.ok) {
+                    const errText = await pdpRes.text().catch(() => "");
+                    console.warn(`[POST] Failed to update post_dispatch_plan #${targetPlanId} (${pdpRes.status}):`, errText);
                 }
             } catch (dpErr) {
-                console.warn(`[POST] Network error updating dispatch_plan #${targetPlanId}:`, dpErr);
+                console.warn(`[POST] Network error updating post_dispatch_plan #${targetPlanId}:`, dpErr);
             }
         }
 
-        if (consolidator_id) {
+        if (consolidator_id && Number(consolidator_id) !== Number(dispatch_id)) {
             try {
                 const conRes = await fetch(`${DIRECTUS_URL}/items/consolidator/${consolidator_id}`, {
                     method: "PATCH",
@@ -2396,7 +2596,6 @@ export async function POST(req: NextRequest) {
                 if (!conRes.ok) {
                     const errText = await conRes.text().catch(() => "");
                     console.warn(`[POST] Failed to update consolidator #${consolidator_id} with updated_at (${conRes.status}):`, errText);
-                    // Fallback without updated_at if Directus schema rejects the field:
                     await fetch(`${DIRECTUS_URL}/items/consolidator/${consolidator_id}`, {
                         method: "PATCH",
                         headers: directusHeaders,

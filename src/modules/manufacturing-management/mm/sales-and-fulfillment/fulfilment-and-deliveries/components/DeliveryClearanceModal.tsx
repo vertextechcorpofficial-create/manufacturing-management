@@ -6,6 +6,7 @@ import React, { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     ConsolidatedDeliveryRecord,
     ConsolidatedSalesOrderRecord,
@@ -148,6 +149,7 @@ export default function DeliveryClearanceModal({
     onSubmit,
     onRefresh,
 }: DeliveryClearanceModalProps) {
+    const { formatDateTime } = useTimeZone();
     const isReadOnly = Boolean(record?.is_cleared || record?.status === "Completed");
 
     const [hasActiveDraft, setHasActiveDraft] = useState<boolean>(() => {
@@ -916,11 +918,7 @@ export default function DeliveryClearanceModal({
                                         Dispatch Date
                                     </span>
                                     <div className="font-black text-sm text-foreground">
-                                        {new Date(record.dispatch_date).toLocaleDateString(undefined, {
-                                            month: "short",
-                                            day: "numeric",
-                                            year: "numeric",
-                                        })}
+                                        {formatDateTime(record.dispatch_date)}
                                     </div>
                                     <div className="text-[10px] text-muted-foreground font-mono">
                                         {orders.length} Invoices
@@ -1249,14 +1247,10 @@ export default function DeliveryClearanceModal({
 
                                                                 {/* Invoice Date */}
                                                                 <td className="p-3.5 align-middle text-muted-foreground">
-                                                                    {ord.invoice_date && ord.invoice_date !== "---" && !isNaN(new Date(ord.invoice_date).getTime()) ? (
-                                                                        new Date(ord.invoice_date).toLocaleDateString(undefined, {
-                                                                            month: "short",
-                                                                            day: "numeric",
-                                                                            year: "numeric",
-                                                                        })
+                                                                    {ord.invoice_date && ord.invoice_date !== "---" ? (
+                                                                        formatDateTime(ord.invoice_date)
                                                                     ) : (
-                                                                        <span className="text-muted-foreground font-mono text-xs">---</span>
+                                                                        <span className="text-muted-foreground font-mono text-xs">-</span>
                                                                     )}
                                                                 </td>
 

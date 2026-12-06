@@ -168,6 +168,7 @@ export interface LandedCostAllocationPrintRecord {
 
 export interface LandedCostPrintSnapshot {
     computationId: number;
+    computationReference: string;
     status: string;
     allocationRule: string;
     finalizedAt: string;

@@ -29,10 +29,12 @@ import {
     TableHeader,
     TableRow
 } from "@/components/ui/table";
-import type { PPRJobOrderDetail } from "../types";
+import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
+import type { PPRJobOrderDetail, PPRUnitMode } from "../types";
 
 interface JobOrderDetailModalProps {
     jobOrderId: number | null;
+    unitMode?: PPRUnitMode;
     open: boolean;
     onClose: () => void;
 }
@@ -41,6 +43,7 @@ type DetailTabKey = "yield" | "bom" | "qa" | "timeline";
 
 export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
     jobOrderId,
+    unitMode = "highest",
     open,
     onClose
 }) => {
@@ -62,18 +65,18 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
             setError(null);
             try {
                 const res = await fetch(
-                    `/api/manufacturing/reports/production-performance-report/detail?jobOrderId=${jobOrderId}`,
+                    `/api/manufacturing/reports/production-performance-report/detail?jobOrderId=${jobOrderId}&unitMode=${unitMode}`,
                     { signal: controller.signal }
                 );
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${res.status}`);
+                    throw new Error(sanitizeUserErrorMessage(err.error, "detail"));
                 }
                 const data = (await res.json()) as PPRJobOrderDetail;
                 setDetail(data);
             } catch (err: unknown) {
                 if ((err as Error)?.name === "AbortError") return;
-                setError(err instanceof Error ? err.message : "Failed to load details.");
+                setError(sanitizeUserErrorMessage(err, "detail"));
             } finally {
                 setLoading(false);
             }
@@ -81,7 +84,7 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
 
         fetchDetail();
         return () => controller.abort();
-    }, [open, jobOrderId]);
+    }, [open, jobOrderId, unitMode]);
 
     const tabs: Array<{ key: DetailTabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
         { key: "yield", label: "Yield Ledger", icon: Activity },
@@ -107,8 +110,11 @@ export const JobOrderDetailModal: React.FC<JobOrderDetailModalProps> = ({
                                 )}
                             </div>
                             <p className="text-xs text-muted-foreground">
-                                {detail?.productName || "Finished Good"} · Target:{" "}
-                                {detail ? `${detail.targetQty.toLocaleString()} units` : "-"}
+                                {detail?.productName || "-"} · Target:{" "}
+                                {detail
+                                    ? `${detail.targetQty.toLocaleString()}${detail.baseUnitLabel ? ` ${detail.baseUnitLabel}` : ""}`
+                                    : "-"}
+                                {detail?.sourceUnitLabel ? ` · Converted from ${detail.sourceUnitLabel}` : ""}
                             </p>
                         </div>
                     </div>

@@ -27,6 +27,8 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { formatInZone, nowUtcSql, parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { useBidComparisonStore } from "../../hooks/useBidComparisonState";
 import { exportRfqBidsToCsv, exportFullProjectTemplate, BIDS_CANONICAL_COLUMNS } from "../../engine/excel-export";
 import {
@@ -71,7 +73,7 @@ function parseDateOnly(val: unknown): string {
 
   if (val instanceof Date) {
     if (isNaN(val.getTime())) return "";
-    return `${val.getFullYear()}-${pad(val.getMonth() + 1)}-${pad(val.getDate())}`;
+    return `${val.getUTCFullYear()}-${pad(val.getUTCMonth() + 1)}-${pad(val.getUTCDate())}`;
   }
 
   if (typeof val === "number") {
@@ -79,7 +81,7 @@ function parseDateOnly(val: unknown): string {
     if (val > 20000 && val < 80000) {
       const excelEpoch = new Date(Math.round((val - 25569) * 86400 * 1000));
       if (!isNaN(excelEpoch.getTime())) {
-        return `${excelEpoch.getFullYear()}-${pad(excelEpoch.getMonth() + 1)}-${pad(excelEpoch.getDate())}`;
+        return `${excelEpoch.getUTCFullYear()}-${pad(excelEpoch.getUTCMonth() + 1)}-${pad(excelEpoch.getUTCDate())}`;
       }
     }
   }
@@ -99,11 +101,11 @@ function parseDateOnly(val: unknown): string {
     }
   }
 
-  const d = new Date(trimmed);
-  if (!isNaN(d.getTime())) {
-    const y = d.getFullYear();
+  const d = parseUtc(trimmed);
+  if (d) {
+    const y = d.getUTCFullYear();
     if (y >= 1900 && y <= 2100) {
-      return `${y}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      return `${y}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
     }
   }
   return "";
@@ -240,6 +242,7 @@ interface ParsedRow {
 
 export const ImportExportModal: React.FC<ImportExportModalProps> = React.memo(
   ({ isOpen, onClose }) => {
+    const { timeZone } = useTimeZone();
     const { currentProject, updateProject, projectsList, importFullProject } = useBidComparisonStore();
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1448,7 +1451,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = React.memo(
             bids: filteredBids,
             awards: cleanAwards,
             approvalHistory: [],
-            updatedAt: new Date().toISOString(),
+            updatedAt: nowUtcSql(),
           };
           importFullProject(newProjectData);
           toast.success(`Successfully created new RFQ "${newProjectData.rfqTitle}" (${newProjectData.rfqReference}) from backup.`);
@@ -1575,7 +1578,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = React.memo(
             contactPhone: first.contactPhone || "",
             quoteCurrency: first.currency || (isLocal ? "PHP" : "USD"),
             quotationRef: first.quotationRef || "",
-            quoteDate: first.quoteDate || new Date().toISOString().split("T")[0],
+            quoteDate: first.quoteDate || (() => { const f = formatInZone(new Date(), timeZone); return f !== "-" ? f.slice(0, 10) : ""; })(),
             validUntil: first.validUntil || "",
             leadTimeDays: first.leadTimeDays !== undefined && !isNaN(first.leadTimeDays) ? first.leadTimeDays : 30,
             notes: first.notes || "",
@@ -1770,8 +1773,8 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = React.memo(
             bids: nextBids,
             awards: finalAwards.length > 0 ? finalAwards : (detectedProjectSetup?.awards || []),
             approvalHistory: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: nowUtcSql(),
+            updatedAt: nowUtcSql(),
           };
 
           importFullProject(newProjectData);
@@ -1888,7 +1891,7 @@ export const ImportExportModal: React.FC<ImportExportModalProps> = React.memo(
               contactPhone: first.contactPhone || "",
               quoteCurrency: first.currency || (isLocal ? "PHP" : "USD"),
               quotationRef: first.quotationRef || "",
-              quoteDate: first.quoteDate || new Date().toISOString().split("T")[0],
+              quoteDate: first.quoteDate || (() => { const f = formatInZone(new Date(), timeZone); return f !== "-" ? f.slice(0, 10) : ""; })(),
               validUntil: first.validUntil || "",
               leadTimeDays: first.leadTimeDays !== undefined && !isNaN(first.leadTimeDays) ? first.leadTimeDays : 30,
               notes: first.notes || "",

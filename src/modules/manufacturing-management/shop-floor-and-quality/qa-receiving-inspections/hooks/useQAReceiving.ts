@@ -1131,6 +1131,7 @@ export function useQAReceiving({
         });
 
         return activeLines.flatMap(line => {
+            if (line.is_unlisted) return [];
             const row = inspectionRows[line.line_id];
             const receivedQuantity = Number(row?.receivedQty || 0);
             const orderedQuantity = Number(line.quantity_ordered || 0);

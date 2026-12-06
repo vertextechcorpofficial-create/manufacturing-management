@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
+import { parseUtc } from "@/lib/datetime";
 import {
     Lot,
     UnitOfMeasure,
@@ -264,23 +265,9 @@ export function useLotManagement() {
     };
 
     const filteredLots = useMemo(() => {
-        const parseUtcTime = (dateStr?: string | null): number => {
-            if (!dateStr) return 0;
-            try {
-                let normalized = dateStr.trim();
-                if (!normalized.endsWith("Z") && !/[+-]\d{2}:\d{2}$/.test(normalized)) {
-                    normalized = normalized.replace(" ", "T") + "Z";
-                }
-                const parsed = new Date(normalized).getTime();
-                return isNaN(parsed) ? 0 : parsed;
-            } catch {
-                return 0;
-            }
-        };
-
         const sortedBaseLots = [...lots].sort((a, b) => {
-            const timeA = parseUtcTime(a.updatedAt || a.createdAt);
-            const timeB = parseUtcTime(b.updatedAt || b.createdAt);
+            const timeA = parseUtc(a.updatedAt || a.createdAt)?.getTime() ?? 0;
+            const timeB = parseUtc(b.updatedAt || b.createdAt)?.getTime() ?? 0;
             if (timeB !== timeA) {
                 return timeB - timeA;
             }

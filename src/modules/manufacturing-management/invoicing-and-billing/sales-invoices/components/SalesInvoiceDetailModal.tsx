@@ -15,6 +15,8 @@ import {
     FileX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { SalesInvoiceHeader, SalesInvoiceDetail, SalesInvoicePdf } from "../types";
 
 interface SalesInvoiceDetailModalProps {
@@ -34,6 +36,7 @@ export default function SalesInvoiceDetailModal({
     onClose,
     loadingDetails,
 }: SalesInvoiceDetailModalProps) {
+    const { formatDateTime } = useTimeZone();
     const [now] = useState(() => Date.now());
     const [showPreviewModal, setShowPreviewModal] = useState(false);
     const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -123,9 +126,9 @@ export default function SalesInvoiceDetailModal({
 
     const daysElapsed = (() => {
         if (!invoice.invoice_date) return "N/A";
-        const invDate = new Date(invoice.invoice_date).getTime();
-        if (isNaN(invDate)) return "N/A";
-        const diffDays = Math.floor((now - invDate) / (1000 * 60 * 60 * 24));
+        const parsedInvDate = parseUtc(invoice.invoice_date);
+        if (!parsedInvDate) return "N/A";
+        const diffDays = Math.floor((now - parsedInvDate.getTime()) / (1000 * 60 * 60 * 24));
         return diffDays < 0 ? "0 Days" : `${diffDays} Day${diffDays === 1 ? "" : "s"}`;
     })();
 
@@ -350,11 +353,11 @@ export default function SalesInvoiceDetailModal({
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-muted-foreground font-semibold">Invoice Date:</span>
-                                                <span className="font-medium text-foreground">{new Date(invoice.invoice_date).toLocaleDateString()}</span>
+                                                <span className="font-medium text-foreground">{formatDateTime(invoice.invoice_date)}</span>
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-muted-foreground font-semibold">Due Date:</span>
-                                                <span className="font-medium text-foreground">{invoice.due_date ? new Date(invoice.due_date).toLocaleDateString() : "N/A"}</span>
+                                                <span className="font-medium text-foreground">{invoice.due_date ? formatDateTime(invoice.due_date) : "-"}</span>
                                             </div>
                                             <div className="flex items-center justify-between pt-1 border-t">
                                                 <span className="text-muted-foreground font-bold">Days Elapsed:</span>
@@ -474,7 +477,7 @@ export default function SalesInvoiceDetailModal({
                                                     {invoice.payment_history.map((pay, i) => (
                                                         <tr key={i} className="hover:bg-muted/10">
                                                             <td className="p-3.5 text-muted-foreground">
-                                                                {new Date(pay.date).toLocaleString()}
+                                                                {formatDateTime(pay.date)}
                                                             </td>
                                                             <td className="p-3.5 font-semibold">{pay.method}</td>
                                                             <td className="p-3.5 font-mono text-muted-foreground">
@@ -618,7 +621,7 @@ export default function SalesInvoiceDetailModal({
                                             Archived Date:
                                         </span>
                                         <span className="text-muted-foreground font-medium">
-                                            {pdf?.created_at ? new Date(pdf.created_at).toLocaleString() : "-"}
+                                            {pdf?.created_at ? formatDateTime(pdf.created_at) : "-"}
                                         </span>
                                     </div>
                                 </div>
@@ -707,8 +710,8 @@ export default function SalesInvoiceDetailModal({
                                     <div><span className="font-bold">Branch:</span> {invoice.branch_name || "N/A"}</div>
                                     <div><span className="font-bold">Terms:</span> {invoice.payment_term_name || "N/A"}</div>
                                     <div><span className="font-bold">Collection Posting Ref:</span> {collectionPostingRef || "-"}</div>
-                                    <div><span className="font-bold">Invoice Date:</span> {new Date(invoice.invoice_date).toLocaleDateString()}</div>
-                                    <div><span className="font-bold">Due Date:</span> {invoice.due_date ? new Date(invoice.due_date).toLocaleDateString() : "N/A"}</div>
+                                    <div><span className="font-bold">Invoice Date:</span> {formatDateTime(invoice.invoice_date)}</div>
+                                    <div><span className="font-bold">Due Date:</span> {invoice.due_date ? formatDateTime(invoice.due_date) : "-"}</div>
                                     <div><span className="font-bold">Days Elapsed:</span> {daysElapsed}</div>
                                 </div>
                             </div>
@@ -801,7 +804,7 @@ export default function SalesInvoiceDetailModal({
                             </div>
 
                             <div className="text-center text-[9px] text-gray-500 mt-6 pt-2 border-t border-gray-200">
-                                Official Computer Generated Document • Generated on {new Date().toLocaleString()}
+                                Official Computer Generated Document • Generated on {formatDateTime(new Date())}
                             </div>
                         </div>
                     </div>

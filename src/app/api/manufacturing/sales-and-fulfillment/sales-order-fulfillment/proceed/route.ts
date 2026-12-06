@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DIRECTUS_URL, headers as directusHeaders } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { fetchLiveProductOnhand, getAuthToken, getUserIdFromToken } from "../helpers";
 
 export const runtime = "nodejs";
@@ -177,11 +178,11 @@ export async function POST(req: NextRequest) {
         }
 
         // 6. Update Sales Order status to 'For Consolidation'
-        const nowPht = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T");
+        const nowUtc = nowUtcSql();
         const patchPayload: Record<string, unknown> = {
             order_status: "For Consolidation",
-            for_consolidation_at: nowPht,
-            modified_date: nowPht,
+            for_consolidation_at: nowUtc,
+            modified_date: nowUtc,
         };
 
         if (userId) {
@@ -210,7 +211,7 @@ export async function POST(req: NextRequest) {
             message: `Sales Order #${so.order_no} has been successfully moved to 'Consolidation Planning'.`,
             order_id: orderId,
             order_status: "For Consolidation",
-            for_consolidation_at: nowPht,
+            for_consolidation_at: nowUtc,
         });
     } catch (error) {
         console.error("[Sales Order Fulfillment] Error in POST /proceed:", error);

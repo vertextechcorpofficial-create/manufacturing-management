@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
  
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { AssetDepreciationRecord, DepreciationScheduleSummary } from "../types";
 import {
     formatCurrency,
@@ -43,6 +44,7 @@ export default function DepreciationExport({
     asOfDate,
     periodPreset
 }: DepreciationExportProps) {
+    const { formatDateTime } = useTimeZone();
     const [isExporting, setIsExporting] = useState(false);
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
@@ -229,7 +231,7 @@ export default function DepreciationExport({
                                 <div className="text-right text-xs text-muted-foreground">
                                     <p className="font-semibold text-foreground">Cutoff Date: {formatDateString(asOfDate)}</p>
                                     <p>Period: {periodPreset.replace("_", " ").toUpperCase()}</p>
-                                    <p>Generated: {new Date().toLocaleDateString()}</p>
+                                    <p>Generated: {formatDateTime(new Date())}</p>
                                 </div>
                             </div>
                         </div>

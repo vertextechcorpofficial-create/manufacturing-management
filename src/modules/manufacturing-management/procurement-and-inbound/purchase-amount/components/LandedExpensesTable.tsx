@@ -116,7 +116,7 @@ export default function LandedExpensesTable({
             </div>
             {expenseTypes.length === 0 && (
                 <p className="text-[11px] font-semibold text-amber-600">
-                    No operational expense types are configured. Ask an administrator to configure an expense type with a GL mapping.
+                    No landed expense types configured. Use the <strong>Landed Expense Types</strong> tab to register and map them before posting landed costs.
                 </p>
             )}
         </div>

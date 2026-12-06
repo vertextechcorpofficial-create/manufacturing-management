@@ -30,7 +30,6 @@ import {
   formatCurrency,
   formatDateTimeDisplay,
   getDispatchStatusBadgeStyle,
-  getOrderStatusBadgeStyle,
 } from "../../shared.utils";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 
@@ -61,7 +60,7 @@ export const DispatchApprovalTable: React.FC<DispatchApprovalTableProps> = ({
   onReview,
   onRetry,
 }) => {
-  const { formatDateTime } = useTimeZone();
+  const { timeZone } = useTimeZone();
   const totalPages = Math.max(1, Math.ceil(totalPlans / pageSize));
   const startRow = totalPlans === 0 ? 0 : (page - 1) * pageSize + 1;
   const endRow = Math.min(page * pageSize, totalPlans);
@@ -154,7 +153,7 @@ export const DispatchApprovalTable: React.FC<DispatchApprovalTableProps> = ({
                 {plans.map((plan, index) => {
                   const statusBadge = getDispatchStatusBadgeStyle(plan.status);
                   const isRowLoading = loadingPlanId === plan.dispatch_id;
-                  const isPending = plan.status === "Pending" || plan.status === "For Approval";
+                  const isPending = plan.status === "For Approval";
 
                   return (
                     <motion.tr
@@ -195,10 +194,10 @@ export const DispatchApprovalTable: React.FC<DispatchApprovalTableProps> = ({
                         <div className="flex flex-col gap-0.5 text-xs">
                           <div className="flex items-center gap-1.5 text-foreground">
                             <CalendarClock className="h-3 w-3 text-muted-foreground shrink-0" />
-                            <span>ETD: {formatDateTimeDisplay(plan.departure_date)}</span>
+                            <span>ETD: {formatDateTimeDisplay(plan.departure_date, timeZone)}</span>
                           </div>
                           <div className="pl-4 text-muted-foreground">
-                            ETDA: {formatDateTimeDisplay(plan.arrival_date)}
+                            ETDA: {formatDateTimeDisplay(plan.arrival_date, timeZone)}
                           </div>
                         </div>
                       </TableCell>
@@ -213,43 +212,12 @@ export const DispatchApprovalTable: React.FC<DispatchApprovalTableProps> = ({
                       </TableCell>
 
                       <TableCell>
-                        <div className="flex flex-col items-start gap-1">
-                          <Badge
-                            variant="outline"
-                            className={cn("text-[11px] font-medium", statusBadge.className)}
-                          >
-                            {statusBadge.label}
-                          </Badge>
-                          {plan.order_statuses && plan.order_statuses.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {plan.order_statuses.map((soStatus) => {
-                                const soStyle = getOrderStatusBadgeStyle(soStatus);
-                                return (
-                                  <Badge
-                                    key={soStatus}
-                                    variant="outline"
-                                    className={cn("text-[10px] font-medium px-1.5 py-0 h-4", soStyle.className)}
-                                  >
-                                    SO: {soStyle.label}
-                                  </Badge>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {(plan.status === "Approved" || plan.status === "Dispatched") && plan.approved_at && (
-                            <span className="text-[11px] text-muted-foreground font-mono">
-                              {plan.approved_by_name || "-"} · {formatDateTime(plan.approved_at)}
-                            </span>
-                          )}
-                          {plan.status === "Rejected" && (
-                            <span
-                              className="text-[11px] text-rose-600 dark:text-rose-400 max-w-[200px] truncate"
-                              title={plan.rejection_reason || undefined}
-                            >
-                              {plan.rejection_reason || "-"}
-                            </span>
-                          )}
-                        </div>
+                        <Badge
+                          variant="outline"
+                          className={cn("text-[11px] font-medium", statusBadge.className)}
+                        >
+                          {statusBadge.label}
+                        </Badge>
                       </TableCell>
 
                       <TableCell className="text-right">

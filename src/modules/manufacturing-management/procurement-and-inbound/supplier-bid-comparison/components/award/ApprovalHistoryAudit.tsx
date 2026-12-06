@@ -5,8 +5,10 @@ import { History, Send, CheckCircle2, XCircle, RotateCcw } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useBidComparisonStore } from "../../hooks/useBidComparisonState";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 export const ApprovalHistoryAudit: React.FC = () => {
+    const { formatDateTime } = useTimeZone();
     const { currentProject, currentUser } = useBidComparisonStore();
     if (!currentProject) return null;
 
@@ -104,11 +106,7 @@ export const ApprovalHistoryAudit: React.FC = () => {
                                     </div>
 
                                     <span className="text-[10px] font-mono text-muted-foreground shrink-0">
-                                        {(() => {
-                                            if (!entry.createdAt) return "-";
-                                            const d = new Date(entry.createdAt);
-                                            return isNaN(d.getTime()) ? "-" : d.toLocaleString();
-                                        })()}
+                                        {formatDateTime(entry.createdAt)}
                                     </span>
                                 </div>
                             );

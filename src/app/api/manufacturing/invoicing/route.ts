@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getUserIdFromToken } from "../invoice-consolidation/_auth";
 import { allocateInvoicesForConsolidation, releaseReservationIds } from "../invoice-consolidation/_reservation-service";
-import { DIRECTUS_URL, getISOStringInConfiguredTimezone, headers } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
         if (!Number.isSafeInteger(salesOrderId) || salesOrderId < 1 || !Number.isSafeInteger(invoiceTypeId) || invoiceTypeId < 1 || !invoiceNo || !invoiceDate || !dueDate) {
             throw new ApiError(400, "salesOrderId, invoiceTypeId, invoiceNo, invoiceDate, and dueDate are required.");
         }
-        if (!Number.isFinite(Date.parse(invoiceDate)) || !Number.isFinite(Date.parse(dueDate))) {
+        if (!parseUtc(invoiceDate) || !parseUtc(dueDate)) {
             throw new ApiError(400, "invoiceDate and dueDate must be valid dates.");
         }
 
@@ -128,9 +129,13 @@ export async function POST(request: Request) {
             const detailIds: number[] = [];
             let reservationIds: number[] = [];
             try {
-                const nowIso = await getISOStringInConfiguredTimezone();
-                const invDateIso = invoiceDate ? new Date(invoiceDate).toISOString() : nowIso;
-                const dueDateIso = dueDate ? new Date(dueDate).toISOString() : nowIso;
+                const nowUtc = nowUtcSql();
+                if (!nowUtc) throw new ApiError(500, "Failed to generate UTC timestamp.");
+                const parsedInvDate = invoiceDate ? parseUtc(invoiceDate) : null;
+                const parsedDueDate = dueDate ? parseUtc(dueDate) : null;
+                const invDateIso = parsedInvDate ? nowUtcSql(parsedInvDate) : nowUtc;
+                const dueDateIso = parsedDueDate ? nowUtcSql(parsedDueDate) : nowUtc;
+                const nowIso = nowUtc;
                 const headerResponse = await fetch(`${DIRECTUS_URL}/items/sales_invoice`, {
                     method: "POST",
                     headers,

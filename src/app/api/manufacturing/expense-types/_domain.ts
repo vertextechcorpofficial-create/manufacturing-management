@@ -1,4 +1,5 @@
 import { DIRECTUS_URL, headers as directusHeaders } from "@/app/api/manufacturing/services/core-api.service";
+import { nowUtcSql } from "@/lib/datetime";
 
 const EXPENSE_ACCOUNT_TYPES = new Set([
     "cost of sales",
@@ -28,6 +29,7 @@ export type ExpenseTypeRecord = DirectusRecord & {
     coa_id?: unknown;
     description?: string | null;
     is_active?: boolean | number | string | null;
+    is_landed?: boolean | number | string | null;
     created_by?: unknown;
     created_at?: string | null;
     updated_by?: unknown;
@@ -290,6 +292,7 @@ export async function listExpenseTypes(options: {
     const status = options.status || (options.includeInactive ? "all" : "active");
 
     return rows
+        .filter(row => !parseBoolean(row.is_landed, false))
         .map(row => expenseTypeFromRecord(row, accountMap))
         .filter(row => {
             if (query && !`${row.name} ${row.description || ""}`.toLocaleLowerCase().includes(query)) return false;
@@ -385,7 +388,7 @@ export async function createExpenseType(input: ExpenseTypeInput, actorId: number
         description: validateDescription(input.description),
         is_active: true,
         created_by: actorId,
-        created_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T"),
+        created_at: nowUtcSql(),
     });
     return { ...expenseTypeFromRecord(row, new Map([[account.coaId, account]])), chartOfAccount: account };
 }
@@ -418,7 +421,7 @@ export async function updateExpenseType(id: number, input: ExpenseTypeInput, act
             description: validateDescription(input.description),
             is_active: isActive,
             updated_by: actorId,
-            updated_at: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T"),
+            updated_at: nowUtcSql(),
         }),
     });
     const row = unwrapData<ExpenseTypeRecord>(body);

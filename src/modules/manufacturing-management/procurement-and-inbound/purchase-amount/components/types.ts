@@ -101,9 +101,9 @@ export interface POLineItem {
     discount_percent?: number;
     /** Discount amount in the purchase-order currency. */
     discount_amount?: number;
-    /** Net amount in the purchase-order currency: accepted qty × list price − discount. */
+    /** Net amount in the purchase-order currency: received qty × list price − discount. */
     net_amount?: number;
-    /** Total capitalized landed cost in PHP: final landed unit cost × accepted qty. */
+    /** Total capitalized landed cost in PHP: final landed unit cost × received qty. */
     total_landed_cost?: number;
     /** Whether the resolved unit price came from the purchase-order line or the receipt/invoice fallback. */
     price_source?: "PO" | "INVOICE" | string;

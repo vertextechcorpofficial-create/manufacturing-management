@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
+import { parseUtc } from "@/lib/datetime";
+import { getUnprintableChars } from "../lib/barcode";
 import {
     Lot,
     UnitOfMeasure,
@@ -170,6 +172,12 @@ export function useLotRegistry() {
             toast.error("Max Capacity must be a positive number greater than 0");
             return false;
         }
+        const unprintable = getUnprintableChars(formData.lotName);
+        if (unprintable.length > 0) {
+            toast.warning(
+                `This name has characters that can't be printed as a barcode: ${unprintable.join(" ")}. The lot will save, but its barcode won't print.`
+            );
+        }
         return true;
     };
 
@@ -247,17 +255,7 @@ export function useLotRegistry() {
 
     const filteredLots = useMemo(() => {
         const parseUtcTime = (dateStr?: string | null): number => {
-            if (!dateStr) return 0;
-            try {
-                let normalized = dateStr.trim();
-                if (!normalized.endsWith("Z") && !/[+-]\d{2}:\d{2}$/.test(normalized)) {
-                    normalized = normalized.replace(" ", "T") + "Z";
-                }
-                const parsed = new Date(normalized).getTime();
-                return isNaN(parsed) ? 0 : parsed;
-            } catch {
-                return 0;
-            }
+            return parseUtc(dateStr)?.getTime() ?? 0;
         };
 
         const sortedBaseLots = [...lots].sort((a, b) => {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { nowUtcSql } from "@/lib/datetime";
 import {
     ProductionAssetMaster,
     WorkCenterOption,
@@ -626,7 +627,7 @@ export async function PATCH(req: NextRequest) {
             work_center_name: existingWc.work_center_name || "Work Station",
             previous_rate: currentDbRate,
             new_rate: newRate,
-            updated_at: new Date().toISOString()
+            updated_at: nowUtcSql()
         });
     } catch (err: unknown) {
         console.error("[BIA Machine Depreciation PATCH Error]:", err);

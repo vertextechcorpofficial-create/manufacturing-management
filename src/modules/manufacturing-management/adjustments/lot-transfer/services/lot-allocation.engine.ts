@@ -1,3 +1,5 @@
+import { parseUtc } from "@/lib/datetime";
+
 export type ProductClassification = "RM" | "PKG" | "FG" | "OTHER";
 
 export interface BatchCandidate {
@@ -64,10 +66,8 @@ export function checkBatchEligibility(
 
   // Per manufacturing guide: Packaging Materials do not follow perishable expiration rules
   if (!isPackaging && batch.expiry_date) {
-    const exp = new Date(batch.expiry_date);
-    if (isNaN(exp.getTime())) {
-      // invalid date
-    } else {
+    const exp = parseUtc(batch.expiry_date);
+    if (exp) {
       const diffMs = exp.getTime() - referenceDate.getTime();
       daysUntilExpiry = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
       if (daysUntilExpiry <= 0) {
@@ -137,22 +137,22 @@ export function sortBatchesByStrategy(
   return [...batches].sort((a, b) => {
     if (strategy === "FEFO") {
       // Earliest expiry date first
-      const aExp = a.expiry_date ? new Date(a.expiry_date).getTime() : Infinity;
-      const bExp = b.expiry_date ? new Date(b.expiry_date).getTime() : Infinity;
+      const aExp = parseUtc(a.expiry_date)?.getTime() ?? Infinity;
+      const bExp = parseUtc(b.expiry_date)?.getTime() ?? Infinity;
 
       if (aExp !== bExp) {
         return aExp - bExp;
       }
 
       // Tie breaker: Oldest manufacturing date or created date
-      const aMfg = a.manufacturing_date ? new Date(a.manufacturing_date).getTime() : (a.created_at ? new Date(a.created_at).getTime() : Infinity);
-      const bMfg = b.manufacturing_date ? new Date(b.manufacturing_date).getTime() : (b.created_at ? new Date(b.created_at).getTime() : Infinity);
+      const aMfg = parseUtc(a.manufacturing_date || a.created_at)?.getTime() ?? Infinity;
+      const bMfg = parseUtc(b.manufacturing_date || b.created_at)?.getTime() ?? Infinity;
       return aMfg - bMfg;
     }
 
     // FIFO: Oldest manufacturing date or created_at date first
-    const aMfg = a.manufacturing_date ? new Date(a.manufacturing_date).getTime() : (a.created_at ? new Date(a.created_at).getTime() : Infinity);
-    const bMfg = b.manufacturing_date ? new Date(b.manufacturing_date).getTime() : (b.created_at ? new Date(b.created_at).getTime() : Infinity);
+    const aMfg = parseUtc(a.manufacturing_date || a.created_at)?.getTime() ?? Infinity;
+    const bMfg = parseUtc(b.manufacturing_date || b.created_at)?.getTime() ?? Infinity;
     return aMfg - bMfg;
   });
 }

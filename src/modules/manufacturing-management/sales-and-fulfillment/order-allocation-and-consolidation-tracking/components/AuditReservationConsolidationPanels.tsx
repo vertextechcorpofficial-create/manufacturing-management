@@ -14,6 +14,7 @@ import {
     CheckCircle2,
 } from "lucide-react";
 import { formatDateTime } from "../utils/dateformat";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { LotReservationRef, ConsolidationBatchRef } from "../types";
 
 interface AuditReservationConsolidationPanelsProps {
@@ -29,6 +30,7 @@ export const AuditReservationConsolidationPanels: React.FC<AuditReservationConso
     uom,
     orderedQuantity,
 }) => {
+    const { formatDateTime: formatTzDateTime } = useTimeZone();
     const [activeTab, setActiveTab] = useState<"reservations" | "consolidation">("reservations");
 
     // Filter strictly to lots planned during Consolidation Planning (excludes lots added dynamically during floor picking)
@@ -103,12 +105,12 @@ export const AuditReservationConsolidationPanels: React.FC<AuditReservationConso
                                                 <td className="py-2 px-3 text-left text-muted-foreground font-mono text-[11px]" title={`Batch No: ${r.batch_no || "-"}`}>
                                                     {r.batch_no || "-"}
                                                 </td>
-                                                <td className="py-2 px-3 text-left" title={`Expiry Date: ${r.expiry_date ? new Date(r.expiry_date).toLocaleDateString() : "N/A"}`}>
+                                                <td className="py-2 px-3 text-left" title={`Expiry Date: ${r.expiry_date ? formatTzDateTime(r.expiry_date) : "N/A"}`}>
                                                     <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                                                         <Calendar className="w-3 h-3" />
                                                         <span>
                                                             {r.expiry_date
-                                                                ? new Date(r.expiry_date).toLocaleDateString()
+                                                                ? formatTzDateTime(r.expiry_date)
                                                                 : "-"}
                                                         </span>
                                                     </div>
@@ -234,12 +236,12 @@ export const AuditReservationConsolidationPanels: React.FC<AuditReservationConso
                                                         <td className="py-2 px-3 text-left text-muted-foreground font-mono text-[11px]" title={`Batch No: ${r.batch_no || "-"}`}>
                                                             {r.batch_no || "-"}
                                                         </td>
-                                                        <td className="py-2 px-3 text-left" title={`Expiry Date: ${r.expiry_date ? new Date(r.expiry_date).toLocaleDateString() : "N/A"}`}>
+                                                        <td className="py-2 px-3 text-left" title={`Expiry Date: ${r.expiry_date ? formatTzDateTime(r.expiry_date) : "N/A"}`}>
                                                             <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                                                                 <Calendar className="w-3 h-3" />
                                                                 <span>
                                                                     {r.expiry_date
-                                                                        ? new Date(r.expiry_date).toLocaleDateString()
+                                                                        ? formatTzDateTime(r.expiry_date)
                                                                         : "-"}
                                                                 </span>
                                                             </div>

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import {
     downloadWarehouseReceivingSummary,
     fetchWarehouseReceivingOrder,
+    fetchWarehouseReceivingProducts,
     fetchWarehouseReceivingQueue,
     postWarehouseReceiving
 } from "../services/api";
@@ -14,7 +15,9 @@ import type {
     WarehouseReceivingCommand,
     WarehouseReceivingLine,
     WarehouseReceivingOrder,
-    WarehouseReceivingQueueResponse
+    WarehouseReceivingProductOption,
+    WarehouseReceivingQueueResponse,
+    WarehouseReceivingUnlistedLine
 } from "../types";
 
 function today() {
@@ -36,6 +39,9 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
     const [orders, setOrders] = useState<WarehouseReceivingOrder[]>([]);
     const [selectedOrder, setSelectedOrder] = useState<WarehouseReceivingOrder | null>(null);
     const [quantities, setQuantities] = useState<Record<number, string>>({});
+    const [unlistedLines, setUnlistedLines] = useState<WarehouseReceivingUnlistedLine[]>([]);
+    const [productOptions, setProductOptions] = useState<WarehouseReceivingProductOption[]>([]);
+    const [productsLoading, setProductsLoading] = useState(false);
     const [receiptNumber, setReceiptNumber] = useState("");
     const [supplierDocumentTypeId, setSupplierDocumentTypeId] = useState<number | null>(null);
     const [receiptDate, setReceiptDate] = useState(today);
@@ -114,6 +120,8 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
             setReceiptDate(receipt?.receiptDate || today());
             setSupplierDocumentTypeId(receipt?.supplierDocumentTypeId ?? null);
             setQuantities(Object.fromEntries(detail.lines.map(line => [line.lineId, String(line.currentReceivedQuantity || "")])));
+            setUnlistedLines((detail.unlistedLines || []).map(line => ({ ...line, clientId: line.clientId || randomKey() })));
+            setProductOptions([]);
         } catch (caught) {
             if (controller.signal.aborted || (caught as Error).name === "AbortError") return;
             setDetailError(caught instanceof Error ? caught.message : "Unable to load this purchase order.");
@@ -136,11 +144,64 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         setQuantities(previous => ({ ...previous, [lineId]: value }));
     }, []);
 
+    const loadUnlistedProducts = useCallback(async () => {
+        if (!selectedOrder) return;
+        setProductsLoading(true);
+        try {
+            const excludeProductIds = [
+                ...selectedOrder.lines.map(line => line.productId),
+                ...unlistedLines
+                    .map(line => Number(line.productId))
+                    .filter(productId => Number.isSafeInteger(productId) && productId > 0)
+            ];
+            const options = await fetchWarehouseReceivingProducts(selectedOrder.id, { excludeProductIds });
+            setProductOptions(options);
+        } catch (caught) {
+            toast.error(caught instanceof Error ? caught.message : "Unable to load products for unlisted receiving.");
+        } finally {
+            setProductsLoading(false);
+        }
+    }, [selectedOrder, unlistedLines]);
+
+    const addUnlistedLine = useCallback(() => {
+        setUnlistedLines(previous => [
+            ...previous,
+            {
+                clientId: randomKey(),
+                productId: "",
+                productName: "",
+                productCode: "",
+                uom: "",
+                receivedQuantity: "",
+                unitPrice: 0,
+                isUnlisted: true
+            }
+        ]);
+        void loadUnlistedProducts();
+    }, [loadUnlistedProducts]);
+
+    const updateUnlistedLine = useCallback((clientId: string, patch: Partial<WarehouseReceivingUnlistedLine>) => {
+        setUnlistedLines(previous => previous.map(line =>
+            line.clientId === clientId ? { ...line, ...patch } : line
+        ));
+    }, []);
+
+    const removeUnlistedLine = useCallback((clientId: string) => {
+        setUnlistedLines(previous => previous.filter(line => line.clientId !== clientId));
+    }, []);
+
     const commandLines = useMemo(() => selectedOrder?.lines.map(line => ({
         lineId: line.lineId,
         productId: line.productId,
         receivedQuantity: Math.max(0, Number(quantities[line.lineId] || 0))
     })) || [], [quantities, selectedOrder]);
+
+    const commandUnlistedLines = useMemo(() => unlistedLines
+        .map(line => ({
+            productId: Number(line.productId),
+            receivedQuantity: Math.max(0, Number(line.receivedQuantity || 0))
+        }))
+        .filter(line => Number.isSafeInteger(line.productId) && line.productId > 0), [unlistedLines]);
 
     const isPartialReceipt = useMemo(() => {
         if (!selectedOrder) return false;
@@ -176,12 +237,14 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
                 supplierDocumentTypeId: supplierDocumentTypeId ?? undefined,
                 receiptDate: receiptDate || undefined,
                 branchId: selectedOrder.branchId,
-                lines: action === "start" ? undefined : commandLines
+                lines: action === "start" ? undefined : commandLines,
+                unlistedLines: action === "start" ? undefined : commandUnlistedLines
             });
             if (action === "submit_to_qa") {
                 toast.success(`${result.poNumber} was sent to QA Receiving.`);
                 setSelectedOrder(result);
                 setQuantities(Object.fromEntries(result.lines.map(line => [line.lineId, ""])));
+                setUnlistedLines([]);
                 setReceiptNumber("");
                 setSupplierDocumentTypeId(null);
                 setReceiptDate(today());
@@ -203,6 +266,7 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
             } else {
                 setSelectedOrder(result);
                 setQuantities(Object.fromEntries(result.lines.map(line => [line.lineId, String(line.currentReceivedQuantity || "")])));
+                setUnlistedLines((result.unlistedLines || []).map(line => ({ ...line, clientId: line.clientId || randomKey() })));
                 setReceiptNumber(result.draft?.receiptNumber || receiptNumber);
                 setSupplierDocumentTypeId(result.draft?.supplierDocumentTypeId ?? supplierDocumentTypeId);
                 setReceiptDate(result.draft?.receiptDate || receiptDate);
@@ -220,7 +284,7 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         } finally {
             setSubmitting(null);
         }
-    }, [commandLines, filters, isDetailMode, loadQueue, page, quantities, receiptDate, receiptNumber, receiptType, selectedOrder, supplierDocumentTypeId]);
+    }, [commandLines, commandUnlistedLines, filters, isDetailMode, loadQueue, page, quantities, receiptDate, receiptNumber, receiptType, selectedOrder, supplierDocumentTypeId]);
 
     const printSummary = useCallback(async () => {
         if (!selectedOrder?.draft || submitting !== null || printing) return;
@@ -248,6 +312,12 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         selectedOrder,
         selectedLines,
         quantities,
+        unlistedLines,
+        productOptions,
+        productsLoading,
+        addUnlistedLine,
+        updateUnlistedLine,
+        removeUnlistedLine,
         receiptNumber,
         supplierDocumentTypeId,
         receiptDate,
@@ -293,6 +363,8 @@ export function useWarehouseReceiving({ mode = "queue", purchaseOrderId }: UseWa
         clearSelection: () => {
             detailController.current?.abort();
             setSelectedOrder(null);
+            setUnlistedLines([]);
+            setProductOptions([]);
             setSupplierDocumentTypeId(null);
             setDetailError(null);
         }

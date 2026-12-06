@@ -1,5 +1,6 @@
 import type { DestinationBatchResolutionAction } from "./_destination-batch";
 import type { RecordValue } from "./_directus";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export function isRecord(value: unknown): value is RecordValue {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -134,8 +135,8 @@ export function dateOnly(value: string | null): string | null {
     if (!value) return null;
     const match = value.match(/^\d{4}-\d{2}-\d{2}/);
     if (match) return match[0];
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+    const parsed = parseUtc(value);
+    return parsed ? nowUtcSql(parsed).slice(0, 10) : null;
 }
 
 export function validDate(value: string | null): boolean {
@@ -152,7 +153,7 @@ export function validDate(value: string | null): boolean {
             && parsed.getUTCMonth() === month - 1
             && parsed.getUTCDate() === day;
     }
-    return !Number.isNaN(new Date(normalized).getTime());
+    return parseUtc(normalized) !== null;
 }
 
 export function earliestDate(...values: Array<string | null>): string | null {
@@ -232,29 +233,10 @@ export function movementTransactionTypeId(row: RecordValue): number {
 }
 
 export function manilaCalendarDate(value = new Date()): string {
-    const parts = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Manila",
-        calendar: "gregory",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-    }).formatToParts(value);
-    const values = new Map(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
-    return `${values.get("year")}-${values.get("month")}-${values.get("day")}`;
+    const utc = nowUtcSql(value);
+    return utc ? utc.slice(0, 10) : "";
 }
 
 export function manilaTimestamp(value = new Date()): string {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Manila",
-        calendar: "gregory",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23"
-    }).formatToParts(value);
-    const values = new Map(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
-    return `${values.get("year")}-${values.get("month")}-${values.get("day")} ${values.get("hour")}:${values.get("minute")}:${values.get("second")}`;
+    return nowUtcSql(value);
 }

@@ -1,9 +1,13 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Bot, AlertCircle, Loader2 } from "lucide-react";
+import { Send, Bot, AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { sanitizeUserErrorMessage } from "@/lib/ai/user-friendly-errors";
+import { nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import type { ProductionPerformanceReportPayload, ChatMessage } from "../types";
 
 interface Props {
@@ -63,18 +67,20 @@ const QUICK_PROMPTS = [
 ];
 
 export const ProductionPerformanceChatBox: React.FC<Props> = ({ payload }) => {
+    const { formatDateTime } = useTimeZone();
     const [messages, setMessages] = useState<ChatMessage[]>([
         {
             id: "initial-greeting",
             role: "assistant",
             content: `Good day. I am your Executive AI Copilot grounded in the production performance, OEE metrics, bottleneck detections, downtime logs, and QA records for **${payload.meta.dateLabel}** (${payload.meta.productLabel}, ${payload.meta.workCenterLabel}).\n\nWhat operational, yield, or quality question would you like to explore?`,
-            timestamp: new Date().toISOString(),
+            timestamp: nowUtcSql(),
             modelUsed: payload.meta.aiTier?.tierName ? `${payload.meta.aiTier.tierName} Copilot` : "Executive Copilot"
         }
     ]);
     const [input, setInput] = useState("");
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     const scrollToBottom = () => {
@@ -85,22 +91,26 @@ export const ProductionPerformanceChatBox: React.FC<Props> = ({ payload }) => {
         scrollToBottom();
     }, [messages, isLoading]);
 
-    const handleSend = async (questionText?: string) => {
+    const handleSend = async (questionText?: string, isRetry: boolean = false) => {
         const textToSend = questionText || input.trim();
         if (!textToSend || isLoading) return;
 
-        const userMsg: ChatMessage = {
-            id: `usr-${Date.now()}`,
-            role: "user",
-            content: textToSend,
-            timestamp: new Date().toISOString()
-        };
+        let updatedHistory = messages;
+        if (!isRetry) {
+            const userMsg: ChatMessage = {
+                id: `usr-${Date.now()}`,
+                role: "user",
+                content: textToSend,
+                timestamp: nowUtcSql()
+            };
+            updatedHistory = [...messages, userMsg];
+            setMessages(updatedHistory);
+            setInput("");
+        }
 
-        const updatedHistory = [...messages, userMsg];
-        setMessages(updatedHistory);
-        setInput("");
         setIsLoading(true);
         setError(null);
+        setLastFailedPrompt(null);
 
         try {
             const res = await fetch(
@@ -115,17 +125,19 @@ export const ProductionPerformanceChatBox: React.FC<Props> = ({ payload }) => {
                 }
             );
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                throw new Error(data.error || "Failed to receive response from AI Insight.");
+                throw new Error(sanitizeUserErrorMessage(data?.error, "ai"));
             }
 
             if (data.message) {
                 setMessages((prev) => [...prev, data.message]);
             }
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : "Error communicating with AI Insight.";
+            const msg = sanitizeUserErrorMessage(err, "ai");
             setError(msg);
+            setLastFailedPrompt(textToSend);
+            toast.error(msg);
         } finally {
             setIsLoading(false);
         }
@@ -160,9 +172,24 @@ export const ProductionPerformanceChatBox: React.FC<Props> = ({ payload }) => {
 
             {/* Error Banner */}
             {error && (
-                <div className="mx-4 mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{error}</span>
+                <div className="mx-4 mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span className="leading-snug">{error}</span>
+                    </div>
+                    {lastFailedPrompt && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isLoading}
+                            onClick={() => void handleSend(lastFailedPrompt, true)}
+                            className="h-7 px-2.5 text-[11px] gap-1 shrink-0 border-rose-500/30 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                            <RefreshCw className="h-3 w-3" />
+                            Retry
+                        </Button>
+                    )}
                 </div>
             )}
 
@@ -194,10 +221,7 @@ export const ProductionPerformanceChatBox: React.FC<Props> = ({ payload }) => {
                                         isAssistant ? "text-muted-foreground" : "text-violet-200"
                                     }`}
                                 >
-                                    {new Date(m.timestamp).toLocaleTimeString([], {
-                                        hour: "2-digit",
-                                        minute: "2-digit"
-                                    })}
+                                    {formatDateTime(m.timestamp)}
                                 </div>
                             </div>
                         </div>

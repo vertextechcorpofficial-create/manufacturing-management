@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { nowUtcSql } from "@/lib/datetime";
 import {
   StockAdjustmentDetail,
   StockAdjustmentFormValues,
@@ -195,7 +196,7 @@ export function useStockAdjustmentForm() {
     } catch (err) {
       console.error("Failed to fetch next doc no:", err);
       // Fallback
-      return `SA${type}-${new Date().getFullYear()}-001`;
+      return `SA${type}-${nowUtcSql().slice(0, 4)}-001`;
     }
   }, []);
 

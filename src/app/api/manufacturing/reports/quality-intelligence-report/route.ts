@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeQualityIntelligenceReport } from "./auth";
 import { buildQualityIntelligenceReport } from "./_report-service";
+import { aiJsonError } from "@/lib/ai";
 import type { QualityFilters } from "@/modules/manufacturing-management/quality-intelligence-report/types";
 
 export const runtime = "nodejs";
@@ -20,7 +21,8 @@ export async function GET(request: Request) {
         productId: searchParams.get("productId") || "all",
         workCenterId: searchParams.get("workCenterId") || "all",
         shiftName: searchParams.get("shiftName") || "all",
-        status: (searchParams.get("status") || "all") as QualityFilters["status"]
+        status: (searchParams.get("status") || "all") as QualityFilters["status"],
+        unitMode: searchParams.get("unitMode") === "lowest" ? "lowest" : "highest"
     };
 
     try {
@@ -31,8 +33,9 @@ export async function GET(request: Request) {
         });
         return NextResponse.json(payload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to compute quality intelligence report.";
-        return NextResponse.json({ error: message }, { status: 503 });
+        return aiJsonError(error, {
+            moduleName: "quality-intelligence-report",
+            context: "report"
+        });
     }
 }

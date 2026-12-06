@@ -8,12 +8,14 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { useBidComparisonStore } from "../../hooks/useBidComparisonState";
 import { evaluateAndCompareSuppliers } from "../../engine/scoring-engine";
 import { cn } from "@/lib/utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface AbstractOfBidsDocumentProps {
     onPrint?: () => void;
 }
 
 export const AbstractOfBidsDocument: React.FC<AbstractOfBidsDocumentProps> = ({ onPrint }) => {
+    const { formatDateTime } = useTimeZone();
     const { currentProject, currentUser } = useBidComparisonStore();
     if (!currentProject) return null;
 
@@ -218,10 +220,10 @@ export const AbstractOfBidsDocument: React.FC<AbstractOfBidsDocumentProps> = ({ 
                         <div>
                             <strong className="text-foreground">Date:</strong>{" "}
                             {currentProject.targetDate
-                                ? new Date(currentProject.targetDate).toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit" })
+                                ? formatDateTime(currentProject.targetDate)
                                 : currentProject.createdAt
-                                ? new Date(currentProject.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit" })
-                                : new Date().toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit" })}
+                                ? formatDateTime(currentProject.createdAt)
+                                : formatDateTime(new Date())}
                         </div>
                         <div>
                             <strong className="text-foreground">Currency:</strong> {compCurr} (landed, {currentProject.countVatAsCost ? "incl. VAT" : "excl. VAT"}, duty, freight, fees)

@@ -23,6 +23,7 @@ import type {
     WarehouseReceivingReceiptHistoryLine
 } from "@/modules/manufacturing-management/procurement-and-inbound/warehouse-receiving/types";
 import { WAREHOUSE_RECEIPT_QUANTITY_EPSILON } from "@/modules/manufacturing-management/procurement-and-inbound/warehouse-receiving/quantity-validation";
+import { resolveProductCategoryTypes } from "@/app/api/manufacturing/procurement/_category-type";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,6 +37,11 @@ const warehouseLineSchema = z.object({
     productId: positiveId,
     receivedQuantity: z.coerce.number().finite().min(0)
 });
+const warehouseUnlistedLineSchema = z.object({
+    productId: positiveId,
+    receivedQuantity: z.coerce.number().finite().min(0),
+    reason: z.string().trim().max(255).nullable().optional()
+});
 
 const warehouseRequestSchema = z.object({
     action: z.enum(["start", "save_draft", "submit_to_qa"]),
@@ -47,7 +53,8 @@ const warehouseRequestSchema = z.object({
     supplierDocumentTypeId: z.coerce.number().int().positive().nullable().optional(),
     receiptDate: z.string().trim().nullable().optional(),
     branchId: positiveId.optional(),
-    lines: z.array(warehouseLineSchema).optional()
+    lines: z.array(warehouseLineSchema).optional(),
+    unlistedLines: z.array(warehouseUnlistedLineSchema).optional()
 });
 
 type WarehouseRequest = z.infer<typeof warehouseRequestSchema>;
@@ -83,6 +90,7 @@ interface DirectusLine {
     discounted_amount?: unknown;
     discount_percent?: unknown;
     total_amount?: unknown;
+    is_unlisted?: unknown;
 }
 
 interface DirectusProduct {
@@ -122,6 +130,8 @@ interface DirectusReceiving {
     is_replacement?: unknown;
     is_over_received?: unknown;
     over_delivery_quantity?: unknown;
+    is_unlisted?: unknown;
+    unlisted_reason?: unknown;
 }
 
 interface DirectusHeader {
@@ -259,7 +269,7 @@ async function loadOrder(purchaseOrderId: number): Promise<DirectusOrder> {
 async function loadLines(purchaseOrderId: number) {
     const params = new URLSearchParams({
         "filter[purchase_order_id][_eq]": String(purchaseOrderId),
-        fields: "purchase_order_product_id,purchase_order_id,product_id,branch_id,ordered_quantity,received,unit_price,unit_price_foreign,discounted_amount,discount_percent,total_amount",
+        fields: "purchase_order_product_id,purchase_order_id,product_id,branch_id,ordered_quantity,received,unit_price,unit_price_foreign,discounted_amount,discount_percent,total_amount,is_unlisted",
         limit: "-1",
         sort: "purchase_order_product_id"
     });
@@ -287,16 +297,25 @@ async function loadLines(purchaseOrderId: number) {
             discountedAmount: numberValue(row.discounted_amount),
             discountPercent: numberValue(row.discount_percent),
             totalAmount: numberValue(row.total_amount),
-            branchId: relationId(row.branch_id, ["id", "branch_id"])
+            branchId: relationId(row.branch_id, ["id", "branch_id"]),
+            isUnlisted: isOne(row.is_unlisted)
         };
     });
+}
+
+async function loadReceivingProducts(productIds: number[]) {
+    if (productIds.length === 0) return [];
+    return await directusRows(
+        `/items/products?filter[product_id][_in]=${productIds.join(",")}&fields=product_id,product_name,product_code,isActive,unit_of_measurement.unit_shortcut,unit_of_measurement.unit_name&limit=-1`,
+        "Unable to load unlisted receiving products."
+    );
 }
 
 async function loadReceivingRows(purchaseOrderId: number): Promise<DirectusReceiving[]> {
     const params = new URLSearchParams({
         "filter[purchase_order_id][_eq]": String(purchaseOrderId),
         "filter[is_reverted][_eq]": "0",
-        fields: "purchase_order_product_id,purchase_order_id,purchase_order_line_id,receiving_header_id,product_id,branch_id,receipt_no,receipt_date,received_date,received_quantity,quantity_allocated,isPosted,is_reverted,is_replacement,receiving_method,receipt_type,qa_status",
+        fields: "purchase_order_product_id,purchase_order_id,purchase_order_line_id,receiving_header_id,product_id,branch_id,receipt_no,receipt_date,received_date,received_quantity,quantity_allocated,isPosted,is_reverted,is_replacement,receiving_method,receipt_type,qa_status,is_unlisted,unlisted_reason",
         limit: "-1",
         sort: "purchase_order_product_id"
     });
@@ -485,7 +504,8 @@ function buildReceiptHistory(
     receiptTypeMap: Map<number, WarehouseReceiptTypeOption>,
     receiptTypeByCode: Map<string, WarehouseReceiptTypeOption>,
     currentHeaderId: number,
-    currentStatus: number
+    currentStatus: number,
+    productsById: Map<number, { productName: string; productCode: string }> = new Map()
 ): WarehouseReceivingReceiptHistory[] {
     const headersById = new Map<number, DirectusHeader>();
     for (const header of headers) {
@@ -552,12 +572,14 @@ function buildReceiptHistory(
         if (receivingLineId) {
             const line = linesById.get(receivingLineId);
             const productIdValue = productId(row) || line?.productId || 0;
+            const product = productsById.get(productIdValue);
             const lineEntry = entry.lines.get(receivingLineId) || {
                 lineId: receivingLineId,
                 productId: productIdValue,
-                productName: line?.productName || `Product #${productIdValue || ""}`,
-                productCode: line?.productCode || "",
-                receivedQuantity: 0
+                productName: line?.productName || product?.productName || `Product #${productIdValue || ""}`,
+                productCode: line?.productCode || product?.productCode || "",
+                receivedQuantity: 0,
+                isUnlisted: isOne(row.is_unlisted)
             };
             lineEntry.receivedQuantity += effectiveReceivedQuantity(row);
             entry.lines.set(receivingLineId, lineEntry);
@@ -620,15 +642,67 @@ async function buildOrderView(order: DirectusOrder) {
         if (!id) continue;
         draftByLine.set(id, (draftByLine.get(id) || 0) + Math.max(0, numberValue(row.received_quantity)));
     }
+    const unlistedRows = warehouseRows.filter(row => isOne(row.is_unlisted));
+    const unlistedProductIds = [...new Set(unlistedRows.map(productId).filter((id): id is number => id !== null))];
+    const unlistedProducts = await loadReceivingProducts(unlistedProductIds);
+    const productsById = new Map(unlistedProducts.map(product => {
+        const id = relationId(product.product_id, ["product_id", "id"]) || 0;
+        const uom = product.unit_of_measurement && typeof product.unit_of_measurement === "object"
+            ? String((product.unit_of_measurement as Record<string, unknown>).unit_shortcut
+                || (product.unit_of_measurement as Record<string, unknown>).unit_name
+                || "PCS")
+            : "PCS";
+        return [id, {
+            productName: String(product.product_name || `Product #${id}`),
+            productCode: String(product.product_code || ""),
+            uom
+        }] as const;
+    }));
+    const unlistedByProduct = new Map<number, {
+        clientId: string;
+        receivingLineId?: number;
+        productId: number;
+        productName: string;
+        productCode: string;
+        uom: string;
+        receivedQuantity: string;
+        unitPrice: number;
+        isUnlisted: true;
+    }>();
+    for (const row of unlistedRows) {
+        const pid = productId(row);
+        if (!pid) continue;
+        const product = productsById.get(pid);
+        const receivingLineId = relationId(row.purchase_order_product_id, ["purchase_order_product_id", "id"]) || undefined;
+        const existing = unlistedByProduct.get(pid);
+        const quantity = Math.max(0, numberValue(row.received_quantity));
+        if (existing) {
+            existing.receivedQuantity = String(Number(existing.receivedQuantity) + quantity);
+            continue;
+        }
+        unlistedByProduct.set(pid, {
+            clientId: `receiving-${receivingLineId || pid}`,
+            receivingLineId,
+            productId: pid,
+            productName: product?.productName || `Product #${pid}`,
+            productCode: product?.productCode || "",
+            uom: product?.uom || "PCS",
+            receivedQuantity: String(quantity),
+            unitPrice: 0,
+            isUnlisted: true
+        });
+    }
     const viewLines = lines.map(line => {
-        const previouslyReceivedQuantity = previousByLine.get(line.lineId) || 0;
+        const previouslyReceivedQuantity = line.isUnlisted ? 0 : (previousByLine.get(line.lineId) || 0);
         const currentReceivedQuantity = draftByLine.get(line.lineId) || 0;
+        const orderedQuantity = line.isUnlisted ? 0 : line.orderedQuantity;
         return {
             ...line,
+            orderedQuantity,
             previouslyReceivedQuantity,
             currentReceivedQuantity,
-            remainingQuantity: Math.max(0, line.orderedQuantity - previouslyReceivedQuantity),
-            allowableQuantity: Math.max(0, line.orderedQuantity - previouslyReceivedQuantity)
+            remainingQuantity: Math.max(0, orderedQuantity - previouslyReceivedQuantity),
+            allowableQuantity: Math.max(0, orderedQuantity - previouslyReceivedQuantity)
         };
     });
     const receiptHistory = buildReceiptHistory(
@@ -638,7 +712,8 @@ async function buildOrderView(order: DirectusOrder) {
         receiptTypeMap,
         receiptTypeByCode,
         warehouseHeaderId,
-        statusId(order)
+        statusId(order),
+        productsById
     );
 
     let draftSupplierDocumentTypeId: number | null = null;
@@ -679,6 +754,7 @@ async function buildOrderView(order: DirectusOrder) {
         warehouseReceivedBy: relationId(order.warehouse_received_by, ["id", "user_id"]),
         remarks: String(order.remark || "").trim(),
         lines: viewLines,
+        unlistedLines: [...unlistedByProduct.values()],
         receiptHistory,
         draft: statusId(order) === INVENTORY_STATUS.WAREHOUSE_RECEIVING && currentWarehouseHeader
             ? {
@@ -730,17 +806,25 @@ async function requireReceiptMetadata(command: WarehouseRequest) {
 }
 
 async function validateWarehouseLines(order: DirectusOrder, command: WarehouseRequest, headerIdValue: number) {
+    const purchaseOrderId = relationId(order.purchase_order_id, ["purchase_order_id", "id"]) || 0;
     const submittedLines = command.lines || [];
-    const lines = await loadLines(relationId(order.purchase_order_id, ["purchase_order_id", "id"]) || 0);
-    if (submittedLines.length !== lines.length) {
-        throw new WarehouseReceivingError("Every purchase-order line must be included in the warehouse receipt.", 400);
-    }
+    const lines = await loadLines(purchaseOrderId);
     const submittedById = new Map<number, typeof submittedLines[number]>();
     for (const line of submittedLines) {
         if (submittedById.has(line.lineId)) throw new WarehouseReceivingError("Duplicate purchase-order lines are not allowed.", 400);
         submittedById.set(line.lineId, line);
     }
-    const receivingRows = await loadReceivingRows(relationId(order.purchase_order_id, ["purchase_order_id", "id"]) || 0);
+    const poLineIds = new Set(lines.map(line => line.lineId));
+    const missingLine = lines.find(line => !submittedById.has(line.lineId));
+    if (missingLine) {
+        throw new WarehouseReceivingError(`Missing warehouse quantity for line ${missingLine.lineId}.`, 400);
+    }
+    const unknownLine = submittedLines.find(line => !poLineIds.has(line.lineId));
+    if (unknownLine) {
+        throw new WarehouseReceivingError(`Line ${unknownLine.lineId} does not belong to this purchase order.`, 400);
+    }
+
+    const receivingRows = await loadReceivingRows(purchaseOrderId);
     const recordedPriorRows = receivingRows.filter(row => {
         if (isOne(row.is_reverted) || isOne(row.is_replacement)) return false;
         if (headerIdValue > 0 && headerId(row) === headerIdValue) return false;
@@ -752,8 +836,7 @@ async function validateWarehouseLines(order: DirectusOrder, command: WarehouseRe
         if (id) postedByLine.set(id, (postedByLine.get(id) || 0) + effectiveReceivedQuantity(row));
     }
     const validated = lines.map(line => {
-        const submitted = submittedById.get(line.lineId);
-        if (!submitted) throw new WarehouseReceivingError(`Missing warehouse quantity for line ${line.lineId}.`, 400);
+        const submitted = submittedById.get(line.lineId)!;
         if (submitted.productId !== line.productId) throw new WarehouseReceivingError(`Product mismatch for line ${line.lineId}.`, 400);
         const previous = postedByLine.get(line.lineId) || 0;
         const allowable = Math.max(0, line.orderedQuantity - previous);
@@ -763,9 +846,56 @@ async function validateWarehouseLines(order: DirectusOrder, command: WarehouseRe
             overage: Math.max(0, submitted.receivedQuantity - allowable)
         };
     });
+
+    const rawUnlisted = command.unlistedLines || [];
+    const unlistedProductIds: number[] = [];
+    for (const item of rawUnlisted) {
+        if (unlistedProductIds.includes(item.productId)) {
+            throw new WarehouseReceivingError(`Unlisted product ${item.productId} is duplicated.`, 400);
+        }
+        if (lines.some(line => line.productId === item.productId)) {
+            throw new WarehouseReceivingError(`Product ${item.productId} is already a purchase-order line.`, 400);
+        }
+        unlistedProductIds.push(item.productId);
+    }
+    const products = unlistedProductIds.length > 0 ? await loadReceivingProducts(unlistedProductIds) : [];
+    const productsById = new Map(products.map(product => [relationId(product.product_id, ["product_id", "id"]), product] as const));
+    for (const productIdValue of unlistedProductIds) {
+        const product = productsById.get(productIdValue);
+        if (!product || !isOne(product.isActive === undefined ? 1 : product.isActive)) {
+            throw new WarehouseReceivingError(`Unlisted product ${productIdValue} is not active or does not exist.`, 400);
+        }
+    }
+    let categoryTypes = new Map<number, string>();
+    if (unlistedProductIds.length > 0) {
+        try {
+            categoryTypes = await resolveProductCategoryTypes(unlistedProductIds) as Map<number, string>;
+        } catch {
+            categoryTypes = new Map();
+        }
+    }
+    const unlisted = rawUnlisted
+        .filter(item => item.receivedQuantity > QUANTITY_EPSILON)
+        .map(item => {
+            const product = productsById.get(item.productId);
+            const uomRelation = product?.unit_of_measurement && typeof product.unit_of_measurement === "object"
+                ? product.unit_of_measurement as Record<string, unknown>
+                : null;
+            return {
+                productId: item.productId,
+                quantity: item.receivedQuantity,
+                reason: item.reason?.trim() || null,
+                productName: String(product?.product_name || `Product #${item.productId}`),
+                productCode: String(product?.product_code || ""),
+                uom: String(uomRelation?.unit_shortcut || uomRelation?.unit_name || "PCS"),
+                categoryType: categoryTypes.get(item.productId) || "RAW_MATERIAL"
+            };
+        });
+
     if (command.action === "submit_to_qa") {
         const metadata = await requireReceiptMetadata(command);
-        const total = validated.reduce((sum, item) => sum + item.quantity, 0);
+        const total = validated.reduce((sum, item) => sum + item.quantity, 0)
+            + unlisted.reduce((sum, item) => sum + item.quantity, 0);
         if (metadata.receiptType === "partial" && total <= QUANTITY_EPSILON) {
             throw new WarehouseReceivingError("A partial warehouse receipt must include at least one received quantity.", 400);
         }
@@ -774,7 +904,7 @@ async function validateWarehouseLines(order: DirectusOrder, command: WarehouseRe
         }
     }
     void headerIdValue;
-    return validated;
+    return { validated, unlisted };
 }
 
 async function persistWarehouseDraft(order: DirectusOrder, command: WarehouseRequest, options: { skipBuildView?: boolean } = {}) {
@@ -784,7 +914,7 @@ async function persistWarehouseDraft(order: DirectusOrder, command: WarehouseReq
     const headerIdValue = Number(header.id);
     if (!Number.isSafeInteger(headerIdValue) || headerIdValue <= 0) throw new WarehouseReceivingError("The warehouse receiving draft has an invalid header ID.", 503);
     const metadata = await requireReceiptMetadata(command);
-    const validated = await validateWarehouseLines(order, command, headerIdValue);
+    const { validated, unlisted } = await validateWarehouseLines(order, command, headerIdValue);
     if (await duplicateReceiptNumber(metadata.receiptNumber, headerIdValue)) {
         throw new WarehouseReceivingError("Receipt Number is already in use.", 409);
     }
@@ -795,9 +925,16 @@ async function persistWarehouseDraft(order: DirectusOrder, command: WarehouseReq
         quantity_status: header.quantity_status ?? "PARTIAL"
     };
     const existingRows = (await loadReceivingRows(purchaseOrderId)).filter(row => isWarehouse(row) && isUnposted(row) && headerId(row) === headerIdValue);
-    const existingByLine = new Map(existingRows.map(row => [lineId(row) || 0, row]));
+    const existingByLine = new Map(existingRows.filter(row => !isOne(row.is_unlisted)).map(row => [lineId(row) || 0, row]));
+    const existingUnlistedByProduct = new Map<number, DirectusReceiving>();
+    for (const row of existingRows.filter(row => isOne(row.is_unlisted))) {
+        const productIdValue = productId(row);
+        if (productIdValue) existingUnlistedByProduct.set(productIdValue, row);
+    }
     const createdIds: number[] = [];
+    const createdPoLineIds: number[] = [];
     const updatedSnapshots: Array<{ id: number; data: Record<string, unknown> }> = [];
+    const branchId = relationId(order.branch_id, ["id", "branch_id"]);
     try {
         await patchHeader(headerIdValue, {
             receiving_ticket_no: metadata.receiptNumber,
@@ -818,7 +955,7 @@ async function persistWarehouseDraft(order: DirectusOrder, command: WarehouseReq
                 purchase_order_id: purchaseOrderId,
                 purchase_order_line_id: item.line.lineId,
                 product_id: item.line.productId,
-                branch_id: relationId(order.branch_id, ["id", "branch_id"]),
+                branch_id: branchId,
                 receiving_header_id: headerIdValue,
                 receipt_no: metadata.receiptNumber,
                 receipt_date: metadata.receiptDate,
@@ -840,7 +977,9 @@ async function persistWarehouseDraft(order: DirectusOrder, command: WarehouseReq
                 total_amount: item.line.totalAmount,
                 allocated_expense_php: 0,
                 final_landed_unit_cost: item.line.unitPrice,
-                rejection_reason: null
+                rejection_reason: null,
+                is_unlisted: 0,
+                unlisted_reason: null
             } as Record<string, unknown>;
             if (receiptRow) {
                 const id = Number(receiptRow.purchase_order_product_id);
@@ -864,12 +1003,128 @@ async function persistWarehouseDraft(order: DirectusOrder, command: WarehouseReq
                 createdIds.push(createdId);
             }
         }));
+
+        const unlistedLineIdByProduct = new Map<number, number>();
+        if (command.action === "submit_to_qa") {
+            for (const item of unlisted) {
+                const existingRow = existingUnlistedByProduct.get(item.productId);
+                const linkedLineId = existingRow
+                    ? relationId(existingRow.purchase_order_line_id, ["purchase_order_product_id", "id"])
+                    : null;
+                if (linkedLineId) {
+                    unlistedLineIdByProduct.set(item.productId, linkedLineId);
+                    continue;
+                }
+                const createLine = await directusJson("/items/purchase_order_products", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        purchase_order_id: purchaseOrderId,
+                        product_id: item.productId,
+                        ordered_quantity: item.quantity,
+                        unit_price: 0,
+                        unit_price_foreign: 0,
+                        vat_amount: 0,
+                        withholding_amount: 0,
+                        total_amount: 0,
+                        branch_id: branchId,
+                        gross_amount: 0,
+                        discounted_amount: 0,
+                        net_amount: 0,
+                        purchase_intent: "Buffer_Stock",
+                        gross_amount_foreign: 0,
+                        net_amount_foreign: 0,
+                        discount_percent: 0,
+                        vat_percent: 0,
+                        withholding_percent: 0,
+                        discount_mode: "Percentage",
+                        discount_amount_foreign: 0,
+                        category_type: item.categoryType,
+                        is_unlisted: 1
+                    })
+                });
+                if (!createLine.response.ok) throw new WarehouseReceivingError("Unable to add the unlisted item to the purchase order.", 503);
+                const createdLineId = Number(
+                    bodyData(createLine.body)?.purchase_order_product_id
+                    || bodyData(createLine.body)?.id
+                );
+                if (!Number.isSafeInteger(createdLineId) || createdLineId <= 0) {
+                    throw new WarehouseReceivingError("Directus did not return the unlisted purchase-order line ID.", 503);
+                }
+                createdPoLineIds.push(createdLineId);
+                unlistedLineIdByProduct.set(item.productId, createdLineId);
+            }
+        }
+
+        for (const item of unlisted) {
+            const receiptRow = existingUnlistedByProduct.get(item.productId);
+            const unlistedPayload = {
+                purchase_order_id: purchaseOrderId,
+                purchase_order_line_id: unlistedLineIdByProduct.get(item.productId) ?? null,
+                product_id: item.productId,
+                branch_id: branchId,
+                receiving_header_id: headerIdValue,
+                receipt_no: metadata.receiptNumber,
+                receipt_date: metadata.receiptDate,
+                received_date: null,
+                received_quantity: item.quantity,
+                quantity_allocated: 0,
+                isPosted: 0,
+                is_reverted: 0,
+                receiving_method: "WAREHOUSE",
+                receipt_type: metadata.supplierDocumentTypeId,
+                qa_status: "Pending",
+                is_over_received: 1,
+                over_delivery_quantity: item.quantity,
+                batch_no: null,
+                mm_lot_id: null,
+                expiry_date: null,
+                unit_price: 0,
+                discounted_amount: 0,
+                total_amount: 0,
+                allocated_expense_php: 0,
+                final_landed_unit_cost: 0,
+                rejection_reason: null,
+                is_unlisted: 1,
+                unlisted_reason: item.reason
+            } as Record<string, unknown>;
+            if (receiptRow) {
+                const id = Number(receiptRow.purchase_order_product_id);
+                updatedSnapshots.push({
+                    id,
+                    data: Object.fromEntries(Object.keys(unlistedPayload).map(key => [key, (receiptRow as Record<string, unknown>)[key] ?? null]))
+                });
+                const result = await directusJson(`/items/purchase_order_receiving/${id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify(unlistedPayload)
+                });
+                if (!result.response.ok) throw new WarehouseReceivingError("Unable to update an unlisted receiving line.", 503);
+            } else {
+                const result = await directusJson("/items/purchase_order_receiving", {
+                    method: "POST",
+                    body: JSON.stringify(unlistedPayload)
+                });
+                if (!result.response.ok) throw new WarehouseReceivingError("Unable to create an unlisted receiving line.", 503);
+                const createdId = Number(bodyData(result.body)?.purchase_order_product_id || bodyData(result.body)?.id);
+                if (!Number.isSafeInteger(createdId) || createdId <= 0) throw new WarehouseReceivingError("Directus did not return the unlisted receiving line ID.", 503);
+                createdIds.push(createdId);
+            }
+        }
+
+        const submittedUnlistedProductIds = new Set(unlisted.map(item => item.productId));
+        for (const [productIdValue, row] of existingUnlistedByProduct) {
+            if (!submittedUnlistedProductIds.has(productIdValue)) {
+                await deleteReceivingRow(Number(row.purchase_order_product_id));
+            }
+        }
     } catch (error) {
         await patchHeader(headerIdValue, priorHeader).catch(() => undefined);
         for (const snapshot of [...updatedSnapshots].reverse()) {
             await directusJson(`/items/purchase_order_receiving/${snapshot.id}`, { method: "PATCH", body: JSON.stringify(snapshot.data) }).catch(() => undefined);
         }
         for (const id of [...createdIds].reverse()) await deleteReceivingRow(id).catch(() => undefined);
+        for (const id of [...createdPoLineIds].reverse()) {
+            await directusJson(`/items/purchase_order_products/${id}`, { method: "DELETE" }).catch(() => undefined);
+        }
         throw error;
     }
     if (options.skipBuildView) return null as unknown as ReturnType<typeof buildOrderView>;
@@ -889,7 +1144,10 @@ async function startWarehouseReceiving(order: DirectusOrder, command: WarehouseR
         throw new WarehouseReceivingError("This purchase order cannot be started in Warehouse Receiving.", 409);
     }
     const currentView = await buildOrderView(order);
-    if (!currentView.lines.some(line => line.remainingQuantity > QUANTITY_EPSILON)) {
+    if (
+        !currentView.lines.some(line => line.remainingQuantity > QUANTITY_EPSILON)
+        && !(command.unlistedLines || []).some(line => line.receivedQuantity > QUANTITY_EPSILON)
+    ) {
         throw new WarehouseReceivingError("This purchase order has no remaining quantity to receive.", 409);
     }
     const branchId = orderBranchId(order);
@@ -956,9 +1214,15 @@ async function submitWarehouseReceiving(order: DirectusOrder, command: Warehouse
     let currentStatus = statusId(order);
     let currentRevision = workflowRevision(order);
 
-    // If the order is in Approved or Partially Received status, auto-start the warehouse receiving draft first
+    // Auto-start the warehouse receiving draft for eligible POs, including a
+    // received PO when the receipt contains unlisted items.
     if (currentStatus !== INVENTORY_STATUS.WAREHOUSE_RECEIVING) {
-        if (currentStatus === INVENTORY_STATUS.APPROVED || currentStatus === INVENTORY_STATUS.PARTIALLY_RECEIVED) {
+        const hasUnlisted = (command.unlistedLines || []).some(line => line.receivedQuantity > QUANTITY_EPSILON);
+        if (
+            currentStatus === INVENTORY_STATUS.APPROVED
+            || currentStatus === INVENTORY_STATUS.PARTIALLY_RECEIVED
+            || (currentStatus === INVENTORY_STATUS.RECEIVED && hasUnlisted)
+        ) {
             await startWarehouseReceiving(order, command, actorId);
             const reloadedOrder = await loadOrder(purchaseOrderId);
             currentStatus = statusId(reloadedOrder);
@@ -991,7 +1255,14 @@ async function submitWarehouseReceiving(order: DirectusOrder, command: Warehouse
                 toStatus: INVENTORY_STATUS.QA_RECEIVING,
                 revisionBefore: currentRevision,
                 revisionAfter: nextRevision,
-                remarks: "Warehouse receipt completed and submitted to QA Receiving."
+                remarks: (() => {
+                    const unlistedCount = (command.unlistedLines || [])
+                        .filter(line => line.receivedQuantity > QUANTITY_EPSILON)
+                        .length;
+                    return unlistedCount > 0
+                        ? `Warehouse receipt completed and submitted to QA Receiving with ${unlistedCount} unlisted item${unlistedCount === 1 ? "" : "s"}.`
+                        : "Warehouse receipt completed and submitted to QA Receiving.";
+                })()
             })
         ]);
     } catch (error) {
@@ -1105,6 +1376,7 @@ export async function GET(request: Request) {
                 warehouseReceivedBy: relationId(order.warehouse_received_by, ["id", "user_id"]),
                 remarks: String(order.remark || "").trim(),
                 lines: [],
+                unlistedLines: [],
                 receiptHistory: [],
                 draft: null,
                 pendingQaReceipt: null
@@ -1167,18 +1439,41 @@ export async function POST(request: Request) {
         }
         const actor = await requirePurchaseOrderModuleAccess({ modulePath: PURCHASE_ORDER_MODULE_PATHS.warehouseReceiving });
         const command = parsed.data;
-        const order = await loadOrder(command.purchaseOrderId);
+        let order = await loadOrder(command.purchaseOrderId);
         if (workflowRevision(order) !== command.workflowRevision) {
             throw new WarehouseReceivingError("This purchase order changed. Reload it before continuing.", 409);
         }
         if (command.action === "start") {
             return NextResponse.json({ data: await startWarehouseReceiving(order, command, actor.userId) });
         }
-        const currentStatus = statusId(order);
-        if (command.action === "save_draft" && currentStatus !== INVENTORY_STATUS.WAREHOUSE_RECEIVING) {
-            throw new WarehouseReceivingError("The purchase order must be in Warehouse Receiving before saving a draft.", 409);
+        let currentStatus = statusId(order);
+        const hasUnlisted = (command.unlistedLines || []).some(line => line.receivedQuantity > QUANTITY_EPSILON);
+        if (
+            command.action === "save_draft"
+            && currentStatus !== INVENTORY_STATUS.WAREHOUSE_RECEIVING
+        ) {
+            if (
+                hasUnlisted
+                && (
+                    currentStatus === INVENTORY_STATUS.APPROVED
+                    || currentStatus === INVENTORY_STATUS.PARTIALLY_RECEIVED
+                    || currentStatus === INVENTORY_STATUS.RECEIVED
+                )
+            ) {
+                await startWarehouseReceiving(order, command, actor.userId);
+                order = await loadOrder(command.purchaseOrderId);
+                currentStatus = statusId(order);
+            } else {
+                throw new WarehouseReceivingError("The purchase order must be in Warehouse Receiving before saving a draft.", 409);
+            }
         }
-        if (command.action === "submit_to_qa" && currentStatus !== INVENTORY_STATUS.WAREHOUSE_RECEIVING && currentStatus !== INVENTORY_STATUS.APPROVED && currentStatus !== INVENTORY_STATUS.PARTIALLY_RECEIVED) {
+        if (
+            command.action === "submit_to_qa"
+            && currentStatus !== INVENTORY_STATUS.WAREHOUSE_RECEIVING
+            && currentStatus !== INVENTORY_STATUS.APPROVED
+            && currentStatus !== INVENTORY_STATUS.PARTIALLY_RECEIVED
+            && !(currentStatus === INVENTORY_STATUS.RECEIVED && hasUnlisted)
+        ) {
             throw new WarehouseReceivingError("The purchase order cannot be submitted to QA from its current status.", 409);
         }
         if (command.action === "save_draft") {

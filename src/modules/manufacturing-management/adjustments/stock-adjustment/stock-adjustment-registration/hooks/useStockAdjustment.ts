@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { toast } from "sonner";
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { StockAdjustmentHeader } from "../types/stock-adjustment.schema";
 
 /**
@@ -12,6 +14,7 @@ import { StockAdjustmentHeader } from "../types/stock-adjustment.schema";
  * re-fetch the adjustment list and vice-versa.
  */
 export function useStockAdjustment(defaultStatus?: string) {
+  const { timeZone } = useTimeZone();
   const [rawData, setRawData] = useState<StockAdjustmentHeader[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -78,20 +81,16 @@ export function useStockAdjustment(defaultStatus?: string) {
       if (status === "Unposted" && posted) return false;
     }
 
-    // 2. From Date Filter (Inclusive)
+    // 2. From Date Filter (Inclusive, evaluated in configured timeZone)
     if (fromDate && item.created_at) {
-      const itemDate = new Date(item.created_at);
-      const filterFrom = new Date(fromDate);
-      filterFrom.setHours(0, 0, 0, 0);
-      if (itemDate < filterFrom) return false;
+      const formatted = formatInZone(item.created_at, timeZone);
+      if (formatted === "-" || formatted.slice(0, 10) < fromDate) return false;
     }
 
-    // 3. To Date Filter (Inclusive)
+    // 3. To Date Filter (Inclusive, evaluated in configured timeZone)
     if (toDate && item.created_at) {
-      const itemDate = new Date(item.created_at);
-      const filterTo = new Date(toDate);
-      filterTo.setHours(23, 59, 59, 999);
-      if (itemDate > filterTo) return false;
+      const formatted = formatInZone(item.created_at, timeZone);
+      if (formatted === "-" || formatted.slice(0, 10) > toDate) return false;
     }
 
     return true;

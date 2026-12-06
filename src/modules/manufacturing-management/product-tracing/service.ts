@@ -10,7 +10,7 @@ import {
     fetchProducts,
     fetchLots
 } from "./providers/fetchProvider";
-import { phtTimestampToEpoch } from "../shared/pht-date";
+import { parseUtc } from "@/lib/datetime";
 
 const DIRECTUS_URL = getDirectusBase();
 
@@ -91,8 +91,8 @@ export function computeMovementSummary(movements: MMInventoryMovement[]): Moveme
 export function computeRunningBalances(movements: MMInventoryMovement[]): MMInventoryMovement[] {
     // Sort chronologically ascending
     const sorted = [...movements].sort((a, b) => {
-        const timeA = phtTimestampToEpoch(a.transactionDate || a.postedAt);
-        const timeB = phtTimestampToEpoch(b.transactionDate || b.postedAt);
+        const timeA = parseUtc(a.transactionDate || a.postedAt)?.getTime() ?? 0;
+        const timeB = parseUtc(b.transactionDate || b.postedAt)?.getTime() ?? 0;
         return timeA - timeB;
     });
 

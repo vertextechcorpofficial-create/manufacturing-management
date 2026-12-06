@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import { getJwtSubFromReq } from "@/lib/directus";
 import { decodeJwtPayload } from "@/lib/auth-utils";
 import {
@@ -101,11 +102,11 @@ function parseDateOnly(val: unknown): string | null {
         return null;
     }
 
-    const d = new Date(trimmed);
-    if (isNaN(d.getTime())) return null;
-    const fullYear = d.getFullYear();
+    const d = parseUtc(trimmed);
+    if (!d) return null;
+    const fullYear = d.getUTCFullYear();
     if (fullYear < 1900 || fullYear > 2100) return null;
-    return `${fullYear}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return nowUtcSql(d).slice(0, 10);
 }
 
 /**
@@ -984,7 +985,8 @@ interface SyncResult {
  * Child Entity Relational Diff-Upsert Orchestrator
  */
 async function syncChildEntities(rfqId: number, project: RfqProject, userId: number | null): Promise<SyncResult> {
-    const nowIso = new Date().toISOString();
+    const nowIso = nowUtcSql();
+        if (!nowIso) throw new Error("Failed to generate UTC timestamp.");
 
     // Map client IDs to DB IDs
     const itemIdMap = new Map<string, number>();
@@ -1677,7 +1679,8 @@ export async function DELETE(request: NextRequest) {
         const userId = getJwtSubFromReq(request);
         const headers = getHeaders();
 
-        const nowIso = new Date().toISOString();
+        const nowIso = nowUtcSql();
+        if (!nowIso) throw new Error("Failed to generate UTC timestamp.");
 
         // 1. Soft delete project header
         const res = await fetch(`${DIRECTUS_URL}/items/mm_rfq/${rfqId}`, {

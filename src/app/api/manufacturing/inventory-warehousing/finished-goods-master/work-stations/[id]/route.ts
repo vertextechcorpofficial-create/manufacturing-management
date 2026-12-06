@@ -7,7 +7,7 @@ import {
     WorkCenterValidationError,
     validateWorkCenterPayload
 } from "../_validation";
-import { getISOStringInConfiguredTimezone } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 
 export async function PATCH(
     request: Request,
@@ -22,11 +22,12 @@ export async function PATCH(
         const payload = validateWorkCenterPayload(body, { partial: true });
         if (payload.work_center_name !== undefined) await assertUniqueWorkCenterName(String(payload.work_center_name), workCenterId);
 
-        const manilaIsoString = await getISOStringInConfiguredTimezone();
+        const utcNow = nowUtcSql();
+        if (!utcNow) throw new Error("Failed to generate UTC timestamp.");
         const res = await fetch(`${DIRECTUS_URL}/items/manufacturing_work_centers/${workCenterId}`, {
             method: "PATCH",
             headers,
-            body: JSON.stringify({ ...payload, updated_at: manilaIsoString })
+            body: JSON.stringify({ ...payload, updated_at: utcNow })
         });
 
         if (!res.ok) {

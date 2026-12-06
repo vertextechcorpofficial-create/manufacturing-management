@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { toast } from "sonner";
+import { nowUtcSql } from "@/lib/datetime";
 import {
     ProjectStatus,
     RfqProject,
@@ -155,7 +156,7 @@ function parseDbId(val: unknown): number | null {
 
 function createEmptyProject(title = "New Canvass Project", ref = ""): RfqProject {
     const id = "rfq-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const reference = ref || `RFQ-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+    const reference = ref || `RFQ-${nowUtcSql().slice(0, 4)}-${Math.floor(100 + Math.random() * 900)}`;
 
     return {
         id,
@@ -182,8 +183,8 @@ function createEmptyProject(title = "New Canvass Project", ref = ""): RfqProject
         approvedBy: "",
         approvedByTitle: "Approving Authority",
         justification: "",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: nowUtcSql(),
+        updatedAt: nowUtcSql(),
         items: [],
         qualityCriteria: DEFAULT_QUALITY_CRITERIA.map((c, i) => ({
             id: `crit-${i + 1}`,
@@ -379,7 +380,7 @@ export const useBidComparisonStore = create<BidComparisonState>((set, get) => ({
             }
 
             const ratesMap: Record<string, number> = data.ratesToComparison;
-            const rateDate = data.date || new Date().toISOString().split("T")[0];
+            const rateDate = data.date || nowUtcSql().slice(0, 10);
 
             set({
                 forexCache: {
@@ -782,8 +783,8 @@ export const useBidComparisonStore = create<BidComparisonState>((set, get) => ({
             bids: cleanBids,
             awards: cleanAwards,
             approvalHistory: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: nowUtcSql(),
+            updatedAt: nowUtcSql(),
         };
 
         const updatedList = [
@@ -836,7 +837,7 @@ export const useBidComparisonStore = create<BidComparisonState>((set, get) => ({
         }
 
         const updated = updater(currentProject);
-        updated.updatedAt = new Date().toISOString();
+        updated.updatedAt = nowUtcSql();
 
         // Tier 1: Instant in-memory reactive state (0ms) - completely jank-free
         set({
@@ -951,8 +952,8 @@ export const useBidComparisonStore = create<BidComparisonState>((set, get) => ({
             bids: cleanBids,
             awards: [], // Reset awards
             approvalHistory: [], // Reset history
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: nowUtcSql(),
+            updatedAt: nowUtcSql(),
         };
 
         const updatedList = [

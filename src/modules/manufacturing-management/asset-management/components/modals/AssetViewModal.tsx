@@ -4,7 +4,8 @@ import Image from "next/image";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { formatPHP, calculateAssetFinancials, getAssetImageUrl, parseDateTimeSafe } from "../../utils/lib";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { formatPHP, calculateAssetFinancials, getAssetImageUrl } from "../../utils/lib";
 import {
   Barcode,
   Building,
@@ -31,6 +32,7 @@ export default function ViewAssetModal({
   onOpenChange: (open: boolean) => void;
   projectionDate?: Date;
 }) {
+  const { formatDateTime } = useTimeZone();
   if (!asset) return null;
 
   const financials = calculateAssetFinancials(asset, projectionDate);
@@ -38,31 +40,10 @@ export default function ViewAssetModal({
   const uomLabel =
     asset.production_unit_shortcut || asset.production_unit || "units";
 
-  const acqDateObj = parseDateTimeSafe(asset.date_acquired);
-  const acqDateFormatted = acqDateObj
-    ? `${new Intl.DateTimeFormat("en-US", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      }).format(acqDateObj)}${
-        asset.date_acquired && (asset.date_acquired.includes(":") || asset.date_acquired.includes(" "))
-          ? ` ${new Intl.DateTimeFormat("en-US", {
-              hour: "numeric",
-              minute: "2-digit",
-              hour12: true,
-            }).format(acqDateObj)}`
-          : ""
-      }`
-    : "N/A";
+  const acqDateFormatted = asset.date_acquired ? formatDateTime(asset.date_acquired) : "-";
 
-  const depStartDateObj = parseDateTimeSafe(asset.depreciation_start_date) || acqDateObj;
-  const depStartDateFormatted = depStartDateObj
-    ? `${new Intl.DateTimeFormat("en-US", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      }).format(depStartDateObj)}`
-    : "N/A";
+  const depStartSource = asset.depreciation_start_date || asset.date_acquired;
+  const depStartDateFormatted = depStartSource ? formatDateTime(depStartSource) : "-";
 
   const depreciationPercentage =
     financials.acquisitionCost > 0
@@ -433,13 +414,7 @@ export default function ViewAssetModal({
                   </span>
                   {(asset.created_at || asset.date_created) && (
                     <span className="block text-[11px] text-muted-foreground/70 mt-0.5">
-                      {new Date(asset.created_at || asset.date_created!).toLocaleString(undefined, {
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
+                      {formatDateTime(asset.created_at || asset.date_created)}
                     </span>
                   )}
                 </div>
@@ -452,13 +427,7 @@ export default function ViewAssetModal({
                   </span>
                   {(asset.updated_at || asset.date_updated) && (
                     <span className="block text-[11px] text-muted-foreground/70 mt-0.5">
-                      {new Date(asset.updated_at || asset.date_updated!).toLocaleString(undefined, {
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
+                      {formatDateTime(asset.updated_at || asset.date_updated)}
                     </span>
                   )}
                 </div>

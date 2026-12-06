@@ -9,10 +9,12 @@ import {
   directusGetOne,
   fetchFullDispatchPlanDetail,
   getUserIdFromToken,
-  parseBitFlag,
+  resolveOrdersForInvoices,
   sanitizeDirectusError,
-  type RawDispatchDetailRow,
-  type RawDispatchPlanRow,
+  toId,
+  type RawPostDispatchInvoiceRow,
+  type RawPostDispatchPlanRow,
+  type RawSalesInvoiceRow,
 } from "../../_helpers";
 
 export const runtime = "nodejs";
@@ -28,18 +30,18 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const dispatchId = Number(id);
-    if (!dispatchId || Number.isNaN(dispatchId)) {
+    const planId = Number(id);
+    if (!planId || Number.isNaN(planId)) {
       return NextResponse.json(
         { success: false, message: "Valid dispatch plan ID is required." },
         { status: 400 }
       );
     }
 
-    const detail = await fetchFullDispatchPlanDetail(dispatchId);
+    const detail = await fetchFullDispatchPlanDetail(planId);
     if (!detail) {
       return NextResponse.json(
-        { success: false, message: `Dispatch Plan #${dispatchId} not found.` },
+        { success: false, message: `Dispatch Plan #${planId} not found.` },
         { status: 404 }
       );
     }
@@ -59,9 +61,10 @@ export async function GET(
 
 /**
  * POST /api/manufacturing/sales-and-fulfillment/dispatch-plan/approval/[id]
- * Approves or rejects a 'Pending' dispatch plan:
- * - approve: dispatch_plan.status = 'Approved', linked sales_order.order_status = 'Dispatched'
- * - reject:  dispatch_plan.status = 'Rejected' (with reason), linked sales_order.order_status = 'For Loading'
+ * Approves or rejects a 'For Approval' post_dispatch_plan:
+ * - approve: post_dispatch_plan.status = 'For Clearance', linked sales_order.order_status = 'Dispatched',
+ *            linked sales_invoice.isDispatched = 1 & dispatch_date = utcNow
+ * - reject:  post_dispatch_plan.status = 'Reject' (with rejection_reason), linked sales_order.order_status = 'For Loading'
  */
 export async function POST(
   req: NextRequest,
@@ -69,8 +72,8 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const dispatchId = Number(id);
-    if (!dispatchId || Number.isNaN(dispatchId)) {
+    const planId = Number(id);
+    if (!planId || Number.isNaN(planId)) {
       return NextResponse.json(
         { success: false, message: "Valid dispatch plan ID is required." },
         { status: 400 }
@@ -89,26 +92,26 @@ export async function POST(
     }
     if (action === "reject" && !reason) {
       return NextResponse.json(
-        { success: false, message: "A reason is required when returning a dispatch plan for correction." },
+        { success: false, message: "A reason is required when rejecting a dispatch plan." },
         { status: 400 }
       );
     }
 
-    const existing = await directusGetOne<RawDispatchPlanRow>(
-      `/items/dispatch_plan/${dispatchId}?fields=*`
+    const existing = await directusGetOne<RawPostDispatchPlanRow>(
+      `/items/post_dispatch_plan/${planId}?fields=*`
     );
-    if (!existing || parseBitFlag(existing.is_delete)) {
+    if (!existing) {
       return NextResponse.json(
-        { success: false, message: `Dispatch Plan #${dispatchId} not found.` },
+        { success: false, message: `Dispatch Plan #${planId} not found.` },
         { status: 404 }
       );
     }
 
-    if (existing.status !== "Pending" && existing.status !== "For Approval") {
+    if (existing.status !== "For Approval") {
       return NextResponse.json(
         {
           success: false,
-          message: `Dispatch Plan ${existing.dispatch_no} is already '${existing.status}'. Only plans awaiting approval can be actioned.`,
+          message: `Dispatch Plan ${existing.doc_no || `#${planId}`} is already '${existing.status}'. Only plans awaiting approval can be actioned.`,
         },
         { status: 400 }
       );
@@ -123,31 +126,41 @@ export async function POST(
       );
     }
 
-    // Fetch linked SOs
-    const details = await directusGet<RawDispatchDetailRow>(
-      `/items/dispatch_plan_details?filter[dispatch_id][_eq]=${dispatchId}&limit=-1&fields=detail_id,dispatch_id,sales_order_id`
+    // Fetch linked invoices -> linked sales orders
+    const pdiRows = await directusGet<RawPostDispatchInvoiceRow>(
+      `/items/post_dispatch_invoices?filter[post_dispatch_plan_id][_eq]=${planId}&limit=-1&fields=id,invoice_id`
     );
-    const salesOrderIds = Array.from(
-      new Set(details.map((d) => Number(d.sales_order_id)).filter(Boolean))
+    const invoiceIds = Array.from(
+      new Set(pdiRows.map((p) => toId(p.invoice_id)).filter(Boolean))
     );
+    const rawInvoices =
+      invoiceIds.length > 0
+        ? await directusGet<RawSalesInvoiceRow>(
+            `/items/sales_invoice?filter[invoice_id][_in]=${invoiceIds.join(
+              ","
+            )}&limit=-1&fields=invoice_id,order_id`
+          )
+        : [];
+    const { orders } = await resolveOrdersForInvoices(rawInvoices);
+    const salesOrderIds = Array.from(new Set(orders.map((o) => Number(o.order_id)).filter(Boolean)));
 
-    // 1. Update dispatch_plan record
+    // 1. Update post_dispatch_plan record
     const planPatch: Record<string, unknown> =
       action === "approve"
         ? {
-            status: "Dispatched",
+            status: "For Clearance",
             approved_at: utcNow,
+            time_of_dispatch: utcNow,
             ...(userId ? { approved_by: userId } : {}),
           }
         : {
-            status: "Rejected",
+            status: "Reject",
             rejected_at: utcNow,
             rejection_reason: reason,
-            reject_remarks: reason,
             ...(userId ? { rejected_by: userId } : {}),
           };
 
-    const planRes = await fetch(`${DIRECTUS_URL}/items/dispatch_plan/${dispatchId}`, {
+    const planRes = await fetch(`${DIRECTUS_URL}/items/post_dispatch_plan/${planId}`, {
       method: "PATCH",
       headers: directusHeaders,
       body: JSON.stringify(planPatch),
@@ -164,7 +177,7 @@ export async function POST(
       );
     }
 
-    // 2. Update linked Sales Order statuses
+    // 2. Update linked Sales Order statuses and Sales Invoice dispatch flags
     const targetOrderStatus = action === "approve" ? "Dispatched" : "For Loading";
     if (salesOrderIds.length > 0) {
       await Promise.all(
@@ -189,10 +202,30 @@ export async function POST(
       );
     }
 
+    if (action === "approve" && invoiceIds.length > 0) {
+      await Promise.all(
+        invoiceIds.map(async (invId) => {
+          const invPatch: Record<string, unknown> = {
+            isDispatched: 1,
+            dispatch_date: utcNow,
+            modified_date: utcNow,
+            ...(userId ? { modified_by: userId } : {}),
+          };
+          await fetch(`${DIRECTUS_URL}/items/sales_invoice/${invId}`, {
+            method: "PATCH",
+            headers: directusHeaders,
+            body: JSON.stringify(invPatch),
+          }).catch((err) =>
+            console.warn(`[Dispatch Plan Approval] Failed to mark invoice #${invId} dispatched:`, err)
+          );
+        })
+      );
+    }
+
     return NextResponse.json({
       success: true,
-      dispatch_id: dispatchId,
-      status: action === "approve" ? "Dispatched" : "Rejected",
+      dispatch_id: planId,
+      status: action === "approve" ? "For Clearance" : "Reject",
       sales_order_status: targetOrderStatus,
     });
   } catch (error) {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeProductionPerformanceReport } from "./auth";
 import { buildProductionPerformanceReport } from "./_report-service";
+import { aiJsonError } from "@/lib/ai";
 import type {
     PPRStatusFilter,
     ProductionPerformanceFilters
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
 
     if (dateFrom && dateTo && dateFrom > dateTo) {
         return NextResponse.json(
-            { error: "Start date must be on or before end date." },
+            { error: "From Date must be on or before To Date." },
             { status: 400 }
         );
     }
@@ -31,7 +32,8 @@ export async function GET(request: Request) {
         dateTo,
         productId: searchParams.get("productId") || "all",
         workCenterId: searchParams.get("workCenterId") || "all",
-        status: (searchParams.get("status") || "all") as PPRStatusFilter
+        status: (searchParams.get("status") || "all") as PPRStatusFilter,
+        unitMode: searchParams.get("unitMode") === "lowest" ? "lowest" : "highest"
     };
 
     try {
@@ -42,8 +44,9 @@ export async function GET(request: Request) {
         });
         return NextResponse.json(payload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to load production performance report.";
-        return NextResponse.json({ error: message }, { status: 503 });
+        return aiJsonError(error, {
+            moduleName: "production-performance-report",
+            context: "report"
+        });
     }
 }

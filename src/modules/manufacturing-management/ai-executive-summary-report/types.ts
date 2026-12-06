@@ -40,6 +40,7 @@ export interface DrilldownRecord {
     col2: string; // e.g. Product / Breakdown Category / Customer
     col3: string; // e.g. Target Qty / Start Time / Due Date
     col4: string; // e.g. Good Yield / Duration Mins / Dispatch Date
+    col5?: string; // optional 5th column (e.g. Variance)
     status: string;
     notes?: string;
 }
@@ -61,11 +62,15 @@ export interface DetailedKPIRow {
         numeratorValue: number;
         denominatorLabel: string;
         denominatorValue: number;
+        extraSummaryMetric?: {
+            label: string;
+            value: number;
+        };
         sourceRecordsCount: number;
         notes?: string;
     };
     records: DrilldownRecord[];
-    recordColumns: { col1: string; col2: string; col3: string; col4: string };
+    recordColumns: { col1: string; col2: string; col3: string; col4: string; col5?: string };
 }
 
 export interface AIObservation {

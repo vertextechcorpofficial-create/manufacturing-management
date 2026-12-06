@@ -1,4 +1,5 @@
 import * as repo from "./serialize.repo";
+import { nowUtcSql } from "@/lib/datetime";
 import { fetchProductById } from "@/modules/manufacturing-management/adjustments/stock-transfer/services/stock-transfer.repo";
 import { UpdateSerializeTransferSchema } from "../types/serialize.schema";
 import type { SerialLookupResponse } from "../types/serialize.types";
@@ -61,12 +62,16 @@ export async function updateTransferWithSerials(payload: UpdateSerializeTransfer
   }
 
   // 3. Prepare main table updates
+  const utcNow = nowUtcSql();
+  if (!utcNow) {
+    throw new Error("Failed to generate UTC timestamp.");
+  }
   const transferUpdates = validated.items.map(item => ({
     id: item.id,
     status: validated.status,
     ...(item.received_quantity !== undefined ? { received_quantity: item.received_quantity } : {}),
-    ...(validated.scanType === "DISPATCH" ? { date_encoded: new Date().toISOString() } : {}),
-    ...(validated.scanType === "RECEIVE" ? { date_received: new Date().toISOString(), receiver_id: userId } : {}),
+    ...(validated.scanType === "DISPATCH" ? { date_encoded: utcNow } : {}),
+    ...(validated.scanType === "RECEIVE" ? { date_received: utcNow, receiver_id: userId } : {}),
   }));
 
   // 4. Execute updates

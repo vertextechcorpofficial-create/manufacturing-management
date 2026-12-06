@@ -1,3 +1,4 @@
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
  
     IpcBracket,
@@ -658,14 +659,25 @@ export function calculateSupplierLandedCost(
     let expiresInDays = 999;
 
     if (bid.validUntil) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const validDate = new Date(bid.validUntil);
-        if (isNaN(validDate.getTime())) {
+        const validTrimmed = bid.validUntil.trim();
+        let validYmd: string | null = null;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(validTrimmed)) {
+            validYmd = validTrimmed;
+        } else {
+            const parsed = parseUtc(validTrimmed);
+            if (parsed) validYmd = nowUtcSql(parsed).slice(0, 10);
+        }
+
+        if (!validYmd) {
             warnings.push(`Quote validity date "${bid.validUntil}" is invalid`);
         } else {
-            const diffMs = validDate.getTime() - today.getTime();
-            expiresInDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+            const todayYmd = nowUtcSql().slice(0, 10);
+            const toUtcDayMs = (ymd: string) => {
+                const [y, m, d] = ymd.split("-").map(Number);
+                return Date.UTC(y, m - 1, d);
+            };
+            const diffMs = toUtcDayMs(validYmd) - toUtcDayMs(todayYmd);
+            expiresInDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
             if (expiresInDays < 0) {
                 isExpired = true;
                 blockingIssues.push(`Quote expired on ${bid.validUntil} (${Math.abs(expiresInDays)} day(s) ago)`);

@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 
 // GET /api/manufacturing/finished-goods/customer-product-version?customerId=<id>
 export async function GET(request: Request) {
@@ -98,7 +99,7 @@ export async function POST(request: Request) {
         }
 
         // Case B: Create or Update override
-        const nowPht = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace(" ", "T");
+        const nowPht = nowUtcSql();
         const payload: any = {
             customer_id: Number(customerId),
             product_id: Number(productId),

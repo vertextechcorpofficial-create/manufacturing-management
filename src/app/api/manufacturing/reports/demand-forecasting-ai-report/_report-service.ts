@@ -1,4 +1,5 @@
-import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, getGeneralSetting, headers } from "@/app/api/manufacturing/directus-api";
+import { formatInZone, isValidTimeZone, nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
     buildForecastAnalytics,
     classifyInventoryPolicy,
@@ -54,19 +55,49 @@ export function parseParentId(val: unknown): number | null {
     return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+const FINISHED_GOODS_PRODUCT_TYPE_ID = 388;
+
+function roundQty(val: number): number {
+    return Number.isFinite(val) ? Number(val.toFixed(2)) : 0;
+}
+
+function parseBitBoolean(val: unknown): boolean {
+    if (val === true || val === 1 || val === "1" || val === "true") return true;
+    if (val === false || val === 0 || val === "0" || val === "false" || val === null || val === undefined) return false;
+    if (typeof Buffer !== "undefined" && Buffer.isBuffer(val)) {
+        return val.length > 0 && val[0] === 1;
+    }
+    return Boolean(val);
+}
+
 export function parsePositiveMultiplier(val: unknown): number {
     const n = Number(val);
     return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
+function parseRelationId(val: unknown, keys: string[] = ["id"]): number | null {
+    if (val === null || val === undefined || val === "") return null;
+    if (typeof val === "object" && val !== null) {
+        const rec = val as Record<string, unknown>;
+        for (const k of keys) {
+            const n = Number(rec[k]);
+            if (Number.isSafeInteger(n) && n > 0) return n;
+        }
+        return null;
+    }
+    const n = Number(val);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 function formatUtcDate(d: Date): string {
-    return d.toISOString().slice(0, 10);
+    return nowUtcSql(d).slice(0, 10);
 }
 
 export function resolveHistoricalDateRange(
     period: HistoricalPeriodPreset,
     customFrom: string,
-    customTo: string
+    customTo: string,
+    timeZone?: string | null
 ): { start: string; end: string; label: string } {
     if (period === "custom" && customFrom && customTo) {
         return {
@@ -76,11 +107,10 @@ export function resolveHistoricalDateRange(
         };
     }
 
-    const now = new Date();
-    const manila = new Date(now.getTime() + 8 * 3600 * 1000);
-    const y = manila.getUTCFullYear();
-    const m = manila.getUTCMonth();
-    const d = manila.getUTCDate();
+    const formattedToday = isValidTimeZone(timeZone) ? formatInZone(new Date(), timeZone) : "-";
+    const todayStr = formattedToday !== "-" ? formattedToday.slice(0, 10) : nowUtcSql().slice(0, 10);
+    const [y, mOneBased, d] = todayStr.split("-").map(Number);
+    const m = mOneBased - 1;
     const today = new Date(Date.UTC(y, m, d));
 
     if (period === "last8Weeks") {
@@ -351,10 +381,11 @@ async function fetchSpringBatchOnhand(
     }
 }
 
-function getManilaTodayUtcMs(): number {
-    const now = new Date();
-    const manila = new Date(now.getTime() + 8 * 3600 * 1000);
-    return Date.UTC(manila.getUTCFullYear(), manila.getUTCMonth(), manila.getUTCDate());
+function getConfiguredTodayUtcMs(timeZone?: string | null): number {
+    const formattedToday = isValidTimeZone(timeZone) ? formatInZone(new Date(), timeZone) : "-";
+    const todayStr = formattedToday !== "-" ? formattedToday.slice(0, 10) : nowUtcSql().slice(0, 10);
+    const [y, mOneBased, d] = todayStr.split("-").map(Number);
+    return Date.UTC(y, mOneBased - 1, d);
 }
 
 function evaluateLotStatus(
@@ -476,8 +507,11 @@ interface IndividualProductInfo {
     familyId: number;
     productCode: string;
     productName: string;
+    parentCode: string;
+    parentName: string;
     categoryName: string;
     rawCategoryName: string;
+    productTypeId: number | null;
     rawInventoryType: unknown;
     unitId: number;
     unitLabel: string;
@@ -504,11 +538,14 @@ export async function buildDemandForecastReport(params: {
     const forecastHorizon: ForecastHorizonOption =
         filters.forecastHorizon || (cadence === "weekly" ? "8w" : "6m");
     const includeUnmappedRegions = filters.includeUnmappedRegions !== false;
+    const unitMode = filters.unitMode === "lowest" ? "lowest" : "highest";
 
+    const configuredTimeZone = await getGeneralSetting("time_zone");
     const { start: dateFrom, end: dateTo, label: periodLabel } = resolveHistoricalDateRange(
         period,
         filters.dateFrom || "",
-        filters.dateTo || ""
+        filters.dateTo || "",
+        configuredTimeZone
     );
     const { steps: horizonSteps, label: forecastHorizonLabel } = parseHorizonSteps(
         forecastHorizon,
@@ -553,7 +590,7 @@ export async function buildDemandForecastReport(params: {
         fetchDirectusStrict(
             "products",
             new URLSearchParams({
-                fields: "product_id,parent_id,product_code,product_name,product_category,unit_of_measurement,unit_of_measurement_count,inventory_type,maintaining_quantity,manufacturing_lead_days,product_shelf_life",
+                fields: "product_id,parent_id,product_code,product_name,product_category,product_type,unit_of_measurement,unit_of_measurement_count,inventory_type,maintaining_quantity,manufacturing_lead_days,product_shelf_life,isActive",
                 limit: "-1"
             }),
             signal
@@ -591,44 +628,105 @@ export async function buildDemandForecastReport(params: {
         unitMap.set(Number(u.unit_id), String(u.unit_shortcut || u.unit_name || "PCS").trim());
     }
 
-    const baseUnitByFamily = new Map<number, string>();
+    const highestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const highestAnyUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestAnyUomByFamily = new Map<number, { count: number; label: string }>();
     const familyUomMultiplierMap = new Map<number, Map<number, number>>();
-    const nameCounts = new Map<string, number>();
+    const familyMemberIdsByParentId = new Map<number, number[]>();
+    const parentRawById = new Map<
+        number,
+        {
+            code: string;
+            name: string;
+            rawCategoryName: string;
+            productTypeId: number | null;
+            piecesPerUnit: number;
+            inventoryPolicy: InventoryPolicyTag;
+            manufacturingLeadDays: number;
+            rawMaintainingQty: number;
+            shelfLifeDays: number | null;
+        }
+    >();
 
-    // Pass 1: Parent/root products establish the authoritative base UOM for the product family
+    // Pass 1: Parent/root products establish authoritative name, code, and product type;
+    // simultaneously identify the highest and lowest UOM (by unit_of_measurement_count) per family.
     for (const p of allProductsRows) {
         const pid = Number(p.product_id);
         if (!pid) continue;
         const parentId = parseParentId(p.parent_id);
-        const isParent = !parentId || parentId === pid;
-        if (!isParent) continue;
-
+        const isChild = Boolean(parentId && parentId !== pid);
+        const familyId = isChild ? parentId! : pid;
         const unitId = Number(p.unit_of_measurement) || 0;
         const uLabel = unitMap.get(unitId) || "PCS";
-        baseUnitByFamily.set(pid, uLabel);
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const isActive =
+            p.isActive === undefined || p.isActive === null ? true : parseBitBoolean(p.isActive);
+
+        const curAnyHigh = highestAnyUomByFamily.get(familyId);
+        if (!curAnyHigh || piecesPerUnit > curAnyHigh.count) {
+            highestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
+        }
+        const curAnyLow = lowestAnyUomByFamily.get(familyId);
+        if (!curAnyLow || piecesPerUnit < curAnyLow.count) {
+            lowestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
+        }
+        if (isActive) {
+            const curActiveHigh = highestActiveUomByFamily.get(familyId);
+            if (!curActiveHigh || piecesPerUnit > curActiveHigh.count) {
+                highestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
+            }
+            const curActiveLow = lowestActiveUomByFamily.get(familyId);
+            if (!curActiveLow || piecesPerUnit < curActiveLow.count) {
+                lowestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: uLabel });
+            }
+        }
+
+        if (!isChild) {
+            const ptId = parseRelationId(p.product_type, ["id", "product_type"]);
+            const shelfLifeDays = p.product_shelf_life ? Number(p.product_shelf_life) : null;
+            parentRawById.set(pid, {
+                code: String(p.product_code || `SKU-${pid}`),
+                name: String(p.product_name || `Product #${pid}`).trim(),
+                rawCategoryName: categoryMap.get(Number(p.product_category)) || "General",
+                productTypeId: ptId,
+                piecesPerUnit,
+                inventoryPolicy: classifyInventoryPolicy(shelfLifeDays),
+                manufacturingLeadDays: Math.max(0, Number(p.manufacturing_lead_days) || 0),
+                rawMaintainingQty: Math.max(0, Number(p.maintaining_quantity) || 0),
+                shelfLifeDays
+            });
+        }
     }
 
-    // Pass 2: Register children and UOM multiplier mappings without overriding parent base unit
+    const resolveTargetUom = (familyId: number, fallbackCount: number, fallbackLabel: string) =>
+        unitMode === "lowest"
+            ? lowestActiveUomByFamily.get(familyId) ||
+              lowestAnyUomByFamily.get(familyId) || { count: fallbackCount, label: fallbackLabel }
+            : highestActiveUomByFamily.get(familyId) ||
+              highestAnyUomByFamily.get(familyId) || { count: fallbackCount, label: fallbackLabel };
+
+    // Pass 2: Register all family members and UOM conversion factors to selected family target UOM
     for (const p of allProductsRows) {
         const pid = Number(p.product_id);
         if (!pid) continue;
-        const rawName = String(p.product_name || `Product #${pid}`).trim();
 
         const parentId = parseParentId(p.parent_id);
-        const familyId = parentId && parentId !== pid ? parentId : pid;
+        const isChild = Boolean(parentId && parentId !== pid);
+        const familyId = isChild ? parentId! : pid;
         const unitId = Number(p.unit_of_measurement) || 0;
-        const uLabel = unitMap.get(unitId) || "PCS";
-        const mult = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const familyTarget = resolveTargetUom(familyId, piecesPerUnit, "PCS");
+        const conversionFactor = piecesPerUnit / familyTarget.count;
 
-        if (!baseUnitByFamily.has(familyId)) {
-            baseUnitByFamily.set(familyId, uLabel);
-        }
         if (unitId > 0) {
             const fm = familyUomMultiplierMap.get(familyId) || new Map<number, number>();
-            fm.set(unitId, mult);
+            fm.set(unitId, conversionFactor);
             familyUomMultiplierMap.set(familyId, fm);
         }
-        nameCounts.set(rawName.toLowerCase(), (nameCounts.get(rawName.toLowerCase()) || 0) + 1);
+        const members = familyMemberIdsByParentId.get(familyId) || [];
+        members.push(pid);
+        familyMemberIdsByParentId.set(familyId, members);
     }
 
     const productMap = new Map<number, IndividualProductInfo>();
@@ -642,15 +740,20 @@ export async function buildDemandForecastReport(params: {
         const familyId = isChild ? parentId! : pid;
         const unitId = Number(p.unit_of_measurement) || 0;
         const unitLabel = unitMap.get(unitId) || "PCS";
-        const mult = parsePositiveMultiplier(p.unit_of_measurement_count);
-        const baseUnitLabel =
-            isChild && mult > 1 ? baseUnitByFamily.get(familyId) || unitLabel : unitLabel;
-        const rawCategoryName = categoryMap.get(Number(p.product_category)) || "General";
-        const hasDuplicateName = (nameCounts.get(rawName.toLowerCase()) || 0) > 1;
-        const displayName = hasDuplicateName
-            ? `${rawName} (${unitLabel}${mult > 1 ? ` ×${mult}` : ""})`
-            : rawName;
-        const shelfLifeDays = p.product_shelf_life ? Number(p.product_shelf_life) : null;
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const familyTarget = resolveTargetUom(familyId, piecesPerUnit, unitLabel);
+        const conversionFactor = piecesPerUnit / familyTarget.count;
+        const parentMeta = parentRawById.get(familyId);
+        const baseUnitLabel = familyTarget.label || unitLabel;
+        const rawCategoryName =
+            parentMeta?.rawCategoryName || categoryMap.get(Number(p.product_category)) || "General";
+        const ownTypeId = parseRelationId(p.product_type, ["id", "product_type"]);
+        const resolvedTypeId = parentMeta?.productTypeId ?? ownTypeId ?? null;
+        const shelfLifeDays =
+            parentMeta?.shelfLifeDays ?? (p.product_shelf_life ? Number(p.product_shelf_life) : null);
+        const parentConversionFactor = parentMeta
+            ? parentMeta.piecesPerUnit / familyTarget.count
+            : conversionFactor;
 
         productMap.set(pid, {
             productId: pid,
@@ -658,19 +761,23 @@ export async function buildDemandForecastReport(params: {
             isChild,
             familyId,
             productCode: String(p.product_code || `SKU-${pid}`),
-            productName: displayName,
-            categoryName: `${rawCategoryName} · ${isChild ? "Child" : "Parent"}`,
+            productName: rawName,
+            parentCode: parentMeta?.code || String(p.product_code || `SKU-${pid}`),
+            parentName: parentMeta?.name || rawName,
+            categoryName: rawCategoryName,
             rawCategoryName,
+            productTypeId: resolvedTypeId,
             rawInventoryType: p.inventory_type,
             unitId,
             unitLabel,
             baseUnitLabel,
-            multiplier: mult,
-            inventoryPolicy: classifyInventoryPolicy(shelfLifeDays),
-            manufacturingLeadDays: Math.max(0, Number(p.manufacturing_lead_days) || 0),
-            maintainingBaseQty: Math.round(
-                Math.max(0, Number(p.maintaining_quantity) || 0) * mult
-            ),
+            multiplier: conversionFactor,
+            inventoryPolicy: parentMeta?.inventoryPolicy ?? classifyInventoryPolicy(shelfLifeDays),
+            manufacturingLeadDays:
+                parentMeta?.manufacturingLeadDays ?? Math.max(0, Number(p.manufacturing_lead_days) || 0),
+            maintainingBaseQty: parentMeta
+                ? roundQty(parentMeta.rawMaintainingQty * parentConversionFactor)
+                : roundQty(Math.max(0, Number(p.maintaining_quantity) || 0) * conversionFactor),
             shelfLifeDays
         });
     }
@@ -720,27 +827,37 @@ export async function buildDemandForecastReport(params: {
         const pid = Number(d.product_id);
         const qty = Number(d.ordered_quantity) || 0;
         if (!pid || qty <= 0) return false;
-        if (targetProductId && pid !== targetProductId) return false;
+        const prod = productMap.get(pid);
+        if (!prod || prod.productTypeId !== FINISHED_GOODS_PRODUCT_TYPE_ID) return false;
+        const familyId = prod.familyId;
+        if (targetProductId && familyId !== targetProductId) return false;
         return true;
     });
 
-    const matchedProductIds = Array.from(
+    const matchedFamilyIds = Array.from(
         new Set<number>([
-            ...filteredDetails.map((d) => Number(d.product_id)).filter(Boolean),
-            ...(targetProductId ? [targetProductId] : [])
+            ...filteredDetails
+                .map((d) => {
+                    const pid = Number(d.product_id);
+                    return pid ? productMap.get(pid)?.familyId ?? pid : 0;
+                })
+                .filter(Boolean),
+            ...(targetProductId &&
+            productMap.get(targetProductId)?.productTypeId === FINISHED_GOODS_PRODUCT_TYPE_ID
+                ? [targetProductId]
+                : [])
         ])
     );
 
-    const bomLookupProductIds = Array.from(
+    const matchedRawProductIds = Array.from(
         new Set<number>(
-            matchedProductIds.flatMap((pid) => {
-                const parentId = productMap.get(pid)?.parentId;
-                return parentId ? [pid, parentId] : [pid];
-            })
+            matchedFamilyIds.flatMap(
+                (fid) => familyMemberIdsByParentId.get(fid) || [fid]
+            )
         )
     );
 
-    // Stage 3: Scoped fetches for Job Orders, Active Lots, and BOMs strictly for matched SKUs (no full-table scans!)
+    // Stage 3: Scoped fetches for Job Orders, Active Lots, and BOMs strictly for matched families (parent + children)
     const extraBranchFilter: Record<string, string> | undefined =
         branchId !== "all" ? { "filter[branch_id][_eq]": branchId } : undefined;
     const lotExtraFilters: Record<string, string> = {
@@ -751,7 +868,7 @@ export async function buildDemandForecastReport(params: {
         fetchDirectusChunked(
             "manufacturing_job_orders",
             "product_id",
-            matchedProductIds,
+            matchedRawProductIds,
             "job_order_id,job_order_no,branch_id,product_id,uom_id,target_quantity,actual_quantity_produced,status,start_date,end_date",
             extraBranchFilter,
             signal
@@ -759,7 +876,7 @@ export async function buildDemandForecastReport(params: {
         fetchDirectusChunked(
             "mm_inventory_lots",
             "product_id",
-            matchedProductIds,
+            matchedRawProductIds,
             "inventory_lot_id,branch_id,product_id,batch_no,manufacturing_date,expiry_date,qa_status,status,created_at",
             lotExtraFilters,
             signal
@@ -767,7 +884,7 @@ export async function buildDemandForecastReport(params: {
         fetchDirectusChunked(
             "product_manufacturing_version",
             "product_id",
-            bomLookupProductIds,
+            matchedRawProductIds,
             "version_id,product_id,version_name,base_quantity,uom_id,expected_yield_percentage,status,is_primary",
             undefined,
             signal
@@ -838,7 +955,7 @@ export async function buildDemandForecastReport(params: {
         regionLabelMap.set(reg.key, reg.label);
     }
 
-    // Normalize Sales Order demand lines per individual product_id
+    // Normalize Sales Order demand lines aggregated under Parent Product (familyId) in parent base units
     const demandLines: NormalizedDemandLine[] = [];
     let selectedRegionLabel = "All Customer Regions";
 
@@ -865,17 +982,31 @@ export async function buildDemandForecastReport(params: {
 
         const pid = Number(d.product_id);
         const prod = productMap.get(pid);
+        const familyId = prod?.familyId ?? pid;
+        const parentProd = productMap.get(familyId) ?? prod;
         const uomMultiplier = prod?.multiplier ?? 1;
         const rawUnitLabel = prod?.unitLabel ?? "PCS";
-        const baseUnitLabel = prod?.baseUnitLabel ?? rawUnitLabel;
+        const baseUnitLabel = parentProd?.baseUnitLabel ?? prod?.baseUnitLabel ?? rawUnitLabel;
 
         const rawOrderedQty = Number(d.ordered_quantity) || 0;
         const rawServedQty = Number(d.served_quantity) || 0;
 
+        const rawOrderDate = String(so.order_date || "").trim();
+        const resolvedOrderDate = /^\d{4}-\d{2}-\d{2}$/.test(rawOrderDate)
+            ? rawOrderDate
+            : (() => {
+                if (isValidTimeZone(configuredTimeZone)) {
+                    const fmt = formatInZone(rawOrderDate, configuredTimeZone);
+                    if (fmt !== "-") return fmt.slice(0, 10);
+                }
+                const parsedOrderDate = parseUtc(rawOrderDate);
+                return parsedOrderDate ? nowUtcSql(parsedOrderDate).slice(0, 10) : rawOrderDate.slice(0, 10);
+            })();
+
         demandLines.push({
             orderId: oid,
             orderNo: String(so.order_no || `SO-${oid}`),
-            orderDate: String(so.order_date || "").slice(0, 10),
+            orderDate: resolvedOrderDate,
             orderStatus: String(so.order_status || "Open"),
             branchId: Number(so.branch_id) || 0,
             customerCode: custCode,
@@ -883,27 +1014,27 @@ export async function buildDemandForecastReport(params: {
             regionKey: custInfo.key,
             regionLabel: custInfo.label,
             regionSource: custInfo.source,
-            productId: pid,
-            productCode: prod?.productCode ?? `SKU-${pid}`,
-            productName: prod?.productName ?? `Product #${pid}`,
-            categoryName: prod?.categoryName ?? "General",
+            productId: familyId,
+            productCode: parentProd?.parentCode ?? prod?.parentCode ?? `SKU-${familyId}`,
+            productName: parentProd?.parentName ?? prod?.parentName ?? `Product #${familyId}`,
+            categoryName: parentProd?.categoryName ?? prod?.categoryName ?? "General",
             unitLabel: baseUnitLabel,
-            inventoryPolicy: prod?.inventoryPolicy ?? "FEFO",
-            orderedQuantity: rawOrderedQty * uomMultiplier,
-            servedQuantity: rawServedQty * uomMultiplier,
+            inventoryPolicy: parentProd?.inventoryPolicy ?? prod?.inventoryPolicy ?? "FEFO",
+            orderedQuantity: roundQty(rawOrderedQty * uomMultiplier),
+            servedQuantity: roundQty(rawServedQty * uomMultiplier),
             rawOrderedQuantity: rawOrderedQty,
             rawUnitLabel,
             uomMultiplier,
-            manufacturingLeadDays: prod?.manufacturingLeadDays ?? 0,
-            maintainingQty: prod?.maintainingBaseQty ?? 0,
-            shelfLifeDays: prod?.shelfLifeDays ?? null
+            manufacturingLeadDays: parentProd?.manufacturingLeadDays ?? prod?.manufacturingLeadDays ?? 0,
+            maintainingQty: parentProd?.maintainingBaseQty ?? prod?.maintainingBaseQty ?? 0,
+            shelfLifeDays: parentProd?.shelfLifeDays ?? prod?.shelfLifeDays ?? null
         });
     }
 
-    // Build per-SKU supply context (Live Usable On-Hand, Expiring-Soon Units, Open JOs, Active Lots, BOM Labor)
+    // Build per-Parent-Product (familyId) supply context (Live Usable On-Hand, Expiring-Soon Units, Open JOs, Active Lots, BOM Labor)
     const evidenceRegistry: Record<string, EvidenceRecord> = {};
     const supplyByProduct = new Map<number, ProductSupplyContext>();
-    const todayManilaMs = getManilaTodayUtcMs();
+    const todayManilaMs = getConfiguredTodayUtcMs(configuredTimeZone);
 
     const lotMetaById = new Map<number, DirectusRow>();
     const lotMetaByProdBatch = new Map<string, DirectusRow>();
@@ -917,11 +1048,12 @@ export async function buildDemandForecastReport(params: {
 
     const batchBaseOnhandByLotId = new Map<number, number>();
     const batchBaseOnhandByProdBatch = new Map<string, number>();
-    const unusableBaseByProduct = new Map<number, number>();
-    const expiringSoonBaseByProduct = new Map<number, number>();
-    const batchUsableBaseByProduct = new Map<number, number>();
-    const totalPositiveBatchBaseByProduct = new Map<number, number>();
+    const unusableBaseByFamily = new Map<number, number>();
+    const expiringSoonBaseByFamily = new Map<number, number>();
+    const batchUsableBaseByFamily = new Map<number, number>();
+    const totalPositiveBatchBaseByFamily = new Map<number, number>();
     const productsWithBatchRows = new Set<number>();
+    const familiesWithBatchRows = new Set<number>();
 
     if (springBatchOnhandRes.ok) {
         for (const brow of springBatchOnhandRes.rows) {
@@ -933,13 +1065,15 @@ export async function buildDemandForecastReport(params: {
             const qty = Number(brow.onhandQuantity ?? brow.onhand_quantity ?? 0);
             if (!pid || !Number.isFinite(qty)) continue;
 
+            const prod = productMap.get(pid);
+            const familyId = prod?.familyId ?? pid;
             productsWithBatchRows.add(pid);
+            familiesWithBatchRows.add(familyId);
 
             // Strictly exclude negative or zero batches from calculation (do not subtract from good stock)
             if (qty <= 0) continue;
 
-            const prod = productMap.get(pid);
-            const familyUoms = prod ? familyUomMultiplierMap.get(prod.familyId) : undefined;
+            const familyUoms = prod ? familyUomMultiplierMap.get(familyId) : undefined;
             const rowUnitId = Number(brow.unitId ?? brow.unit_id ?? 0);
             const mult =
                 (rowUnitId > 0 ? familyUoms?.get(rowUnitId) : undefined) ??
@@ -947,9 +1081,9 @@ export async function buildDemandForecastReport(params: {
                 1;
             const baseQty = qty * mult;
 
-            totalPositiveBatchBaseByProduct.set(
-                pid,
-                (totalPositiveBatchBaseByProduct.get(pid) || 0) + baseQty
+            totalPositiveBatchBaseByFamily.set(
+                familyId,
+                (totalPositiveBatchBaseByFamily.get(familyId) || 0) + baseQty
             );
 
             const invLotId = Number(brow.inventoryLotId ?? brow.inventory_lot_id ?? 0);
@@ -999,31 +1133,34 @@ export async function buildDemandForecastReport(params: {
             );
 
             if (evalRes.isUnusable) {
-                unusableBaseByProduct.set(pid, (unusableBaseByProduct.get(pid) || 0) + baseQty);
+                unusableBaseByFamily.set(
+                    familyId,
+                    (unusableBaseByFamily.get(familyId) || 0) + baseQty
+                );
             } else {
-                batchUsableBaseByProduct.set(
-                    pid,
-                    (batchUsableBaseByProduct.get(pid) || 0) + baseQty
+                batchUsableBaseByFamily.set(
+                    familyId,
+                    (batchUsableBaseByFamily.get(familyId) || 0) + baseQty
                 );
 
                 if (evalRes.isExpiringSoon) {
-                    expiringSoonBaseByProduct.set(
-                        pid,
-                        (expiringSoonBaseByProduct.get(pid) || 0) + baseQty
+                    expiringSoonBaseByFamily.set(
+                        familyId,
+                        (expiringSoonBaseByFamily.get(familyId) || 0) + baseQty
                     );
                 }
             }
         }
     }
 
-    const onhandBaseByProduct = new Map<number, number>();
+    const onhandBaseByFamily = new Map<number, number>();
     if (springBatchOnhandRes.ok || springOnhandRes.ok) {
         // Priority 1: When Spring Batch On-hand is available, use verified batch quantities directly
         // strictly excluding unusable/hold/expired batches (negative batches are never deducted)
         if (springBatchOnhandRes.ok) {
-            for (const pid of productsWithBatchRows) {
-                const usableStock = batchUsableBaseByProduct.get(pid) || 0;
-                onhandBaseByProduct.set(pid, usableStock);
+            for (const fid of familiesWithBatchRows) {
+                const usableStock = batchUsableBaseByFamily.get(fid) || 0;
+                onhandBaseByFamily.set(fid, usableStock);
             }
         }
 
@@ -1036,7 +1173,7 @@ export async function buildDemandForecastReport(params: {
 
                 const pid = Number(row.productId ?? row.product_id);
                 if (!pid) continue;
-                // If product was already resolved from batch inventory, don't overwrite with unverified product-level total
+                // If raw product was already resolved from batch inventory, don't double-count
                 if (productsWithBatchRows.has(pid)) continue;
 
                 const qty = Number(row.onhandQuantity ?? row.onhand_quantity ?? 0);
@@ -1044,13 +1181,17 @@ export async function buildDemandForecastReport(params: {
                 if (!Number.isFinite(qty) || qty <= 0) continue;
 
                 const prod = productMap.get(pid);
-                const familyUoms = prod ? familyUomMultiplierMap.get(prod.familyId) : undefined;
+                const familyId = prod?.familyId ?? pid;
+                const familyUoms = prod ? familyUomMultiplierMap.get(familyId) : undefined;
                 const rowUnitId = Number(row.unitId ?? row.unit_id ?? 0);
                 const mult =
                     (rowUnitId > 0 ? familyUoms?.get(rowUnitId) : undefined) ??
                     prod?.multiplier ??
                     1;
-                onhandBaseByProduct.set(pid, (onhandBaseByProduct.get(pid) || 0) + qty * mult);
+                onhandBaseByFamily.set(
+                    familyId,
+                    (onhandBaseByFamily.get(familyId) || 0) + qty * mult
+                );
             }
         }
 
@@ -1071,8 +1212,8 @@ export async function buildDemandForecastReport(params: {
         });
     }
 
-    // Open Job Orders per SKU
-    const openJoByProduct = new Map<
+    // Open Job Orders aggregated per Parent Product (familyId) in base units
+    const openJoByFamily = new Map<
         number,
         { units: number; count: number; evIds: string[]; totalCount: number }
     >();
@@ -1082,7 +1223,9 @@ export async function buildDemandForecastReport(params: {
         const pid = Number(jo.product_id);
         if (!pid) continue;
         const prod = productMap.get(pid);
-        const familyUoms = prod ? familyUomMultiplierMap.get(prod.familyId) : undefined;
+        const familyId = prod?.familyId ?? pid;
+        const parentProd = productMap.get(familyId) ?? prod;
+        const familyUoms = prod ? familyUomMultiplierMap.get(familyId) : undefined;
         const joUomId = Number(jo.uom_id || 0);
         const mult = (joUomId > 0 ? familyUoms?.get(joUomId) : undefined) ?? prod?.multiplier ?? 1;
 
@@ -1091,7 +1234,7 @@ export async function buildDemandForecastReport(params: {
         const remainingRaw = Math.max(0, target - produced);
         const remainingBase = remainingRaw * mult;
 
-        const entry = openJoByProduct.get(pid) || {
+        const entry = openJoByFamily.get(familyId) || {
             units: 0,
             count: 0,
             evIds: [],
@@ -1103,32 +1246,32 @@ export async function buildDemandForecastReport(params: {
 
         const evId = `jo-${jo.job_order_id}`;
         if (!evidenceRegistry[evId]) {
-            const baseUnit = prod?.baseUnitLabel || "PCS";
+            const baseUnit = parentProd?.baseUnitLabel || prod?.baseUnitLabel || "PCS";
             const joUnitLabel =
                 (joUomId > 0 ? unitMap.get(joUomId) : undefined) || prod?.unitLabel || baseUnit;
             evidenceRegistry[evId] = {
                 id: evId,
                 type: "job_order",
                 reference: String(jo.job_order_no || `JO-${jo.job_order_id}`),
-                title: prod?.productName || `Product #${pid}`,
+                title: parentProd?.parentName || prod?.parentName || `Product #${familyId}`,
                 subtitle: `Open Supply · Target ${target.toLocaleString()} / Produced ${produced.toLocaleString()} ${joUnitLabel}`,
                 date: String(jo.end_date || jo.start_date || "-").slice(0, 10),
                 quantityLabel:
-                    mult > 1 && joUnitLabel !== baseUnit
-                        ? `${Math.round(remainingRaw).toLocaleString()} ${joUnitLabel} → ${Math.round(remainingBase).toLocaleString()} ${baseUnit}`
-                        : `${Math.round(remainingBase).toLocaleString()} ${baseUnit} open`,
+                    Math.abs(mult - 1) > 1e-6 && joUnitLabel !== baseUnit
+                        ? `${roundQty(remainingRaw).toLocaleString()} ${joUnitLabel} → ${roundQty(remainingBase).toLocaleString()} ${baseUnit}`
+                        : `${roundQty(remainingBase).toLocaleString()} ${baseUnit} open`,
                 status
             };
         }
         if (entry.evIds.length < 12) entry.evIds.push(evId);
-        openJoByProduct.set(pid, entry);
+        openJoByFamily.set(familyId, entry);
     }
 
-    // Active Lots per SKU sorted in true FEFO / FIFO order with priority for live physical stock
+    // Active Lots per Parent Product (familyId) sorted in true FEFO / FIFO order with priority for live physical stock
     interface EvaluatedLotEntry {
         evId: string;
         batchNo: string;
-        pid: number;
+        familyId: number;
         expStr: string | null;
         mfgStr: string;
         sortKey: number;
@@ -1140,18 +1283,18 @@ export async function buildDemandForecastReport(params: {
         rawQa?: string;
     }
 
-    const evaluatedLotsByProduct = new Map<number, EvaluatedLotEntry[]>();
+    const evaluatedLotsByFamily = new Map<number, EvaluatedLotEntry[]>();
     const emittedBatchAggKeys = new Set<string>();
 
     // 1. Process verified live batch balances from Spring Boot v_mm_batch_onhand
     if (springBatchOnhandRes.ok) {
-        // Aggregate rows by (product, batch_no, expStr) across shelves/racks
+        // Aggregate rows by (familyId, batch_no, expStr) across shelves/racks and child UOMs
         const batchAggregates = new Map<
             string,
             {
                 invLotId: number;
                 batchNo: string;
-                pid: number;
+                familyId: number;
                 expStr: string | null;
                 mfgStr: string;
                 baseQty: number;
@@ -1177,7 +1320,8 @@ export async function buildDemandForecastReport(params: {
             if (!Number.isFinite(qty)) continue;
 
             const prod = productMap.get(pid);
-            const familyUoms = prod ? familyUomMultiplierMap.get(prod.familyId) : undefined;
+            const familyId = prod?.familyId ?? pid;
+            const familyUoms = prod ? familyUomMultiplierMap.get(familyId) : undefined;
             const rowUnitId = Number(brow.unitId ?? brow.unit_id ?? 0);
             const mult =
                 (rowUnitId > 0 ? familyUoms?.get(rowUnitId) : undefined) ??
@@ -1207,7 +1351,7 @@ export async function buildDemandForecastReport(params: {
                 matchedLot?.source_status ?? brow.sourceStatus ?? brow.source_status;
 
             const normBatch = (bno || `LOT-${invLotId}`).toLowerCase();
-            const aggKey = `${pid}::${normBatch}::${expStr || "no-exp"}`;
+            const aggKey = `${familyId}::${normBatch}::${expStr || "no-exp"}`;
             const existing = batchAggregates.get(aggKey);
             if (existing) {
                 existing.baseQty += baseQty;
@@ -1216,7 +1360,7 @@ export async function buildDemandForecastReport(params: {
                 batchAggregates.set(aggKey, {
                     invLotId,
                     batchNo: bno || `LOT-${invLotId}`,
-                    pid,
+                    familyId,
                     expStr,
                     mfgStr,
                     baseQty,
@@ -1229,11 +1373,11 @@ export async function buildDemandForecastReport(params: {
 
         for (const [aggKey, agg] of batchAggregates.entries()) {
             emittedBatchAggKeys.add(aggKey);
-            const roundedQty = Math.round(agg.baseQty);
+            const roundedQty = roundQty(agg.baseQty);
             // Strictly do not show batches with quantity equal to 0 (or negative)
             if (roundedQty <= 0) continue;
 
-            const prod = productMap.get(agg.pid);
+            const prod = productMap.get(agg.familyId);
             const policy = prod?.inventoryPolicy ?? "FEFO";
 
             const evalRes = evaluateLotStatus(
@@ -1253,12 +1397,6 @@ export async function buildDemandForecastReport(params: {
                     ? new Date(`${agg.mfgStr}T00:00:00.000Z`).getTime()
                     : 0;
 
-            // Priority Tiers for FEFO Stock Allocation (positive physical stock only):
-            // Tier 1: Active Good stock (unexpired, positive quantity) -> sorted FEFO by earliest future expiry date
-            // Tier 2: Expiring Soon stock (usable within 30 days, positive quantity)
-            // Tier 3: Hold stock (quarantine / QC hold, positive quantity)
-            // Tier 4: Damaged / Quarantined stock (positive quantity)
-            // Tier 5: Expired stock physically present (positive quantity) -> sorted by most recent expiry
             let priorityTier = 1;
             let sortKey = policy === "FEFO" ? expTime : mfgTime;
 
@@ -1285,13 +1423,13 @@ export async function buildDemandForecastReport(params: {
             const evId =
                 agg.invLotId > 0
                     ? `lot-${agg.invLotId}`
-                    : `lot-batch-${agg.pid}-${agg.batchNo.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}`;
+                    : `lot-batch-${agg.familyId}-${agg.batchNo.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}`;
 
-            const list = evaluatedLotsByProduct.get(agg.pid) || [];
+            const list = evaluatedLotsByFamily.get(agg.familyId) || [];
             list.push({
                 evId,
                 batchNo: agg.batchNo,
-                pid: agg.pid,
+                familyId: agg.familyId,
                 expStr: agg.expStr,
                 mfgStr: agg.mfgStr,
                 sortKey,
@@ -1302,21 +1440,21 @@ export async function buildDemandForecastReport(params: {
                 baseOnhandQty: roundedQty,
                 rawQa: agg.rawQa
             });
-            evaluatedLotsByProduct.set(agg.pid, list);
+            evaluatedLotsByFamily.set(agg.familyId, list);
         }
     }
 
     // Directus mm_inventory_lots without positive Spring Boot on-hand balance have 0 stock
     // and are strictly excluded to satisfy the requirement: "do not show batches with equal 0".
 
-    const lotsByProduct = new Map<
+    const lotsByFamily = new Map<
         number,
         { activeCount: number; expiringLotCount: number; evIds: string[] }
     >();
 
-    for (const [pid, lotEntries] of evaluatedLotsByProduct.entries()) {
+    for (const [fid, lotEntries] of evaluatedLotsByFamily.entries()) {
         lotEntries.sort((a, b) => a.priorityTier - b.priorityTier || a.sortKey - b.sortKey);
-        const prod = productMap.get(pid);
+        const prod = productMap.get(fid);
         const baseUnit = prod?.baseUnitLabel || "PCS";
         const evIds: string[] = [];
         let expiringLotCount = 0;
@@ -1344,7 +1482,7 @@ export async function buildDemandForecastReport(params: {
                     id: evId,
                     type: "inventory_lot",
                     reference: item.batchNo,
-                    title: prod?.productName || `Product #${pid}`,
+                    title: prod?.parentName || `Product #${fid}`,
                     subtitle: item.expStr
                         ? `Expiry: ${item.expStr} (${prod?.inventoryPolicy || "FEFO"})`
                         : `No expiry date (${prod?.inventoryPolicy === "UNKNOWN" ? "Untracked" : "FIFO"})`,
@@ -1357,7 +1495,7 @@ export async function buildDemandForecastReport(params: {
             }
         }
 
-        lotsByProduct.set(pid, {
+        lotsByFamily.set(fid, {
             activeCount:
                 lotEntries.filter((l) => (l.baseOnhandQty ?? 0) > 0).length ||
                 lotEntries.length,
@@ -1380,11 +1518,19 @@ export async function buildDemandForecastReport(params: {
         laborByVersion.set(vid, list);
     }
 
-    for (const pid of matchedProductIds) {
-        const prod = productMap.get(pid);
-        const bom =
-            activeBomByProduct.get(pid) ||
-            (prod?.parentId ? activeBomByProduct.get(prod.parentId) : undefined);
+    for (const fid of matchedFamilyIds) {
+        const prod = productMap.get(fid);
+        const memberIds = familyMemberIdsByParentId.get(fid) || [fid];
+        let bom = activeBomByProduct.get(fid);
+        if (!bom) {
+            for (const mid of memberIds) {
+                const candidate = activeBomByProduct.get(mid);
+                if (candidate) {
+                    bom = candidate;
+                    break;
+                }
+            }
+        }
 
         const vid = bom ? Number(bom.version_id) : 0;
         const positions = vid ? laborByVersion.get(vid) || [] : [];
@@ -1398,7 +1544,7 @@ export async function buildDemandForecastReport(params: {
             const rawBaseQty = Number(bom.base_quantity) || 0;
             const bomUomId = Number(bom.uom_id || 0);
             const bomPid = Number(bom.product_id || 0);
-            const familyUoms = prod ? familyUomMultiplierMap.get(prod.familyId) : undefined;
+            const familyUoms = familyUomMultiplierMap.get(fid);
             const bomMult =
                 (bomUomId > 0 ? familyUoms?.get(bomUomId) : undefined) ??
                 productMap.get(bomPid)?.multiplier ??
@@ -1406,8 +1552,8 @@ export async function buildDemandForecastReport(params: {
             bomBaseInBaseUnits = rawBaseQty > 0 ? rawBaseQty * bomMult : null;
         }
 
-        const joInfo = openJoByProduct.get(pid);
-        const lotInfo = lotsByProduct.get(pid);
+        const joInfo = openJoByFamily.get(fid);
+        const lotInfo = lotsByFamily.get(fid);
         const supplyEvidenceIds: string[] = [
             ...(joInfo?.evIds || []),
             ...(lotInfo?.evIds || [])
@@ -1415,17 +1561,17 @@ export async function buildDemandForecastReport(params: {
         let totalSupplyCount = (joInfo?.totalCount || 0) + (lotInfo?.activeCount || 0);
 
         if (bom && positions.length > 0) {
-            const bomEvId = `bom-${vid}-${pid}`;
+            const bomEvId = `bom-${vid}-${fid}`;
             if (!evidenceRegistry[bomEvId]) {
                 const baseUnit = prod?.baseUnitLabel || "PCS";
                 evidenceRegistry[bomEvId] = {
                     id: bomEvId,
                     type: "bom_labor",
                     reference: String(bom.version_name || `BOM v${vid}`),
-                    title: prod?.productName || `Product #${pid}`,
+                    title: prod?.parentName || `Product #${fid}`,
                     subtitle: `${positions.length} labor position(s) · Yield ${Number(bom.expected_yield_percentage || 100)}%`,
                     date: dateTo,
-                    quantityLabel: `${Number(laborHoursPerBatch || 0).toFixed(1)} hrs / batch (${Math.round(bomBaseInBaseUnits || 1).toLocaleString()} ${baseUnit})`,
+                    quantityLabel: `${Number(laborHoursPerBatch || 0).toFixed(1)} hrs / batch (${roundQty(bomBaseInBaseUnits || 1).toLocaleString()} ${baseUnit})`,
                     status: "Active"
                 };
             }
@@ -1433,18 +1579,18 @@ export async function buildDemandForecastReport(params: {
             totalSupplyCount += 1;
         }
 
-        supplyByProduct.set(pid, {
-            productId: pid,
+        supplyByProduct.set(fid, {
+            productId: fid,
             liveOnhandUnits:
                 springBatchOnhandRes.ok || springOnhandRes.ok
-                    ? Math.round(onhandBaseByProduct.get(pid) || 0)
+                    ? roundQty(onhandBaseByFamily.get(fid) || 0)
                     : null,
-            expiringSoonUnits: Math.round(expiringSoonBaseByProduct.get(pid) || 0),
+            expiringSoonUnits: roundQty(expiringSoonBaseByFamily.get(fid) || 0),
             expiringSoonLotCount: lotInfo?.expiringLotCount || 0,
             activeLotCount: lotInfo?.activeCount || 0,
-            openJobOrderUnits: Math.round(joInfo?.units || 0),
+            openJobOrderUnits: roundQty(joInfo?.units || 0),
             openJobOrderCount: joInfo?.count || 0,
-            bomBaseQty: bomBaseInBaseUnits,
+            bomBaseQty: bomBaseInBaseUnits !== null ? roundQty(bomBaseInBaseUnits) : null,
             bomYieldPct: bom ? Number(bom.expected_yield_percentage) || 100 : null,
             laborHoursPerBatch:
                 laborHoursPerBatch !== null ? Number(laborHoursPerBatch.toFixed(2)) : null,
@@ -1469,10 +1615,10 @@ export async function buildDemandForecastReport(params: {
             ? String(branchRows[0].branch_name || `Branch #${branchId}`)
             : "All Branches";
 
-    const productLabel =
-        targetProductId && productMap.has(targetProductId)
-            ? productMap.get(targetProductId)!.productName
-            : "All Products";
+    const selectedParent = targetProductId ? productMap.get(targetProductId) : undefined;
+    const productLabel = selectedParent
+        ? `${selectedParent.parentName} (${selectedParent.baseUnitLabel})`
+        : "All Products";
 
     if (regionKey !== "all" && selectedRegionLabel === "All Customer Regions") {
         selectedRegionLabel =
@@ -1480,15 +1626,7 @@ export async function buildDemandForecastReport(params: {
             (regionKey === "unmapped" ? "Unmapped Region" : regionKey);
     }
 
-    const now = new Date();
-    const freshnessCutoff = now.toLocaleString("en-PH", {
-        timeZone: "Asia/Manila",
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+    const freshnessCutoff = nowUtcSql();
 
     return {
         meta: {
@@ -1500,8 +1638,12 @@ export async function buildDemandForecastReport(params: {
             productLabel,
             regionLabel: selectedRegionLabel,
             forecastHorizonLabel,
-            actualDemandSourceLabel: "Customer Sales Orders (converted to base units)",
-            generatedAt: now.toISOString(),
+            unitMode,
+            actualDemandSourceLabel:
+                unitMode === "lowest"
+                    ? "Customer Sales Orders (consolidated to lowest UOM)"
+                    : "Customer Sales Orders (consolidated to highest UOM)",
+            generatedAt: freshnessCutoff,
             freshnessCutoff,
             aiTier,
             notices

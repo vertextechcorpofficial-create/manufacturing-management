@@ -888,7 +888,7 @@ export default function PickingModal({ isOpen, batch, onClose, onSuccess }: Prop
                                 .map((b) => ({
                                     value: `${b.inventoryLotId || 0}:${b.batchNo}:${b.lotId}`,
                                     label: `${b.lotName || `Lot #${b.lotId}`} - Batch: ${b.batchNo || "N/A"}`,
-                                    subLabel: `${branchLabel} | Available: ${b.availableQuantity} ${b.unit || prodItem.unit || ""} | Exp: ${b.expiryDate ? new Date(b.expiryDate).toLocaleDateString() : "No Expiry"}`,
+                                    subLabel: `${branchLabel} | Available: ${b.availableQuantity} ${b.unit || prodItem.unit || ""} | Exp: ${b.expiryDate ? formatDateTime(b.expiryDate) : "No Expiry"}`,
                                     badge: `${b.availableQuantity} ${b.unit || prodItem.unit || "avail"}`.trim(),
                                 }));
 
