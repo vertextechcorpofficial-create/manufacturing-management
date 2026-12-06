@@ -1,4 +1,5 @@
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { getBOMDetailsForVersion } from "../versions-helper";
 import { syncRoutesAndBOM, syncVersionOverheadItems } from "../../bom-details/bom-details-helper";
 import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } from "@/modules/manufacturing-management/finished-goods-master/material-types";
@@ -47,9 +48,7 @@ export interface VersionDraftFull extends VersionDraftHeader {
 }
 
 function getNowInPhtISO(): string {
-    const phDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" }));
-    const pad = (n: number) => n.toString().padStart(2, "0");
-    return `${phDate.getFullYear()}-${pad(phDate.getMonth() + 1)}-${pad(phDate.getDate())} ${pad(phDate.getHours())}:${pad(phDate.getMinutes())}:${pad(phDate.getSeconds())}`;
+    return nowUtcSql();
 }
 
 /**

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { directusGet } from "../_helpers";
+import { directusGet, formatSupplierName, resolveSupplierNameMap } from "../_helpers";
 import type { PurchaseOrderOption } from "@/modules/manufacturing-management/sales-and-fulfillment/dispatch-plan/shared.types";
 
 export const runtime = "nodejs";
@@ -9,11 +9,13 @@ interface RawPoRow {
   purchase_order_id: number;
   purchase_order_no: string;
   date?: string | null;
-  supplier_name?: string | number | null;
+  supplier_name?: string | number | Record<string, unknown> | null;
   total_amount?: number | null;
   inventory_status?: string | number | null;
   branch_id?: number | null;
 }
+
+const FOR_PICKUP_STATUS_ID = 11;
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,10 +23,26 @@ export async function GET(req: NextRequest) {
     const query = (searchParams.get("query") || "").trim();
     const branchId = searchParams.get("branchId");
 
+    const transStatusRaw = await directusGet<{ id: number; status: string }>(
+      "/items/transaction_status?limit=-1&fields=id,status"
+    ).catch(() => [] as { id: number; status: string }[]);
+
+    const statusMap = new Map(transStatusRaw.map((s) => [Number(s.id), s.status]));
+    const forPickupIds = Array.from(
+      new Set([
+        FOR_PICKUP_STATUS_ID,
+        ...transStatusRaw
+          .filter((s) => String(s.status || "").trim().toLowerCase() === "for pickup")
+          .map((s) => Number(s.id))
+          .filter((id) => !Number.isNaN(id) && id > 0),
+      ])
+    );
+
     const qs = new URLSearchParams({
       fields: "purchase_order_id,purchase_order_no,date,supplier_name,total_amount,inventory_status,branch_id",
-      limit: "50",
+      limit: "-1",
       sort: "-date,-purchase_order_id",
+      "filter[inventory_status][_in]": forPickupIds.join(","),
     });
 
     if (query) {
@@ -34,28 +52,24 @@ export async function GET(req: NextRequest) {
       qs.set("filter[branch_id][_eq]", branchId);
     }
 
-    const [posRaw, transStatusRaw] = await Promise.all([
-      directusGet<RawPoRow>(`/items/purchase_order?${qs.toString()}`).catch(() => [] as RawPoRow[]),
-      directusGet<{ id: number; status: string }>("/items/transaction_status?limit=-1&fields=id,status").catch(
-        () => [] as { id: number; status: string }[]
-      ),
-    ]);
-
-    const statusMap = new Map(transStatusRaw.map((s) => [Number(s.id), s.status]));
+    const posRaw = await directusGet<RawPoRow>(`/items/purchase_order?${qs.toString()}`).catch(
+      () => [] as RawPoRow[]
+    );
+    const supplierMap = await resolveSupplierNameMap(posRaw.map((po) => po.supplier_name));
 
     const data: PurchaseOrderOption[] = posRaw.map((po) => {
-      let resolvedStatus = "Not Fulfilled";
+      let resolvedStatus = "For Pickup";
       if (typeof po.inventory_status === "string" && po.inventory_status.trim()) {
         resolvedStatus = po.inventory_status;
       } else if (po.inventory_status !== undefined && po.inventory_status !== null) {
-        resolvedStatus = statusMap.get(Number(po.inventory_status)) || `Status ${po.inventory_status}`;
+        resolvedStatus = statusMap.get(Number(po.inventory_status)) || "For Pickup";
       }
 
       return {
         purchase_order_id: Number(po.purchase_order_id),
         purchase_order_no: po.purchase_order_no || `PO #${po.purchase_order_id}`,
         date: po.date || null,
-        supplier_name: po.supplier_name || null,
+        supplier_name: formatSupplierName(po.supplier_name, supplierMap),
         total_amount: po.total_amount ? Number(po.total_amount) : 0,
         inventory_status: resolvedStatus,
       };

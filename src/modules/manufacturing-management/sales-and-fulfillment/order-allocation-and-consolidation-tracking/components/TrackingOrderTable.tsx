@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { OrderTrackingItem } from "../types";
 
 interface TrackingOrderTableProps {
@@ -76,6 +77,7 @@ export const TrackingOrderTable: React.FC<TrackingOrderTableProps> = ({
     sortOrder,
     onSort,
 }) => {
+    const { formatDateTime } = useTimeZone();
     const getStageBadge = (stage: string) => {
         switch (stage) {
             case "Fully Picked":
@@ -263,13 +265,13 @@ export const TrackingOrderTable: React.FC<TrackingOrderTableProps> = ({
 
                                         {/* 4. Dates */}
                                         <td className="p-3">
-                                            <div className="flex items-center gap-1 text-muted-foreground text-[11px]" title={`Order Date: ${order.order_date ? new Date(order.order_date).toLocaleDateString() : "-"}`}>
+                                            <div className="flex items-center gap-1 text-muted-foreground text-[11px]" title={`Order Date: ${order.order_date ? formatDateTime(order.order_date) : "-"}`}>
                                                 <Calendar className="w-3 h-3 shrink-0" />
-                                                <span>{order.order_date ? new Date(order.order_date).toLocaleDateString() : "-"}</span>
+                                                <span>{order.order_date ? formatDateTime(order.order_date) : "-"}</span>
                                             </div>
                                             {order.delivery_date && (
-                                                <div className="text-[10px] text-muted-foreground mt-0.5" title={`Delivery Date: ${new Date(order.delivery_date).toLocaleDateString()}`}>
-                                                    Del: {new Date(order.delivery_date).toLocaleDateString()}
+                                                <div className="text-[10px] text-muted-foreground mt-0.5" title={`Delivery Date: ${formatDateTime(order.delivery_date)}`}>
+                                                    Del: {formatDateTime(order.delivery_date)}
                                                 </div>
                                             )}
                                         </td>

@@ -78,7 +78,10 @@ export const DetailMetricsGrid: React.FC<Props> = ({ rows, onOpenDrilldown }) =>
                                     </span>
                                 </TableCell>
                                 <TableCell className="text-center">{statusBadge(row.status)}</TableCell>
-                                <TableCell className="text-muted-foreground font-medium truncate max-w-[220px]">
+                                <TableCell
+                                    className="text-muted-foreground font-medium truncate max-w-[280px]"
+                                    title={row.operationalScope}
+                                >
                                     {row.operationalScope}
                                 </TableCell>
                                 <TableCell className="text-center">

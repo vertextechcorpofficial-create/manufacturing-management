@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeDemandForecastingReport } from "./auth";
 import { buildDemandForecastReport } from "./_report-service";
+import { aiJsonError } from "@/lib/ai";
 import type {
     DemandForecastFilters,
     ForecastCadence,
@@ -42,7 +43,8 @@ export async function GET(request: Request) {
         regionKey: searchParams.get("regionKey") || "all",
         forecastHorizon: (searchParams.get("forecastHorizon") ||
             (cadence === "weekly" ? "8w" : "6m")) as ForecastHorizonOption,
-        includeUnmappedRegions: searchParams.get("includeUnmappedRegions") !== "false"
+        includeUnmappedRegions: searchParams.get("includeUnmappedRegions") !== "false",
+        unitMode: searchParams.get("unitMode") === "lowest" ? "lowest" : "highest"
     };
 
     try {
@@ -53,8 +55,9 @@ export async function GET(request: Request) {
         });
         return NextResponse.json(payload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to compute demand forecasting report.";
-        return NextResponse.json({ error: message }, { status: 503 });
+        return aiJsonError(error, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "report"
+        });
     }
 }

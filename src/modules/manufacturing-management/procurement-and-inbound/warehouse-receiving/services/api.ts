@@ -1,6 +1,7 @@
 import type {
     WarehouseReceivingCommand,
     WarehouseReceivingOrder,
+    WarehouseReceivingProductOption,
     WarehouseReceivingQueueResponse
 } from "../types";
 
@@ -47,6 +48,17 @@ export function postWarehouseReceiving(command: WarehouseReceivingCommand) {
         method: "POST",
         body: JSON.stringify(command)
     });
+}
+
+export function fetchWarehouseReceivingProducts(
+    purchaseOrderId: number,
+    options: { search?: string; excludeProductIds?: number[] } = {},
+    signal?: AbortSignal
+): Promise<WarehouseReceivingProductOption[]> {
+    const params = new URLSearchParams({ purchaseOrderId: String(purchaseOrderId) });
+    if (options.search?.trim()) params.set("search", options.search.trim());
+    if (options.excludeProductIds?.length) params.set("excludeProductIds", options.excludeProductIds.join(","));
+    return request<WarehouseReceivingProductOption[]>(`${API_URL}/products?${params.toString()}`, { signal });
 }
 
 function downloadFileName(contentDisposition: string | null, fallback: string) {

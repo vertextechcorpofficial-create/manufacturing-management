@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers as directusHeaders } from "../directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { getSessionUserId, requireSessionUserId } from "../lot-transfers/_session";
 
 export const runtime = "nodejs";
@@ -80,7 +81,7 @@ export async function POST(request: Request) {
             body: JSON.stringify({
                 branch_name: branchName,
                 branch_code: branchCode,
-                date_added: new Date().toISOString().slice(0, 10),
+                date_added: nowUtcSql().slice(0, 10),
                 isMoving: 0,
                 isReturn: 0,
                 isBadStock: 0,

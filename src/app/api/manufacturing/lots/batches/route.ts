@@ -4,6 +4,7 @@ import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { Batch, BatchStatus, BatchQaStatus } from "@/modules/manufacturing-management/lot-management/types";
 import { movementQuantities } from "@/app/api/manufacturing/lots/_movement-quantity";
 import { unreflectedMovementDelta, type BatchBalanceMovement } from "@/app/api/manufacturing/lots/_batch-reconciliation";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -599,8 +600,8 @@ export async function GET(request: Request) {
                     sourceType: "INVENTORY_MOVEMENT",
                     sourceReference: mv.referenceNo,
                     remarks: mv.remarks || "",
-                    createdAt: mv.postedAt || new Date().toISOString(),
-                    updatedAt: mv.postedAt || new Date().toISOString(),
+                    createdAt: mv.postedAt || nowUtcSql(),
+                    updatedAt: mv.postedAt || nowUtcSql(),
                     createdBy: "System",
                     updatedBy: "System"
                 });
@@ -672,8 +673,8 @@ export async function GET(request: Request) {
                     sourceType: "INVENTORY_MOVEMENT",
                     sourceReference: mv.referenceNo,
                     remarks: mv.remarks || "",
-                    createdAt: mv.postedAt || new Date().toISOString(),
-                    updatedAt: mv.postedAt || new Date().toISOString(),
+                    createdAt: mv.postedAt || nowUtcSql(),
+                    updatedAt: mv.postedAt || nowUtcSql(),
                     createdBy: "System",
                     updatedBy: "System"
                 });

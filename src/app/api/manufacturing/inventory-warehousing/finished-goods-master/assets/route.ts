@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
-import { getISOStringInConfiguredTimezone } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql, parseUtc } from "@/lib/datetime";
 
 export async function GET() {
 
@@ -58,17 +58,13 @@ export async function GET() {
 async function getFormattedAssetDate(dateString?: string | null): Promise<string | null> {
     if (dateString === null) return null;
     if (!dateString) {
-        return await getISOStringInConfiguredTimezone();
+        return nowUtcSql() || null;
     }
-    const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (!match) {
-        return await getISOStringInConfiguredTimezone();
+    const parsed = parseUtc(dateString);
+    if (!parsed) {
+        return nowUtcSql() || null;
     }
-    const [, year, month, day] = match;
-    const now = new Date();
-    const d = new Date(now);
-    d.setFullYear(parseInt(year), parseInt(month) - 1, parseInt(day));
-    return await getISOStringInConfiguredTimezone(d);
+    return nowUtcSql(parsed) || null;
 }
 
 export async function POST(request: Request) {

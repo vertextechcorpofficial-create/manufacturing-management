@@ -26,6 +26,7 @@ import {
     TableRow
 } from "@/components/ui/table";
 import { JOB_ORDER_STATUS } from "../../job-order-status";
+import { PPR_THRESHOLDS } from "../constants";
 import type { QIJobOrderRow } from "../types";
 
 interface JobOrderTableProps {
@@ -85,6 +86,11 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
 
         return list;
     }, [jobOrders, search, sortKey, sortOrder]);
+
+    const excludedCount = useMemo(
+        () => filteredRows.filter((row) => row.excludedFromAverages).length,
+        [filteredRows]
+    );
 
     const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
     const paginatedRows = useMemo(() => {
@@ -164,7 +170,10 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                         Job Orders Production & Quality Ledger
                     </CardTitle>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                        Showing {filteredRows.length} batches evaluated. Click any row to view shift yield, BOM variance, and QA results.
+                        Showing {filteredRows.length} {filteredRows.length === 1 ? "batch" : "batches"}
+                        {excludedCount > 0
+                            ? ` (${excludedCount} cancelled, unstarted, or BOM-flagged excluded from yield averages)`
+                            : ""}. Quantities shown in parent base unit. Click any row for details.
                     </p>
                 </div>
 
@@ -193,10 +202,10 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                                 {renderSortHeader("Product Name", "productName", "Finished Good being produced")}
                                 {renderSortHeader("Status", "status", "Current lifecycle status")}
                                 {renderSortHeader("Start Date", "startDate", "Scheduled start date")}
-                                {renderSortHeader("Target Qty", "targetQty", "Target production quantity")}
-                                {renderSortHeader("Actual Qty", "actualQtyProduced", "Finished quantity received in stock")}
-                                {renderSortHeader("Yield %", "yieldRatePct", "Completed output vs target planned")}
-                                {renderSortHeader("Scrap %", "scrapRatePct", "Scrap quantity relative to yield")}
+                                {renderSortHeader("Target Qty", "targetQty", "Target production quantity in parent base unit")}
+                                {renderSortHeader("Actual Qty", "actualQtyProduced", "Committed good output quantity in parent base unit (same source as Yield %)")}
+                                {renderSortHeader("Yield %", "yieldRatePct", "Actual good output divided by target planned quantity (excludes cancelled/unstarted/BOM-flagged)")}
+                                {renderSortHeader("Scrap / Reject %", "scrapRatePct", "Rejected & scrap units relative to total produced output")}
                                 {renderSortHeader("QA Pass %", "qaPassRatePct", "Quality inspection parameter pass percentage")}
                                 {renderSortHeader("Cycle Time", "cycleTimeHrs", "Production completion duration in hours")}
                                 <TableHead title="View Job Order Details" className="w-12 text-center">Action</TableHead>
@@ -222,8 +231,19 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                                         <TableCell className="font-bold text-xs py-2.5">
                                             {row.jobOrderNo}
                                         </TableCell>
-                                        <TableCell className="text-xs py-2.5 max-w-[180px] truncate">
-                                            {row.productName}
+                                        <TableCell className="text-xs py-2.5 max-w-[200px]">
+                                            <div className="truncate font-medium" title={row.productName}>
+                                                {row.productName}
+                                                {row.baseUnitLabel ? ` (${row.baseUnitLabel})` : ""}
+                                            </div>
+                                            {row.sourceUnitLabel && (
+                                                <div
+                                                    className="text-[10px] text-muted-foreground truncate"
+                                                    title={`Converted from ${row.sourceUnitLabel}`}
+                                                >
+                                                    From {row.sourceUnitLabel}
+                                                </div>
+                                            )}
                                         </TableCell>
                                         <TableCell className="py-2.5">
                                             {getStatusBadge(row.status)}
@@ -243,26 +263,41 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                                             {row.yieldRatePct !== null ? (
                                                 <span
                                                     className={`font-semibold ${
-                                                        row.yieldRatePct >= 95
+                                                        row.yieldRatePct >= PPR_THRESHOLDS.yield.goodMin
                                                             ? "text-emerald-600 dark:text-emerald-400"
-                                                            : row.yieldRatePct >= 85
+                                                            : row.yieldRatePct >= PPR_THRESHOLDS.yield.warnMin
                                                             ? "text-amber-600 dark:text-amber-400"
                                                             : "text-rose-600 dark:text-rose-400"
                                                     }`}
                                                 >
                                                     {row.yieldRatePct}%
                                                 </span>
+                                            ) : row.exclusionReason &&
+                                              (row.exclusionReason.includes("BOM") ||
+                                                  row.exclusionReason.includes("Unvalidated target")) ? (
+                                                <Badge
+                                                    variant="outline"
+                                                    title={row.exclusionReason}
+                                                    className="text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                                                >
+                                                    BOM Flagged
+                                                </Badge>
                                             ) : (
-                                                "-"
+                                                <span
+                                                    className="text-muted-foreground"
+                                                    title={row.exclusionReason || undefined}
+                                                >
+                                                    -
+                                                </span>
                                             )}
                                         </TableCell>
                                         <TableCell className="text-xs py-2.5">
                                             {row.scrapRatePct !== null ? (
                                                 <span
                                                     className={`font-semibold ${
-                                                        row.scrapRatePct <= 2
+                                                        row.scrapRatePct <= PPR_THRESHOLDS.scrap.goodMax
                                                             ? "text-emerald-600 dark:text-emerald-400"
-                                                            : row.scrapRatePct <= 5
+                                                            : row.scrapRatePct <= PPR_THRESHOLDS.scrap.warnMax
                                                             ? "text-amber-600 dark:text-amber-400"
                                                             : "text-rose-600 dark:text-rose-400"
                                                     }`}
@@ -277,9 +312,11 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                                             {row.qaPassRatePct !== null ? (
                                                 <span
                                                     className={`font-semibold ${
-                                                        row.qaPassRatePct >= 95
+                                                        row.qaPassRatePct >= PPR_THRESHOLDS.qaPass.goodMin
                                                             ? "text-emerald-600 dark:text-emerald-400"
-                                                            : "text-amber-600 dark:text-amber-400"
+                                                            : row.qaPassRatePct >= PPR_THRESHOLDS.qaPass.warnMin
+                                                            ? "text-amber-600 dark:text-amber-400"
+                                                            : "text-rose-600 dark:text-rose-400"
                                                     }`}
                                                 >
                                                     {row.qaPassRatePct}%
@@ -328,7 +365,7 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                             <option value={50}>50</option>
                         </select>
                         <span>
-                            Showing {(page - 1) * pageSize + 1} -{" "}
+                            Showing {filteredRows.length === 0 ? 0 : (page - 1) * pageSize + 1} -{" "}
                             {Math.min(page * pageSize, filteredRows.length)} of {filteredRows.length}
                         </span>
                     </div>

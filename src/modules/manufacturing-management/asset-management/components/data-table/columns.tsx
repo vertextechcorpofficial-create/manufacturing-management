@@ -2,6 +2,27 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+
+function DateAcquiredCell({ date }: { date?: string | null }) {
+  const { formatDateTime } = useTimeZone();
+  if (!date) return <span className="text-muted-foreground">-</span>;
+  const formatted = formatDateTime(date);
+  const [datePart, timePart] = formatted.split(" ");
+  return (
+    <div className="flex flex-col text-xs leading-tight">
+      <div className="flex items-center gap-1.5 font-medium whitespace-nowrap">
+        <Calendar className="h-3.5 w-3.5 text-muted-foreground/80 shrink-0" />
+        <span>{datePart || formatted}</span>
+      </div>
+      {timePart && (
+        <span className="text-[11px] text-muted-foreground pl-5 whitespace-nowrap">
+          {timePart}
+        </span>
+      )}
+    </div>
+  );
+}
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -449,36 +470,7 @@ export const columns: ColumnDef<AssetTableData>[] = [
       }
       return true;
     },
-    cell: ({ row }) => {
-      const date = row.getValue("date_acquired") as string;
-      if (!date) return <span className="text-muted-foreground">—</span>;
-      const d = parseDateTimeSafe(date);
-      if (!d) return <span className="text-muted-foreground">{date}</span>;
-      const hasTime = date.includes("T") || date.includes(":") || date.includes(" ");
-      return (
-        <div className="flex flex-col text-xs leading-tight">
-          <div className="flex items-center gap-1.5 font-medium whitespace-nowrap">
-            <Calendar className="h-3.5 w-3.5 text-muted-foreground/80 shrink-0" />
-            <span>
-              {new Intl.DateTimeFormat("en-US", {
-                year: "numeric",
-                month: "short",
-                day: "numeric",
-              }).format(d)}
-            </span>
-          </div>
-          {hasTime && (
-            <span className="text-[11px] text-muted-foreground pl-5 whitespace-nowrap">
-              {new Intl.DateTimeFormat("en-US", {
-                hour: "numeric",
-                minute: "2-digit",
-                hour12: true,
-              }).format(d)}
-            </span>
-          )}
-        </div>
-      );
-    },
+    cell: ({ row }) => <DateAcquiredCell date={row.getValue("date_acquired") as string} />,
   },
   {
     id: "actions",

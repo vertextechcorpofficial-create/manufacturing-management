@@ -2,6 +2,7 @@ import { fetchItems, createItems, updateItem, bulkUpdateItems } from "./api";
 import { getCached, setCache } from "@/modules/manufacturing-management/adjustments/stock-conversion/utils/cache";
 import { fetchProductOnhand } from "../services/lot-tracking.service";
 import { formatStatusForDb } from "./stock-transfer.helpers";
+import { nowUtcSql } from "@/lib/datetime";
 import type {
   BranchRow,
   StockTransferRow,
@@ -626,18 +627,14 @@ export async function fetchInventoryLotsByIds(invLotIds: number[]): Promise<Reco
 }
 
 /**
- * Helper to get current Asia/Manila PH timestamp.
+ * Helper to get current UTC SQL timestamp for DB persistence.
  */
 function getPhNowString(): string {
-  return new Date().toLocaleString("sv-SE", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).replace(" ", "T");
+  const utc = nowUtcSql();
+  if (!utc) {
+    throw new Error("Failed to generate UTC timestamp.");
+  }
+  return utc;
 }
 
 /**

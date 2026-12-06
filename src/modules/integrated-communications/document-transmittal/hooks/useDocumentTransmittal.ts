@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { toast } from "sonner";
-import { nowUtcSql } from "@/lib/datetime";
+import { formatInZone, isValidTimeZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     DocumentTransmittalListItem,
     DocumentTransmittalHeader,
@@ -11,11 +12,49 @@ import {
 } from "@/modules/integrated-communications/document-transmittal/types/document-transmittal.types";
 import { useDocumentTransmittalFilter } from "../context/DocumentTransmittalFilterContext";
 
+function calendarDateToZonedUtcSql(
+    date: Date,
+    hms: "00:00:00" | "23:59:59",
+    timeZone: string | null
+): string {
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    if (!isValidTimeZone(timeZone)) {
+        return nowUtcSql(date);
+    }
+    const [hh, mm, ss] = hms.split(":").map(Number);
+    const targetAsUtc = Date.UTC(year, month - 1, day, hh, mm, ss);
+    const toOffsetMs = (utcMs: number): number | null => {
+        const zonedStr = formatInZone(new Date(utcMs), timeZone);
+        const zm = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(zonedStr);
+        if (!zm) return null;
+        const zonedAsUtc = Date.UTC(
+            Number(zm[1]),
+            Number(zm[2]) - 1,
+            Number(zm[3]),
+            Number(zm[4]),
+            Number(zm[5]),
+            Number(zm[6])
+        );
+        return zonedAsUtc - utcMs;
+    };
+    const offset1 = toOffsetMs(targetAsUtc);
+    if (offset1 === null) return nowUtcSql(date);
+    let candidateMs = targetAsUtc - offset1;
+    const offset2 = toOffsetMs(candidateMs);
+    if (offset2 !== null && offset2 !== offset1) {
+        candidateMs = targetAsUtc - offset2;
+    }
+    return nowUtcSql(new Date(candidateMs));
+}
+
 /**
  * src/modules/integrated-communications/document-transmittal/hooks/useDocumentTransmittal.ts
  * Main hook for the Document Transmittal module UI.
  */
 export const useDocumentTransmittal = () => {
+    const { timeZone } = useTimeZone();
     const [transmittals, setTransmittals] = useState<DocumentTransmittalListItem[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -46,11 +85,11 @@ export const useDocumentTransmittal = () => {
             }
 
             if (dateRange?.from) {
-                const fromUtc = nowUtcSql(dateRange.from);
+                const fromUtc = calendarDateToZonedUtcSql(dateRange.from, "00:00:00", timeZone);
                 if (fromUtc) params.append("dateFrom", fromUtc);
             }
             if (dateRange?.to) {
-                const toUtc = nowUtcSql(dateRange.to);
+                const toUtc = calendarDateToZonedUtcSql(dateRange.to, "23:59:59", timeZone);
                 if (toUtc) params.append("dateTo", toUtc);
             }
 
@@ -72,7 +111,7 @@ export const useDocumentTransmittal = () => {
         } finally {
             setIsLoading(false);
         }
-    }, [senderId, receiverId, status, dateRange]);
+    }, [senderId, receiverId, status, dateRange, timeZone]);
 
     const fetchAllUsers = useCallback(async () => {
         try {

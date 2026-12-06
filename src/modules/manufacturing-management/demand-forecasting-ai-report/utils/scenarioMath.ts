@@ -1,3 +1,4 @@
+import { nowUtcSql } from "@/lib/datetime";
 import type {
     AdjustedPlanningRow,
     ConfidenceLevel,
@@ -22,12 +23,7 @@ export function getZScoreForConfidence(level: ConfidenceLevel): number {
 }
 
 export function getManilaDateString(now = new Date()): string {
-    return new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Manila",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-    }).format(now);
+    return nowUtcSql(now).slice(0, 10);
 }
 
 export function getBucketPredictionBounds(

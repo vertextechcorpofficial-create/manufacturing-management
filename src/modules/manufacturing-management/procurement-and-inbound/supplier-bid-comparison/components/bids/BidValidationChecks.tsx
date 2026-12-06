@@ -3,6 +3,8 @@
 import React from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatInZone } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { useBidComparisonStore } from "../../hooks/useBidComparisonState";
 import { SupplierBid } from "../../types";
 import { calculateSupplierLandedCost } from "../../engine/landed-cost-calculator";
@@ -29,6 +31,7 @@ const TRADE_AGREEMENT_LABELS: Record<string, string> = {
 };
 
 export const BidValidationChecks: React.FC<BidValidationChecksProps> = ({ bid }) => {
+    const { timeZone } = useTimeZone();
     const { currentProject } = useBidComparisonStore();
     if (!currentProject) return null;
 
@@ -64,24 +67,36 @@ export const BidValidationChecks: React.FC<BidValidationChecksProps> = ({ bid })
 
     // 2. Validity / Expiration Checks
     if (bid.validUntil) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const validDate = new Date(bid.validUntil);
-        const diffMs = validDate.getTime() - today.getTime();
-        const daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+        const todayFormatted = formatInZone(new Date(), timeZone);
+        const validTrimmed = bid.validUntil.trim();
+        const validYmd = /^\d{4}-\d{2}-\d{2}$/.test(validTrimmed)
+            ? validTrimmed
+            : (() => {
+                const formatted = formatInZone(validTrimmed, timeZone);
+                return formatted !== "-" ? formatted.slice(0, 10) : null;
+              })();
 
-        if (daysRemaining < 0) {
-            checks.push({
-                type: "bad",
-                icon: "🛑",
-                message: `Quote expired on ${bid.validUntil}. Ask for an updated quotation.`,
-            });
-        } else if (daysRemaining <= 7) {
-            checks.push({
-                type: "warn",
-                icon: "⚠️",
-                message: `Quote expires in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"} (${bid.validUntil}).`,
-            });
+        if (todayFormatted !== "-" && validYmd) {
+            const toUtcDayMs = (ymd: string) => {
+                const [y, m, d] = ymd.split("-").map(Number);
+                return Date.UTC(y, m - 1, d);
+            };
+            const diffMs = toUtcDayMs(validYmd) - toUtcDayMs(todayFormatted.slice(0, 10));
+            const daysRemaining = Math.round(diffMs / (1000 * 60 * 60 * 24));
+
+            if (daysRemaining < 0) {
+                checks.push({
+                    type: "bad",
+                    icon: "🛑",
+                    message: `Quote expired on ${bid.validUntil}. Ask for an updated quotation.`,
+                });
+            } else if (daysRemaining <= 7) {
+                checks.push({
+                    type: "warn",
+                    icon: "⚠️",
+                    message: `Quote expires in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"} (${bid.validUntil}).`,
+                });
+            }
         }
     } else {
         checks.push({

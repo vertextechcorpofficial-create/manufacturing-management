@@ -18,6 +18,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { getAssetUrl } from '@/lib/assets';
+import { formatPhDateTime } from '../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { 
   getProductClassification, 
   PRODUCT_CLASSIFICATION_CONFIG 
@@ -55,6 +57,7 @@ import {
 } from '@/components/ui/pagination';
 
 export default function StockTransferApprovalView() {
+  const { timeZone } = useTimeZone();
   const {
     orderGroups,
     selectedGroup,
@@ -85,18 +88,8 @@ export default function StockTransferApprovalView() {
   }, [selectedOrderNo, productSearch, itemsPerPage]);
 
   const formatDate = (dateString: string | null) => {
-    if (!dateString) return 'N/A';
-    try {
-      const date = new Date(dateString);
-      if (isNaN(date.getTime())) return dateString;
-      return new Intl.DateTimeFormat('en-PH', {
-        month: 'short',
-        day: '2-digit',
-        year: 'numeric'
-      }).format(date);
-    } catch {
-      return dateString;
-    }
+    if (!dateString) return '-';
+    return formatPhDateTime(dateString, { formatType: 'dateOnly', timeZone });
   };
 
   const filteredItems = React.useMemo(() => {

@@ -1,4 +1,5 @@
 import { getManilaTimeString, getUserIdFromToken } from "@/app/api/manufacturing/item-management/auth-helper";
+import { parseUtc } from "@/lib/datetime";
 import {
     positiveInteger,
     trimmedString,
@@ -441,11 +442,8 @@ function applyCustomerFilters(
 }
 
 function customerActivityTimestamp(value: unknown): number {
-    if (typeof value !== "string" || !value.trim()) return 0;
-    const text = value.trim();
-    const zoned = /[zZ]|[+-]\d{2}:?\d{2}$/.test(text) ? text : `${text}+08:00`;
-    const time = new Date(zoned).getTime();
-    return Number.isFinite(time) ? time : 0;
+    const parsed = parseUtc(value);
+    return parsed ? parsed.getTime() : 0;
 }
 
 function customerSortKey(customer: UnknownRecord): number {

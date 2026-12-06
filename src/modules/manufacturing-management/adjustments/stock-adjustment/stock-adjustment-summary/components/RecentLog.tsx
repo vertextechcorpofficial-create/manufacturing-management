@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatPhDateTime } from "../../stock-adjustment-registration/utils/date-utils";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
   ArrowUpCircle,
   ArrowDownCircle,
@@ -25,6 +26,7 @@ import { StockAdjustmentDetailModal } from "./StockAdjustmentDetailModal";
 import { stockAdjustmentSummaryService } from "../services/stock-adjustment-summary-service";
 
 export function RecentLog() {
+  const { timeZone } = useTimeZone();
   const { filteredData } = useStockAdjustmentSummary();
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -164,7 +166,7 @@ export function RecentLog() {
                           <div className="flex flex-col">
                             <span className="text-[10px] uppercase font-bold text-muted-foreground/60 mb-0.5">Created At</span>
                             <span className="font-medium text-foreground/80">
-                              {item.created_at ? formatPhDateTime(item.created_at, { formatType: "short" }) : "-"}
+                              {item.created_at ? formatPhDateTime(item.created_at, { formatType: "short", timeZone }) : "-"}
                             </span>
                           </div>
 
@@ -189,7 +191,7 @@ export function RecentLog() {
                               <div className="flex flex-col">
                                 <span className="text-[10px] uppercase font-bold text-primary">Posted At</span>
                                 <span className="font-bold text-primary/80">
-                                  {item.postedAt ? formatPhDateTime(item.postedAt, { formatType: "short" }) : "-"}
+                                  {item.postedAt ? formatPhDateTime(item.postedAt, { formatType: "short", timeZone }) : "-"}
                                 </span>
                               </div>
                               <div className="flex flex-col">

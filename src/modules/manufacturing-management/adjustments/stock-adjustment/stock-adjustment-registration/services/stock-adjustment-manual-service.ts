@@ -1639,7 +1639,7 @@ export const stockAdjustmentManualService = {
    */
   async fetchNextDocNo(type: "IN" | "OUT"): Promise<string> {
     const prefix = type === "IN" ? "SAIN" : "SAOUT";
-    const year = new Date().getFullYear();
+    const year = getPhDbTimestamp().slice(0, 4);
     const searchPrefix = `${prefix}-${year}-`;
 
     const res = await directusFetch<{ data: Array<{ doc_no: string }> }>(

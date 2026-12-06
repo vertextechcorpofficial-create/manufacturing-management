@@ -29,6 +29,28 @@ export interface WarehouseReceivingLine {
     allowableQuantity: number;
     unitPrice: number;
     totalAmount: number;
+    isUnlisted?: boolean;
+}
+
+export interface WarehouseReceivingUnlistedLine {
+    clientId: string;
+    receivingLineId?: number;
+    productId: number | "";
+    productName: string;
+    productCode: string;
+    uom: string;
+    receivedQuantity: string;
+    unitPrice: number;
+    isUnlisted: true;
+}
+
+export interface WarehouseReceivingProductOption {
+    productId: number;
+    productName: string;
+    productCode: string;
+    uom: string;
+    unitPrice: number;
+    supplierLinked: boolean;
 }
 
 export interface WarehouseReceivingDraft {
@@ -50,6 +72,7 @@ export interface WarehouseReceivingReceiptHistoryLine {
     productName: string;
     productCode: string;
     receivedQuantity: number;
+    isUnlisted?: boolean;
 }
 
 export interface WarehouseReceivingReceiptHistory {
@@ -86,6 +109,7 @@ export interface WarehouseReceivingOrder {
     warehouseReceivedBy: number | null;
     remarks: string;
     lines: WarehouseReceivingLine[];
+    unlistedLines: WarehouseReceivingUnlistedLine[];
     receiptHistory: WarehouseReceivingReceiptHistory[];
     draft: WarehouseReceivingDraft | null;
     pendingQaReceipt: WarehouseReceivingDraft | null;
@@ -115,5 +139,10 @@ export interface WarehouseReceivingCommand {
         lineId: number;
         productId: number;
         receivedQuantity: number;
+    }>;
+    unlistedLines?: Array<{
+        productId: number;
+        receivedQuantity: number;
+        reason?: string | null;
     }>;
 }

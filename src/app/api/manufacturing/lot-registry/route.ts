@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { Lot } from "@/modules/manufacturing-management/lot-registry/types";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -273,7 +274,13 @@ export async function POST(request: Request) {
             }
         }
 
-        const utcIsoString = new Date().toISOString();
+        const utcNow = nowUtcSql();
+        if (!utcNow) {
+            return NextResponse.json(
+                { error: "Failed to generate UTC timestamp" },
+                { status: 500 }
+            );
+        }
 
         const postBody: Record<string, unknown> = {
             lot_name: lot_name.trim(),
@@ -283,8 +290,8 @@ export async function POST(request: Request) {
             status: body.status || "ACTIVE",
             created_by: userId ? Number(userId) : 24,
             updated_by: userId ? Number(userId) : 24,
-            created_at: utcIsoString,
-            updated_at: utcIsoString
+            created_at: utcNow,
+            updated_at: utcNow
         };
 
         const res = await fetch(`${DIRECTUS_URL}/items/mm_lots`, {

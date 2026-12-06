@@ -49,7 +49,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ payload }) => {
                                     Production Yield & Scrap Trend
                                 </CardTitle>
                                 <CardDescription className="text-xs">
-                                    Yield rate (%) alongside scrap volume across scheduled production dates
+                                    Active batch yield rate (%) alongside reconciled scrap & rejection rate across production dates
                                 </CardDescription>
                             </div>
                             <Badge variant="outline" className="text-[10px]">
@@ -82,7 +82,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ payload }) => {
                                         />
                                         <YAxis
                                             yAxisId="left"
-                                            domain={[0, 100]}
+                                            domain={[0, "auto"]}
                                             tick={{ fontSize: 10 }}
                                             unit="%"
                                             className="text-muted-foreground fill-muted-foreground"
@@ -111,7 +111,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ payload }) => {
                                                             </span>
                                                         </div>
                                                         <div className="flex items-center justify-between gap-4 text-amber-600 dark:text-amber-400">
-                                                            <span>Scrap Rate:</span>
+                                                            <span>Scrap & Reject Rate:</span>
                                                             <span className="font-semibold">
                                                                 {d.scrapRatePct !== null
                                                                     ? `${d.scrapRatePct}%`
@@ -136,7 +136,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ payload }) => {
                                         <Bar
                                             yAxisId="right"
                                             dataKey="scrapRatePct"
-                                            name="Scrap Rate (%)"
+                                            name="Scrap & Reject Rate (%)"
                                             fill="#f59e0b"
                                             opacity={0.4}
                                             radius={[4, 4, 0, 0]}
@@ -158,18 +158,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ payload }) => {
                     </CardContent>
                 </Card>
 
-                {/* 1 Col: Top Loss Drivers */}
+                {/* 1 Col: Top Scrap & Reject Drivers */}
                 <Card className="rounded-2xl border-border/60 shadow-sm">
                     <CardHeader className="pb-2">
-                        <CardTitle className="text-base font-bold">Top Loss Drivers</CardTitle>
+                        <CardTitle className="text-base font-bold">Top Scrap & Reject Drivers</CardTitle>
                         <CardDescription className="text-xs">
-                            Products & stations generating highest cumulative scrap & rejected volume
+                            Products & stations generating highest cumulative scrap & QA rejected volume
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="pt-2">
                         {topLoss.length === 0 ? (
                             <div className="h-[280px] flex items-center justify-center text-xs text-muted-foreground">
-                                No loss drivers recorded for selected filter.
+                                No scrap or rejected units recorded for selected filter.
                             </div>
                         ) : (
                             <div className="h-[280px] w-full">
@@ -207,11 +207,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ payload }) => {
                                                             Type: {d.lossType.replace("_", " ")}
                                                         </div>
                                                         <div className="font-semibold text-rose-600 dark:text-rose-400">
-                                                            Loss: {d.lossQty.toLocaleString()} units
+                                                            Scrap & Reject: {d.lossQty.toLocaleString()} units
                                                         </div>
                                                         {d.percentageOfTotal && (
                                                             <div className="text-[10px] text-muted-foreground">
-                                                                {d.percentageOfTotal}% of total loss
+                                                                {d.percentageOfTotal}% of total scrap & rejects
                                                             </div>
                                                         )}
                                                     </div>

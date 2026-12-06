@@ -150,6 +150,7 @@ export interface ShipmentLineItem {
     remaining_quantity?: number;
     remaining_accepted_quantity?: number;
     is_over_received?: boolean;
+    is_unlisted?: boolean;
     over_delivery_quantity?: number;
     latest_receipt?: {
         receipt_number: string;

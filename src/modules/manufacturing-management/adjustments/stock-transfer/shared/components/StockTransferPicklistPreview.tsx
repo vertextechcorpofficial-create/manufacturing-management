@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Printer, Download, X, Loader2, ClipboardList } from 'lucide-react';
 import { OrderGroupItem, CompanyData } from '../../types/stock-transfer.types';
 import { generateStockTransferPicklistPDF } from '../../utils/generate-stock-transfer-pdf';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 
 interface StockTransferPicklistPreviewProps {
   open: boolean;
@@ -36,6 +37,7 @@ export function StockTransferPicklistPreview({
   targetBranch,
   requestedDate,
 }: StockTransferPicklistPreviewProps) {
+  const { timeZone, formatDateTime } = useTimeZone();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [generating, setGenerating] = useState(open);
   const [companyData, setCompanyData] = useState<CompanyData | null>(null);
@@ -70,7 +72,8 @@ export function StockTransferPicklistPreview({
       const doc = generateStockTransferPicklistPDF({
         orderNo,
         pickerName,
-        date: new Date().toLocaleString('en-PH'),
+        date: formatDateTime(new Date()),
+        timeZone,
         requestedDate,
         items,
         companyData,
@@ -86,7 +89,7 @@ export function StockTransferPicklistPreview({
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [open, orderNo, pickerName, items, companyData, salesmanName, sourceBranch, targetBranch, requestedDate]);
+  }, [open, orderNo, pickerName, items, companyData, salesmanName, sourceBranch, targetBranch, requestedDate, timeZone, formatDateTime]);
 
   const handleClose = useCallback(() => {
     if (pdfUrl) {
@@ -100,7 +103,8 @@ export function StockTransferPicklistPreview({
     const doc = generateStockTransferPicklistPDF({
       orderNo,
       pickerName,
-      date: new Date().toLocaleString('en-PH'),
+      date: formatDateTime(new Date()),
+      timeZone,
       requestedDate,
       items,
       companyData,
@@ -113,13 +117,14 @@ export function StockTransferPicklistPreview({
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }, [orderNo, pickerName, items, companyData, salesmanName, sourceBranch, targetBranch, requestedDate]);
+  }, [orderNo, pickerName, items, companyData, salesmanName, sourceBranch, targetBranch, requestedDate, timeZone, formatDateTime]);
 
   const handleSave = useCallback(() => {
     const doc = generateStockTransferPicklistPDF({
       orderNo,
       pickerName,
-      date: new Date().toLocaleString('en-PH'),
+      date: formatDateTime(new Date()),
+      timeZone,
       requestedDate,
       items,
       companyData,
@@ -129,7 +134,7 @@ export function StockTransferPicklistPreview({
     });
     const filename = `PICKLIST-${orderNo || 'UNSAVED'}.pdf`;
     doc.save(filename);
-  }, [orderNo, pickerName, items, companyData, salesmanName, sourceBranch, targetBranch, requestedDate]);
+  }, [orderNo, pickerName, items, companyData, salesmanName, sourceBranch, targetBranch, requestedDate, timeZone, formatDateTime]);
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) handleClose(); }}>

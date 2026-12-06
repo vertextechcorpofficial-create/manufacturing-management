@@ -1,6 +1,7 @@
 import type { CanonicalJobOrderStatus } from "../job-order-status";
 
 export type QualityTabKey = "overview" | "traceability" | "root-cause";
+export type QualityUnitMode = "highest" | "lowest";
 
 export interface QualityFilters {
     dateFrom: string;
@@ -9,12 +10,17 @@ export interface QualityFilters {
     workCenterId: string;
     shiftName: string;
     status: "all" | CanonicalJobOrderStatus;
+    unitMode: QualityUnitMode;
 }
 
 export interface QualityFilterProductOption {
     id: number;
     code: string;
     name: string;
+    rawName?: string;
+    baseUnitLabel?: string;
+    highestUnitLabel?: string;
+    lowestUnitLabel?: string;
 }
 
 export interface QualityFilterWorkCenterOption {
@@ -38,6 +44,7 @@ export interface QualityKpiMetrics {
     totalDefectiveUnits: number;
     totalScrapUnits: number;
     totalJobOrders: number;
+    excludedReworkCount?: number;
 }
 
 export interface QualityDefectParetoRow {
@@ -72,9 +79,15 @@ export interface ComponentGenealogyItem {
 export interface QualityLotTraceRow {
     jobOrderId: number;
     jobOrderNo: string;
+    isRework?: boolean;
+    parentJobOrderId?: number | null;
     productId: number;
+    parentProductId?: number;
     productCode: string;
     productName: string;
+    baseUnitLabel?: string;
+    sourceUnitLabel?: string | null;
+    uomMultiplier?: number;
     finishedLotNumber: string;
     finishedBatchNo: string | null;
     startDate: string | null;
@@ -87,9 +100,10 @@ export interface QualityLotTraceRow {
     producedQty: number | null;
     completedQty: number | null;
     rejectedQty: number | null;
+    defectiveQty?: number;
     scrapQty: number | null;
     defectRatePct: number | null;
-    qaStatus: string; // Passed | QA Hold | Rejected | Quarantined
+    qaStatus: string; // Passed | QA Hold | Defects Detected | Rework
     componentBatches: ComponentGenealogyItem[];
 }
 
@@ -117,6 +131,7 @@ export interface QualityReportPayload {
         workCenterLabel: string;
         shiftLabel: string;
         statusLabel: string;
+        unitMode?: QualityUnitMode;
         freshnessCutoff: string;
         totalRecordsEvaluated: number;
         aiTier: AiTierInfo;
@@ -132,7 +147,10 @@ export interface QualityReportPayload {
 export interface QualityJobOrderDetail {
     jobOrderId: number;
     jobOrderNo: string;
+    isRework?: boolean;
     productName: string;
+    baseUnitLabel?: string;
+    sourceUnitLabel?: string | null;
     status: string;
     targetQty: number;
     actualQtyProduced: number | null;

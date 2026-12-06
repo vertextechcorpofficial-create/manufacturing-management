@@ -7,8 +7,11 @@ import {
     CheckCircle2,
     ClipboardCheck,
     Loader2,
+    Lock,
     PackageCheck,
+    Plus,
     Printer,
+    Trash2,
     X,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,7 +20,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import type { WarehouseReceiptTypeOption, WarehouseReceivingLine, WarehouseReceivingOrder } from "../types";
+import type {
+    WarehouseReceiptTypeOption,
+    WarehouseReceivingLine,
+    WarehouseReceivingOrder,
+    WarehouseReceivingProductOption,
+    WarehouseReceivingUnlistedLine
+} from "../types";
+import { ProductSearchableSelect } from "@/modules/manufacturing-management/procurement/components/incoming-shipments/RawProductSelector";
 import { isReceiptQuantityOverRemaining } from "../quantity-validation";
 
 function formatAmount(value: number | null, currency: string) {
@@ -75,6 +85,12 @@ export interface WarehouseReceivingDetailModalProps {
     selectedOrder: WarehouseReceivingOrder | null;
     selectedLines: WarehouseReceivingLine[];
     quantities: Record<number, string>;
+    unlistedLines: WarehouseReceivingUnlistedLine[];
+    productOptions: WarehouseReceivingProductOption[];
+    productsLoading: boolean;
+    addUnlistedLine: () => void;
+    updateUnlistedLine: (clientId: string, patch: Partial<WarehouseReceivingUnlistedLine>) => void;
+    removeUnlistedLine: (clientId: string) => void;
     receiptNumber: string;
     supplierDocumentTypeId: number | null;
     receiptDate: string;
@@ -99,6 +115,12 @@ export default function WarehouseReceivingDetailModal({
     selectedOrder,
     selectedLines,
     quantities,
+    unlistedLines,
+    productOptions,
+    productsLoading,
+    addUnlistedLine,
+    updateUnlistedLine,
+    removeUnlistedLine,
     receiptNumber,
     supplierDocumentTypeId,
     receiptDate,
@@ -123,12 +145,19 @@ export default function WarehouseReceivingDetailModal({
     const isReceived = selectedOrder?.status === "Received";
     const hasRemainingQuantity = selectedLines.some(line => line.remainingQuantity > 1e-9);
     const actionBusy = submitting !== null || printing;
-    const totalEntered = selectedLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0)), 0);
+    const unlistedEntered = unlistedLines.reduce((sum, line) => sum + Math.max(0, Number(line.receivedQuantity || 0)), 0);
+    const totalEntered = selectedLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0)), 0) + unlistedEntered;
     const overReceivingLines = selectedLines.filter(line => isReceiptQuantityOverRemaining(Math.max(0, Number(quantities[line.lineId] || 0)), line.allowableQuantity));
     const overReceivingQuantity = overReceivingLines.reduce((sum, line) => sum + Math.max(0, Number(quantities[line.lineId] || 0) - line.allowableQuantity), 0);
     const totalOrdered = selectedLines.reduce((sum, line) => sum + Math.max(0, line.orderedQuantity), 0);
     const totalReceivedToDate = selectedLines.reduce((sum, line) => sum + Math.max(0, line.previouslyReceivedQuantity), 0);
     const totalRemaining = selectedLines.reduce((sum, line) => sum + Math.max(0, line.remainingQuantity), 0);
+    const hasUnlistedDraft = unlistedLines.length > 0;
+    const originalReceivingComplete = isReceived || !hasRemainingQuantity;
+    const canEditReceiptMetadata =
+        !isPendingQa && (hasUnlistedDraft || (isStarted && !originalReceivingComplete));
+    const canEditOriginalQuantities =
+        isStarted && !isPendingQa && !originalReceivingComplete;
 
     const selectedDocTypeOption = receiptTypeOptions.find(opt => opt.id === supplierDocumentTypeId) || null;
     const maxReceiptNumberLength = selectedDocTypeOption?.maxLength || 40;
@@ -228,15 +257,17 @@ export default function WarehouseReceivingDetailModal({
                             </div>
 
                             {/* Status Context Banner */}
-                            {isReceived ? (
+                            {!isPendingQa && originalReceivingComplete && !hasUnlistedDraft && (
                                 <Alert className="border-emerald-300 bg-emerald-50 text-emerald-950">
                                     <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                                    <AlertTitle>Purchase order fully received</AlertTitle>
+                                    <AlertTitle>Original PO quantities complete</AlertTitle>
                                     <AlertDescription>
-                                        This purchase order is complete and is shown for receipt history and reference. No additional warehouse receipt can be started.
+                                        All original PO lines are fully received. Use + Add Product to record an unlisted or late delivery; it will be flagged for QA Receiving and Finance review.
                                     </AlertDescription>
                                 </Alert>
-                            ) : (
+                            )}
+
+                            {!isPendingQa && !originalReceivingComplete && (
                                 <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-4 text-sm text-blue-900">
                                     <div className="flex items-start gap-3">
                                         <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
@@ -248,6 +279,26 @@ export default function WarehouseReceivingDetailModal({
                                         </div>
                                     </div>
                                 </div>
+                            )}
+
+                            {isPendingQa && (
+                                <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+                                    <Lock className="h-4 w-4 text-amber-700" />
+                                    <AlertTitle>Receipt locked — submitted to QA</AlertTitle>
+                                    <AlertDescription>
+                                        Warehouse Receiving fields and original PO quantities are read-only while QA inspection is in progress. A late delivery can be recorded after QA completes.
+                                    </AlertDescription>
+                                </Alert>
+                            )}
+
+                            {!isPendingQa && originalReceivingComplete && hasUnlistedDraft && (
+                                <Alert className="border-violet-300 bg-violet-50 text-violet-950">
+                                    <Plus className="h-4 w-4 text-violet-700" />
+                                    <AlertTitle>Late unlisted delivery draft</AlertTitle>
+                                    <AlertDescription>
+                                        Original PO quantities are locked. Only the receipt details and the added unlisted rows can be edited before submitting to QA.
+                                    </AlertDescription>
+                                </Alert>
                             )}
 
                             {/* PO Receiving Progress Summary */}
@@ -297,8 +348,8 @@ export default function WarehouseReceivingDetailModal({
                                             const val = event.target.value ? Number(event.target.value) : null;
                                             setSupplierDocumentTypeId(val);
                                         }}
-                                        disabled={!isStarted || actionBusy}
-                                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                                        disabled={!canEditReceiptMetadata || actionBusy}
+                                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                                     >
                                         <option value="">Select Receipt Type...</option>
                                         {receiptTypeOptions.map(option => (
@@ -317,8 +368,9 @@ export default function WarehouseReceivingDetailModal({
                                         value={receiptNumber}
                                         maxLength={maxReceiptNumberLength}
                                         onChange={event => setReceiptNumber(event.target.value)}
-                                        disabled={!isStarted || actionBusy}
+                                        disabled={!canEditReceiptMetadata || actionBusy}
                                         placeholder={`Enter receipt number (max ${maxReceiptNumberLength})`}
+                                        className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                                     />
                                 </div>
                                 <div className="space-y-1.5">
@@ -330,7 +382,8 @@ export default function WarehouseReceivingDetailModal({
                                         type="date"
                                         value={receiptDate}
                                         onChange={event => setReceiptDate(event.target.value)}
-                                        disabled={!isStarted || actionBusy}
+                                        disabled={!canEditReceiptMetadata || actionBusy}
+                                        className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                                     />
                                 </div>
                             </div>
@@ -346,9 +399,28 @@ export default function WarehouseReceivingDetailModal({
                                             Confirm received quantities per item. Overages are flagged for review.
                                         </p>
                                     </div>
-                                    <div className="text-right text-xs">
-                                        <p className="text-muted-foreground">Entered quantity</p>
-                                        <p className="font-semibold text-foreground">{totalEntered.toLocaleString()} units</p>
+                                    <div className="flex items-center gap-3">
+                                        <div className="text-right text-xs">
+                                            <p className="text-muted-foreground">Entered quantity</p>
+                                            <p className="font-semibold text-foreground">{totalEntered.toLocaleString()} units</p>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={addUnlistedLine}
+                                            disabled={actionBusy || isPendingQa || productsLoading}
+                                            title={
+                                                isPendingQa
+                                                    ? "Unlisted items cannot be added while QA Receiving is in progress."
+                                                    : originalReceivingComplete
+                                                        ? "Original PO quantities are complete. Add an unlisted or late delivery."
+                                                        : "Add an unlisted or additional delivered product."
+                                            }
+                                        >
+                                            {productsLoading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Plus className="mr-1.5 h-3.5 w-3.5" />}
+                                            Add Product
+                                        </Button>
                                     </div>
                                 </div>
 
@@ -362,8 +434,18 @@ export default function WarehouseReceivingDetailModal({
                                     </Alert>
                                 )}
 
+                                {unlistedLines.length > 0 && (
+                                    <Alert className="border-violet-300 bg-violet-50 text-violet-950">
+                                        <AlertTriangle className="h-4 w-4 text-violet-600" />
+                                        <AlertTitle>Unlisted items will be flagged</AlertTitle>
+                                        <AlertDescription>
+                                            {unlistedLines.length} added item{unlistedLines.length === 1 ? "" : "s"} will be recorded as unlisted, linked to the supplier document, and flagged for QA Receiving and Finance review.
+                                        </AlertDescription>
+                                    </Alert>
+                                )}
+
                                 <div className="overflow-x-auto rounded-lg border">
-                                    <table className="w-full min-w-[720px] text-sm">
+                                    <table className="w-full min-w-[860px] text-sm">
                                         <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                                             <tr>
                                                 <th className="px-4 py-3">Product</th>
@@ -371,6 +453,7 @@ export default function WarehouseReceivingDetailModal({
                                                 <th className="px-4 py-3 text-right">Previously received</th>
                                                 <th className="px-4 py-3 text-right">Remaining</th>
                                                 <th className="w-48 px-4 py-3">Receiving quantity</th>
+                                                <th className="w-16 px-4 py-3 text-right">Action</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y">
@@ -382,6 +465,11 @@ export default function WarehouseReceivingDetailModal({
                                                         <td className="px-4 py-3">
                                                             <p className="font-medium text-foreground">{line.productName}</p>
                                                             <p className="text-xs text-muted-foreground">{line.productCode || `Line ${line.lineId}`}</p>
+                                                            {line.isUnlisted && (
+                                                                <span className="mt-1 inline-flex rounded border border-violet-300 bg-violet-50 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-700">
+                                                                    Unlisted / Added Item
+                                                                </span>
+                                                            )}
                                                         </td>
                                                         <td className="px-4 py-3 text-right text-muted-foreground">{line.orderedQuantity.toLocaleString()}</td>
                                                         <td className="px-4 py-3 text-right text-muted-foreground">{line.previouslyReceivedQuantity.toLocaleString()}</td>
@@ -394,9 +482,9 @@ export default function WarehouseReceivingDetailModal({
                                                                     step="any"
                                                                     value={quantities[line.lineId] ?? ""}
                                                                     onChange={event => updateQuantity(line.lineId, event.target.value)}
-                                                                    disabled={!isStarted || actionBusy}
+                                                                    disabled={!canEditOriginalQuantities || actionBusy}
                                                                     aria-label={`Receiving quantity for ${line.productName}`}
-                                                                    className={overage > 1e-9 ? "border-amber-400 focus-visible:ring-amber-400" : undefined}
+                                                                    className={`${overage > 1e-9 ? "border-amber-400 focus-visible:ring-amber-400" : ""} disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100`}
                                                                 />
                                                                 {overage > 1e-9 && (
                                                                     <p role="status" className="flex items-start gap-1 text-[11px] font-medium leading-4 text-amber-700">
@@ -405,6 +493,79 @@ export default function WarehouseReceivingDetailModal({
                                                                     </p>
                                                                 )}
                                                             </div>
+                                                        </td>
+                                                        <td className="px-4 py-3" />
+                                                    </tr>
+                                                );
+                                            })}
+                                            {unlistedLines.map(line => {
+                                                const selectedElsewhere = new Set(
+                                                    unlistedLines
+                                                        .filter(candidate => candidate.clientId !== line.clientId && candidate.productId)
+                                                        .map(candidate => Number(candidate.productId))
+                                                );
+                                                const options = productOptions
+                                                    .filter(option => !selectedElsewhere.has(option.productId))
+                                                    .map(option => ({
+                                                        value: String(option.productId),
+                                                        label: `${option.productName}${option.productCode ? ` [${option.productCode}]` : ""}${option.supplierLinked ? " · Supplier catalog" : ""}`
+                                                    }));
+                                                return (
+                                                    <tr key={line.clientId} className="bg-violet-50/40">
+                                                        <td className="px-4 py-3">
+                                                            <div className="min-w-[240px] space-y-1">
+                                                                <ProductSearchableSelect
+                                                                    options={options}
+                                                                    value={line.productId ? String(line.productId) : ""}
+                                                                    onValueChange={value => {
+                                                                        const option = productOptions.find(candidate => String(candidate.productId) === value);
+                                                                        if (!option) return;
+                                                                        updateUnlistedLine(line.clientId, {
+                                                                            productId: option.productId,
+                                                                            productName: option.productName,
+                                                                            productCode: option.productCode,
+                                                                            uom: option.uom,
+                                                                            unitPrice: option.unitPrice
+                                                                        });
+                                                                    }}
+                                                                    placeholder="Select unlisted product..."
+                                                                    disabled={actionBusy || isPendingQa}
+                                                                />
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <span className="inline-flex rounded border border-violet-300 bg-violet-50 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-700">
+                                                                        Unlisted / Added Item
+                                                                    </span>
+                                                                    {line.uom && <span className="text-[11px] text-muted-foreground">{line.uom}</span>}
+                                                                    {line.unitPrice > 0 && <span className="text-[11px] text-muted-foreground">Cost {formatAmount(line.unitPrice, selectedOrder?.currencyCode || "PHP")}</span>}
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td className="px-4 py-3 text-right text-muted-foreground">0</td>
+                                                        <td className="px-4 py-3 text-right text-muted-foreground">0</td>
+                                                        <td className="px-4 py-3 text-right font-medium text-foreground">0</td>
+                                                        <td className="px-4 py-3">
+                                                            <Input
+                                                                type="number"
+                                                                min="0"
+                                                                step="any"
+                                                                value={line.receivedQuantity}
+                                                                onChange={event => updateUnlistedLine(line.clientId, { receivedQuantity: event.target.value })}
+                                                                disabled={actionBusy || isPendingQa}
+                                                                aria-label={`Receiving quantity for unlisted product ${line.productName || line.productId}`}
+                                                                className="border-violet-300 focus-visible:ring-violet-400 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                                                            />
+                                                        </td>
+                                                        <td className="px-4 py-3 text-right">
+                                                            <Button
+                                                                type="button"
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                onClick={() => removeUnlistedLine(line.clientId)}
+                                                                disabled={actionBusy || isPendingQa}
+                                                                aria-label={`Remove unlisted product ${line.productName || line.productId}`}
+                                                            >
+                                                                <Trash2 className="h-4 w-4 text-destructive" />
+                                                            </Button>
                                                         </td>
                                                     </tr>
                                                 );
@@ -462,7 +623,14 @@ export default function WarehouseReceivingDetailModal({
                                                                     .filter(line => line.receivedQuantity > 1e-9)
                                                                     .map(line => (
                                                                         <tr key={`${receipt.id ?? receipt.receiptNumber}-${line.lineId}`}>
-                                                                            <td className="px-3 py-2 font-medium">{line.productName}</td>
+                                                                            <td className="px-3 py-2 font-medium">
+                                                                                {line.productName}
+                                                                                {line.isUnlisted && (
+                                                                                    <span className="ml-2 inline-flex rounded border border-violet-300 bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-violet-700">
+                                                                                        Unlisted
+                                                                                    </span>
+                                                                                )}
+                                                                            </td>
                                                                             <td className="px-3 py-2 text-muted-foreground">{line.productCode || `Line ${line.lineId}`}</td>
                                                                             <td className="px-3 py-2 text-right font-semibold">{formatQuantity(line.receivedQuantity)}</td>
                                                                         </tr>
@@ -483,7 +651,7 @@ export default function WarehouseReceivingDetailModal({
                 {/* Modal Footer Actions */}
                 {!loading && !error && selectedOrder && (
                     <div className="border-t bg-muted/20 px-6 py-4 flex flex-col gap-3">
-                        {isStarted && !isReceived && hasRemainingQuantity && (
+                        {!isPendingQa && (isStarted || hasUnlistedDraft) && (
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                                 {totalEntered <= 0 ? (
                                     <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400 font-medium">
@@ -503,11 +671,16 @@ export default function WarehouseReceivingDetailModal({
                                 Close
                             </Button>
                             <div className="flex flex-wrap items-center gap-2">
-                                {isReceived || !hasRemainingQuantity ? (
-                                    <span className="text-xs font-medium text-emerald-700">
-                                        Warehouse receiving is complete for this PO.
+                                {isPendingQa ? (
+                                    <span className="flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                                        <Lock className="h-3.5 w-3.5" />
+                                        QA inspection in progress — receipt locked.
                                     </span>
-                                ) : !isStarted ? (
+                                ) : originalReceivingComplete && !hasUnlistedDraft ? (
+                                    <span className="text-xs font-medium text-emerald-700">
+                                        Original PO quantities are complete — use + Add Product to record an unlisted or late delivery.
+                                    </span>
+                                ) : !isStarted && !hasUnlistedDraft ? (
                                     <Button
                                         onClick={() => void start()}
                                         disabled={actionBusy || !hasRemainingQuantity}

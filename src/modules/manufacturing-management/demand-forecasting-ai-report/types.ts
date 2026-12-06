@@ -32,16 +32,21 @@ export type TabKey =
     | "accuracy"
     | "planning";
 
+export type KpiMetricKey = "forecast" | "interval" | "wape" | "bias" | "trend";
+
+export type UnitAggregationMode = "highest" | "lowest";
+
 export interface DemandForecastFilters {
     cadence: ForecastCadence;
     period: HistoricalPeriodPreset;
     dateFrom: string;
     dateTo: string;
     branchId: string; // "all" or numeric branch id
-    productId: string; // "all" or numeric product id
+    productId: string; // "all" or numeric parent product id
     regionKey: string; // "all" or location key
     forecastHorizon: ForecastHorizonOption;
     includeUnmappedRegions: boolean;
+    unitMode: UnitAggregationMode;
 }
 
 export interface ScenarioAssumptions {
@@ -62,8 +67,11 @@ export interface FilterProductOption {
     id: number;
     code: string;
     name: string;
+    rawName?: string;
     categoryName: string;
     unitLabel: string;
+    highestUnitLabel?: string;
+    lowestUnitLabel?: string;
     inventoryPolicy: InventoryPolicyTag;
 }
 
@@ -157,6 +165,8 @@ export interface ProductRegionMatrixRow {
     orderCount: number;
     evidenceIds: string[];
     totalEvidenceCount: number;
+    evaluatedEvidenceIds: string[];
+    evaluatedEvidenceCount: number;
 }
 
 export interface RegionComparisonItem {
@@ -276,6 +286,7 @@ export interface DemandForecastReportPayload {
         productLabel: string;
         regionLabel: string;
         forecastHorizonLabel: string;
+        unitMode?: UnitAggregationMode;
         actualDemandSourceLabel: string;
         generatedAt: string;
         freshnessCutoff: string;

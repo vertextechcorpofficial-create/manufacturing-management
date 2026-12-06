@@ -1,5 +1,6 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { nowUtcSql } from "@/lib/datetime";
 import { Product, BOMItem, VersionOverheadItem } from "../types";
 import { CostingBreakdown, OverheadSummary, calculateMaterialCost } from "../costing";
 
@@ -62,7 +63,7 @@ export function generateFinishedGoodCostRollupPDF({
     doc.text("CONFIDENTIAL • FINANCIAL & PRODUCTION AUDIT", margin, 23);
 
     // Document Metadata Right-aligned
-    const dateStr = new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+    const dateStr = nowUtcSql();
     doc.setFontSize(8);
     doc.text(`Ref: FG-${selectedProduct.sku || "PROD"}-${Date.now().toString().slice(-4)}`, pageWidth - margin, 12, { align: "right" });
     doc.text(`Generated: ${dateStr}`, pageWidth - margin, 18, { align: "right" });

@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
 import { authorizeDemandForecastingReport } from "../../auth";
-import { GoogleGenAI } from "@google/genai";
-import { sanitizePayload, redactPiiFromString } from "@/lib/ai/guardrails";
+import { sanitizePayload, redactPiiFromString, runGlobalAiChat, aiJsonError } from "@/lib/ai";
 import {
     computeAdjustedPlanningRows,
     DEFAULT_SCENARIO_ASSUMPTIONS
 } from "@/modules/manufacturing-management/demand-forecasting-ai-report/utils/scenarioMath";
 import type {
     DemandForecastReportPayload,
-    ChatMessage,
     ScenarioAssumptions
 } from "@/modules/manufacturing-management/demand-forecasting-ai-report/types";
 
@@ -33,20 +31,7 @@ export async function POST(request: Request) {
         }
 
         const tierInfo = reportPayload.meta.aiTier;
-
-        // Executive Tier Guard: Chat is strictly available for Tier 3 Executive only
-        if (tierInfo.tierLevel < 3) {
-            return NextResponse.json(
-                {
-                    error: "Interactive AI Chatbot is exclusive to Executive Tier (Level 3). Please upgrade the module AI Tier in system modules to access conversational intelligence.",
-                    code: "EXECUTIVE_TIER_REQUIRED"
-                },
-                { status: 403 }
-            );
-        }
-
         const configuredModel = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
-        const apiKey = process.env.GEMINI_API_KEY;
 
         // GDPR Data Sanitization on Input Payload
         const sanitizedReport = sanitizePayload(reportPayload, {
@@ -189,12 +174,8 @@ Current Report Context:
             console.log("=======================================================\n");
         };
 
-        // Fallback execution if no Gemini API Key is present
-        if (!apiKey) {
-            console.warn(
-                "[Demand Forecast AI Chat] No GEMINI_API_KEY detected. Executing deterministic conversational response."
-            );
-            const qLower = sanitizedQuestion.toLowerCase();
+        const buildOfflineAnswer = (questionText: string): string => {
+            const qLower = questionText.toLowerCase();
             let fallbackAnswer = "";
 
             if (
@@ -317,60 +298,26 @@ Current Report Context:
                     `Ask specifically about **production risks**, **WAPE error analysis**, **regional breakdown**, or **labor requirements** for deeper analysis.`;
             }
 
-            printDebugTrace("Deterministic Rule Engine (Offline)", fallbackAnswer);
-
-            const responseMessage: ChatMessage = {
-                id: `chat-${Date.now()}`,
-                role: "assistant",
-                content: fallbackAnswer,
-                timestamp: new Date().toISOString(),
-                modelUsed: "Deterministic Rule Engine (Offline)"
-            };
-
-            return NextResponse.json({
-                message: responseMessage,
-                modelUsed: "Deterministic Rule Engine (Offline)"
-            });
-        }
-
-        // Live Gemini Invocation
-        const ai = new GoogleGenAI({ apiKey });
-        const chatPrompt = `
-Executive Question: ${sanitizedQuestion}
-
-Conversation History:
-${messages
-    .slice(-4, -1)
-    .map((m) => `${m.role === "user" ? "Executive" : "Assistant"}: ${m.content}`)
-    .join("\n")}
-
-Respond strictly in 1-3 short paragraphs or bullet points, keeping the output precise, brief, and C-Suite ready. Do not use latex.
-        `.trim();
-
-        const result = await ai.models.generateContent({
-            model: configuredModel,
-            contents: chatPrompt,
-            config: {
-                systemInstruction: domainSystemInstruction,
-                temperature: 0.2,
-                maxOutputTokens: 600
-            }
-        });
-
-        const replyText = result.text || "No response received from model.";
-        printDebugTrace(configuredModel, replyText);
-
-        const responseMessage: ChatMessage = {
-            id: `chat-${Date.now()}`,
-            role: "assistant",
-            content: replyText,
-            timestamp: new Date().toISOString(),
-            modelUsed: configuredModel
+            return fallbackAnswer;
         };
 
-        return NextResponse.json({ message: responseMessage, modelUsed: configuredModel });
+        return await runGlobalAiChat({
+            moduleName: "demand-forecasting-ai-report",
+            systemInstruction: domainSystemInstruction,
+            messages,
+            tierInfo,
+            model: configuredModel,
+            maxOutputTokens: 600,
+            defaultQuestion: "Summarize demand planning outlook.",
+            promptInstructions:
+                "Respond strictly in 1-3 short paragraphs or bullet points, keeping the output precise, brief, and C-Suite ready. Do not use latex.",
+            offlineFallback: buildOfflineAnswer,
+            onDebugTrace: (engineName, responseText) => printDebugTrace(engineName, responseText)
+        });
     } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Failed to execute chat request.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(err, {
+            moduleName: "demand-forecasting-ai-report",
+            context: "ai"
+        });
     }
 }

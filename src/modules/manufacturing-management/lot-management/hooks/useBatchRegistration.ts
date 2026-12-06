@@ -17,7 +17,9 @@ import {
     deleteBatch,
     fetchProducts
 } from "../services/lot-management-api";
-import { getFefoPriorityMap, evaluateBatchEligibility, sortBatchesForDisplay } from "../utils/fefoEngine";
+import { getFefoPriorityMap, evaluateBatchEligibility, sortBatchesForDisplay, isCalendarDayExpired } from "../utils/fefoEngine";
+import { parseUtc } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { resolveProductClassification } from "../services/lot-tracking.service";
 
 export function useBatchRegistration(
@@ -31,6 +33,7 @@ export function useBatchRegistration(
     selectedUomId: number | "ALL" = "ALL",
     selectedStatusFilter: string | "ALL" = "ALL"
 ) {
+    const { timeZone } = useTimeZone();
     const [batches, setBatches] = useState<Batch[]>([]);
     const [products, setProducts] = useState<ProductItem[]>([]);
     const [loadingBatches, setLoadingBatches] = useState(true);
@@ -275,9 +278,9 @@ export function useBatchRegistration(
         }
 
         if (batchFormData.manufacturingDate && batchFormData.expirationDate) {
-            const mfg = new Date(batchFormData.manufacturingDate).getTime();
-            const exp = new Date(batchFormData.expirationDate).getTime();
-            if (exp < mfg) {
+            const mfg = parseUtc(batchFormData.manufacturingDate)?.getTime();
+            const exp = parseUtc(batchFormData.expirationDate)?.getTime();
+            if (mfg !== undefined && exp !== undefined && exp < mfg) {
                 errors.expirationDate = true;
                 toast.error("Expiration Date cannot be earlier than Manufacturing Date");
             }
@@ -422,7 +425,7 @@ export function useBatchRegistration(
                 (isNegFilter
                     ? q < 0
                     : isExpFilter
-                    ? qa === "EXPIRED" || (b.expirationDate && new Date(b.expirationDate).getTime() < Date.now())
+                    ? qa === "EXPIRED" || isCalendarDayExpired(b.expirationDate, timeZone, true)
                     : isQuaFilter
                     ? qa === "QUARANTINED"
                     : isDamFilter
@@ -470,7 +473,8 @@ export function useBatchRegistration(
         statusFilter,
         batchSearchQuery,
         globalSearchQuery,
-        selectedProductId
+        selectedProductId,
+        timeZone
     ]);
 
     const kpiMetrics: LotKpiMetrics = useMemo(() => {
@@ -578,8 +582,8 @@ export function useBatchRegistration(
         });
 
         fefoNextBatches.sort((a, b) => {
-            const expA = a.expirationDate ? new Date(a.expirationDate).getTime() : Infinity;
-            const expB = b.expirationDate ? new Date(b.expirationDate).getTime() : Infinity;
+            const expA = parseUtc(a.expirationDate)?.getTime() ?? Infinity;
+            const expB = parseUtc(b.expirationDate)?.getTime() ?? Infinity;
             return expA - expB;
         });
 

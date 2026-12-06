@@ -21,6 +21,7 @@ interface DirectusWorkCenter {
     work_center_name: string;
     asset_id?: number | Record<string, unknown> | null;
     department_id?: number | Record<string, unknown> | null;
+    production_line_id?: number | string | Record<string, unknown> | null;
     is_active?: string | number | boolean | null;
     created_by?: number | null;
     [key: string]: unknown;
@@ -29,7 +30,7 @@ interface DirectusWorkCenter {
 export async function GET() {
     try {
         const [res, usersRes] = await Promise.all([
-            fetch(`${DIRECTUS_URL}/items/manufacturing_work_centers?limit=-1&sort=-work_center_id&fields=*,asset_id.id,asset_id.item_image,asset_id.serial,asset_id.rfid_code,asset_id.barcode,asset_id.condition,asset_id.item_id.id,asset_id.item_id.item_name,asset_id.department.department_id,asset_id.department.department_name,department_id.department_id,department_id.department_name`, { headers, cache: "no-store" }),
+            fetch(`${DIRECTUS_URL}/items/manufacturing_work_centers?limit=-1&sort=-work_center_id&fields=*,asset_id.id,asset_id.item_image,asset_id.serial,asset_id.rfid_code,asset_id.barcode,asset_id.condition,asset_id.item_id.id,asset_id.item_id.item_name,asset_id.department.department_id,asset_id.department.department_name,department_id.department_id,department_id.department_name,production_line_id.production_line_id,production_line_id.line_name`, { headers, cache: "no-store" }),
             fetch(`${DIRECTUS_URL}/items/user?limit=-1&fields=user_id,user_fname,user_lname`, { headers, cache: "no-store" }).catch(() => null)
         ]);
 
@@ -69,6 +70,29 @@ export async function GET() {
                 }
             }
 
+            let productionLine: { production_line_id: number; line_name: string } | null = null;
+            let productionLineId: number | null = null;
+
+            if (wc.production_line_id && typeof wc.production_line_id === "object") {
+                const lineObj = wc.production_line_id as Record<string, unknown>;
+                const parsedId = Number(lineObj.production_line_id ?? lineObj.id);
+                if (Number.isSafeInteger(parsedId) && parsedId > 0) {
+                    productionLineId = parsedId;
+                    const parsedName = String(lineObj.line_name ?? "").trim();
+                    if (parsedName) {
+                        productionLine = {
+                            production_line_id: parsedId,
+                            line_name: parsedName,
+                        };
+                    }
+                }
+            } else if (wc.production_line_id != null && wc.production_line_id !== "") {
+                const parsedId = Number(wc.production_line_id);
+                if (Number.isSafeInteger(parsedId) && parsedId > 0) {
+                    productionLineId = parsedId;
+                }
+            }
+
             const matchedUser = usersList.find((u) => Number(u.user_id) === Number(wc.created_by));
             const creatorName = matchedUser
                 ? [matchedUser.user_fname, matchedUser.user_lname].filter(Boolean).join(" ") || "N/A"
@@ -81,9 +105,11 @@ export async function GET() {
                 created_at: rawCreatedAt,
                 asset_id: asset ? Number((asset as Record<string, unknown>).id) : wc.asset_id,
                 department_id: departmentId,
+                production_line_id: productionLineId,
                 is_active: wc.is_active === undefined || wc.is_active === null ? true : Boolean(Number(wc.is_active)),
                 asset,
                 department,
+                production_line: productionLine,
                 created_by_name: creatorName
             };
         });

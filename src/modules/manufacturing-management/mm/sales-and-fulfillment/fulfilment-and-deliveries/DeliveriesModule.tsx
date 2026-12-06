@@ -5,6 +5,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence, Variants } from "framer-motion";
 import { useDeliveries } from "./hooks/useDeliveries";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import DeliveryClearanceModal from "./components/DeliveryClearanceModal";
 import {
     Popover,
@@ -78,6 +79,7 @@ export default function DeliveriesModule() {
         handleClearanceSubmit,
         reload,
     } = useDeliveries();
+    const { formatDateTime } = useTimeZone();
 
     // Accordion expanded rows state (keyed by consolidator_id)
     const [expandedRowIds, setExpandedRowIds] = useState<Set<number>>(new Set());
@@ -96,6 +98,8 @@ export default function DeliveriesModule() {
     };
 
     const consolidationStatusStyles: Record<string, string> = {
+        "For Clearance": "bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400",
+        Posted: "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400",
         Dispatched: "bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400",
         Completed: "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400",
         Delivered: "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400",
@@ -114,10 +118,8 @@ export default function DeliveriesModule() {
 
     const statusOptions = [
         { value: "All", label: "All Statuses" },
-        { value: "Dispatched", label: "Dispatched" },
-        { value: "Completed", label: "Completed" },
-        { value: "Approved", label: "Approved" },
-        { value: "Audited", label: "Audited" },
+        { value: "For Clearance", label: "For Clearance" },
+        { value: "Posted", label: "Posted" },
         { value: "Pending", label: "Pending Clearance" },
     ];
 
@@ -524,9 +526,7 @@ export default function DeliveriesModule() {
                                                 <td className="py-3.5 px-3 text-muted-foreground">
                                                     <span className="flex items-center gap-1">
                                                         <Calendar className="h-3 w-3" />
-                                                        {new Date(record.dispatch_date).toLocaleDateString(undefined, {
-                                                             dateStyle: "medium",
-                                                        })}
+                                                        {formatDateTime(record.dispatch_date)}
                                                     </span>
                                                 </td>
 
@@ -653,12 +653,10 @@ export default function DeliveriesModule() {
                                                                                                     )}
                                                                                                 </td>
                                                                                                 <td className="p-2.5 text-muted-foreground text-[10px]">
-                                                                                                    {ord.invoice_date && ord.invoice_date !== "---" && !isNaN(new Date(ord.invoice_date).getTime()) ? (
-                                                                                                        new Date(ord.invoice_date).toLocaleDateString(undefined, {
-                                                                                                            dateStyle: "medium",
-                                                                                                        })
+                                                                                                    {ord.invoice_date && ord.invoice_date !== "---" ? (
+                                                                                                        formatDateTime(ord.invoice_date)
                                                                                                     ) : (
-                                                                                                        <span className="font-mono">---</span>
+                                                                                                        <span className="font-mono">-</span>
                                                                                                     )}
                                                                                                 </td>
                                                                                                 <td className="p-2.5 text-foreground font-semibold">

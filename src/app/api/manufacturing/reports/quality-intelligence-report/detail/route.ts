@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeQualityIntelligenceReport } from "../auth";
 import { fetchQualityJobOrderDetail } from "../_report-service";
+import { aiJsonError } from "@/lib/ai";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,16 +14,18 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const id = Number(searchParams.get("jobOrderId"));
+    const unitMode = searchParams.get("unitMode") === "lowest" ? "lowest" : "highest";
     if (!Number.isSafeInteger(id) || id <= 0) {
-        return NextResponse.json({ error: "Invalid Job Order ID." }, { status: 400 });
+        return NextResponse.json({ error: "Please select a valid job order." }, { status: 400 });
     }
 
     try {
-        const detail = await fetchQualityJobOrderDetail(id, request.signal);
+        const detail = await fetchQualityJobOrderDetail(id, request.signal, unitMode);
         return NextResponse.json(detail);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to load Job Order quality details.";
-        return NextResponse.json({ error: message }, { status: 503 });
+        return aiJsonError(error, {
+            moduleName: "quality-intelligence-report",
+            context: "detail"
+        });
     }
 }

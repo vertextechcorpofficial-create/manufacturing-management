@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_TOKEN, DIRECTUS_URL, headers } from "../../../directus-api";
 import { getUserIdFromToken } from "../../../invoice-consolidation/_auth";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ inv
         fileId = String((await uploadResponse.json()).data?.id || "");
         if (!fileId) throw new Error("PDF upload returned no file ID");
 
-        const now = new Date().toISOString();
+        const now = nowUtcSql();
+        if (!now) throw new Error("Failed to generate UTC timestamp");
         const archiveResponse = await fetch(existing ? `${DIRECTUS_URL}/items/sales_invoice_pdf/${existing.id}` : `${DIRECTUS_URL}/items/sales_invoice_pdf`, {
             method: existing ? "PATCH" : "POST",
             headers,

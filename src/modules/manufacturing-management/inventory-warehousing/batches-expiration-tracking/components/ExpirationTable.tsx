@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { BatchExpirationItem, ExpirationStatus } from "../types";
 
 interface ExpirationTableProps {
@@ -23,21 +24,6 @@ function formatCurrency(amount: number): string {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     }).format(amount);
-}
-
-function formatDate(dateStr: string | null): string {
-    if (!dateStr) return "-";
-    try {
-        const d = new Date(dateStr);
-        if (isNaN(d.getTime())) return "-";
-        return d.toLocaleDateString("en-US", {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-        });
-    } catch {
-        return "-";
-    }
 }
 
 function getStatusBadge(status: ExpirationStatus, daysRemaining: number | null) {
@@ -116,6 +102,7 @@ export default function ExpirationTable({
     loading,
     onSelectBatch,
 }: ExpirationTableProps) {
+    const { formatDateTime: formatDate } = useTimeZone();
     const [sortField, setSortField] = useState<"days_remaining" | "inventory_value" | "on_hand_quantity">("days_remaining");
     const [sortAsc, setSortAsc] = useState<boolean>(true);
     const [currentPage, setCurrentPage] = useState<number>(1);

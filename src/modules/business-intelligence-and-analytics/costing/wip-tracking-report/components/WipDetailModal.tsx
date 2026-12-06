@@ -23,6 +23,7 @@ import {
     History
 } from "lucide-react";
 import { WipJobOrder, WipDetailTab } from "../types";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface WipDetailModalProps {
     job: WipJobOrder | null;
@@ -32,23 +33,6 @@ interface WipDetailModalProps {
     onTabChange: (tab: WipDetailTab) => void;
 }
 
-function formatTimestamp(ts?: string | null): string {
-    if (!ts) return "—";
-    try {
-        const d = new Date(ts);
-        if (!isNaN(d.getTime())) {
-            const pad = (n: number) => String(n).padStart(2, "0");
-            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-        }
-    } catch {
-        // ignore
-    }
-    if (ts.includes("T")) {
-        return ts.replace("T", " ").substring(0, 19);
-    }
-    return ts;
-}
-
 export function WipDetailModal({
     job,
     open,
@@ -56,6 +40,7 @@ export function WipDetailModal({
     activeTab,
     onTabChange
 }: WipDetailModalProps) {
+    const { formatDateTime: formatTimestamp } = useTimeZone();
     if (!job) return null;
 
     const completedStages = job.stages.filter(

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { WipMaterialItem } from "../types";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { formatQty, sortLotsByInventoryStrategy } from "../utils/wip-calculations";
 
 interface WipDetailModalProps {
@@ -30,6 +31,7 @@ export default function WipDetailModal({
     activeTab,
     onTabChange,
 }: WipDetailModalProps) {
+    const { formatDateTime } = useTimeZone();
     const sortedLots = useMemo(() => {
         if (!item) return [];
         return sortLotsByInventoryStrategy(item.lots, item.isPackaging);
@@ -384,7 +386,7 @@ export default function WipDetailModal({
                                                             </span>
                                                         </td>
                                                         <td className="py-2.5 px-3 text-muted-foreground">
-                                                            {c.loggedAt ? new Date(c.loggedAt).toLocaleString("en-US") : "-"}
+                                                            {c.loggedAt ? formatDateTime(c.loggedAt) : "-"}
                                                         </td>
                                                         <td className="py-2.5 px-3 text-muted-foreground italic truncate max-w-[200px]">
                                                             {c.varianceReason || "-"}
@@ -450,7 +452,7 @@ export default function WipDetailModal({
                                                             {m.quantityOut ? formatQty(m.quantityOut) : "-"}
                                                         </td>
                                                         <td className="py-2.5 px-3 text-muted-foreground">
-                                                            {m.transactionDate ? new Date(m.transactionDate).toLocaleString("en-US") : "-"}
+                                                            {m.transactionDate ? formatDateTime(m.transactionDate) : "-"}
                                                         </td>
                                                         <td className="py-2.5 px-3 text-muted-foreground truncate max-w-[200px]" title={m.remarks || ""}>
                                                             {m.remarks || "-"}

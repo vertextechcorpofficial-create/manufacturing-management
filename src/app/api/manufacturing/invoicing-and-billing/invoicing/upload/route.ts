@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
         // Directus expects 'file' field for the binary content
         directusFormData.append("file", file);
         // Optionally set title or other fields
-        directusFormData.append("title", `Receipt Background - ${new Date().toISOString()}`);
+        directusFormData.append("title", `Receipt Background - ${nowUtcSql()}`);
 
         const response = await fetch(`${DIRECTUS_BASE}/files`, {
             method: "POST",

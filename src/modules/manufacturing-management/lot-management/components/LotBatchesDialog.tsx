@@ -20,7 +20,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Batch, Lot } from "../types";
-import { groupAndSumLotBatches } from "../utils/fefoEngine";
+import { groupAndSumLotBatches, isCalendarDayExpired } from "../utils/fefoEngine";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     Boxes,
     Search,
@@ -46,6 +47,7 @@ export default function LotBatchesDialog({
     batches,
     onViewBatchMovements
 }: LotBatchesDialogProps) {
+    const { timeZone } = useTimeZone();
     const [searchQuery, setSearchQuery] = useState("");
 
     // Batches stored in this lot
@@ -232,7 +234,7 @@ export default function LotBatchesDialog({
                                     const bUnit = batch.uomShortcut || batch.uomName || unitLabel;
                                     const isGood = batch.qaStatus === "GOOD";
                                     const isExpired = batch.expirationDate
-                                        ? new Date(batch.expirationDate).getTime() <= new Date().setHours(23, 59, 59, 999)
+                                        ? isCalendarDayExpired(batch.expirationDate, timeZone, true)
                                         : (batch.qaStatus === "EXPIRED" || batch.status === "EXPIRED");
 
                                     return (

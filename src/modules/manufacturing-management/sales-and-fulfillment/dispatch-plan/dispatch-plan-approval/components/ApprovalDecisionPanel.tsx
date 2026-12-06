@@ -16,11 +16,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import type { ApprovalActionPayload } from "../../shared.types";
+import type { ApprovalActionPayload, UnifiedRouteStop } from "../../shared.types";
 
 interface ApprovalDecisionPanelProps {
   dispatchNo: string;
   stopCount: number;
+  stops?: UnifiedRouteStop[];
   isSubmitting: boolean;
   onDecide: (payload: ApprovalActionPayload) => Promise<void>;
   onClose: () => void;
@@ -30,29 +31,33 @@ interface ApprovalDecisionPanelProps {
 export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
   dispatchNo,
   stopCount,
+  stops = [],
   isSubmitting,
   onDecide,
   onClose,
   onPrint,
 }) => {
+  const poStops = stops.filter((s) => s.type === "PO");
+  const manualStops = stops.filter((s) => s.type === "MANUAL");
   const [mode, setMode] = useState<"idle" | "reject">("idle");
   const [reason, setReason] = useState("");
-  const [confirmAction, setConfirmAction] = useState<"approve" | "reject" | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"approve" | "reject">("approve");
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
 
   const handleOpenRejectConfirm = () => {
     if (!reason.trim()) {
       toast.error("Reason Required", {
-        description: "Please enter a clear reason before returning this trip for correction.",
+        description: "Please enter a clear reason before rejecting this trip.",
       });
       return;
     }
     setConfirmAction("reject");
+    setIsConfirmOpen(true);
   };
 
   const handleExecuteConfirm = async () => {
-    if (!confirmAction) return;
     const action = confirmAction;
-    setConfirmAction(null);
+    setIsConfirmOpen(false);
     await onDecide(
       action === "approve" ? { action: "approve" } : { action: "reject", reason: reason.trim() }
     );
@@ -64,13 +69,13 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
         {mode === "reject" && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-900 p-3 space-y-2">
             <Label className="text-xs font-semibold text-amber-800 dark:text-amber-200">
-              Reason for Returning to Planner <span className="text-destructive">*</span>
+              Rejection Reason <span className="text-destructive">*</span>
             </Label>
             <Textarea
               rows={2}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Explain what needs to be corrected (e.g., wrong driver, missing invoice, schedule conflict)..."
+              placeholder="Explain why this trip is being rejected (e.g., wrong driver, missing invoice, schedule conflict)..."
               className="text-xs bg-background resize-none"
               disabled={isSubmitting}
             />
@@ -107,15 +112,18 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
                   variant="outline"
                   disabled={isSubmitting}
                   onClick={() => setMode("reject")}
-                  className="gap-1.5 border-amber-300 text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                  className="gap-1.5 border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Return for Correction
+                  Reject
                 </Button>
                 <Button
                   type="button"
                   disabled={isSubmitting}
-                  onClick={() => setConfirmAction("approve")}
+                  onClick={() => {
+                    setConfirmAction("approve");
+                    setIsConfirmOpen(true);
+                  }}
                   className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
                 >
                   {isSubmitting ? (
@@ -137,20 +145,20 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
                   }}
                   disabled={isSubmitting}
                 >
-                  Cancel Return
+                  Cancel Reject
                 </Button>
                 <Button
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleOpenRejectConfirm}
-                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
+                  className="gap-1.5 bg-rose-600 hover:bg-rose-700 text-white"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RotateCcw className="h-3.5 w-3.5" />
                   )}
-                  Confirm Return
+                  Confirm Reject
                 </Button>
               </>
             )}
@@ -159,12 +167,7 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
       </div>
 
       {/* Confirmation Dialog */}
-      <AlertDialog
-        open={confirmAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmAction(null);
-        }}
-      >
+      <AlertDialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
@@ -175,8 +178,8 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
                 </>
               ) : (
                 <>
-                  <RotateCcw className="h-5 w-5 text-amber-600" />
-                  Return {dispatchNo} for Correction?
+                  <RotateCcw className="h-5 w-5 text-rose-600" />
+                  Reject {dispatchNo}?
                 </>
               )}
             </AlertDialogTitle>
@@ -186,7 +189,7 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
                   <>
                     <p>
                       This action will mark <strong className="text-foreground">{dispatchNo}</strong>{" "}
-                      as <strong className="text-foreground">Approved</strong> and lock it from
+                      as <strong className="text-foreground">For Clearance</strong> and lock it from
                       further editing.
                     </p>
                     <p>
@@ -195,12 +198,34 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
                       <strong className="text-foreground">For Shipping</strong> to{" "}
                       <strong className="text-foreground">Dispatched</strong>.
                     </p>
+                    {(poStops.length > 0 || manualStops.length > 0) && (
+                      <ul className="list-disc pl-5 space-y-1">
+                        {poStops.length > 0 && (
+                          <li>
+                            <strong className="text-foreground">Linked PO Stop(s) ({poStops.length}):</strong>{" "}
+                            {poStops
+                              .map((s) =>
+                                s.supplier_name
+                                  ? `${s.po_no || `PO #${s.po_id}`} (${s.supplier_name})`
+                                  : (s.po_no || `PO #${s.po_id}`)
+                              )
+                              .join(", ")}
+                          </li>
+                        )}
+                        {manualStops.length > 0 && (
+                          <li>
+                            <strong className="text-foreground">Manual Stop(s) ({manualStops.length}):</strong>{" "}
+                            {manualStops.map((s) => s.remarks || "Manual Stop").join(", ")}
+                          </li>
+                        )}
+                      </ul>
+                    )}
                   </>
                 ) : (
                   <>
                     <p>
                       <strong className="text-foreground">{dispatchNo}</strong> will be marked{" "}
-                      <strong className="text-foreground">Returned for Correction</strong> and all
+                      <strong className="text-foreground">Reject</strong> and all
                       linked Sales Orders will revert to{" "}
                       <strong className="text-foreground">For Loading</strong>.
                     </p>
@@ -223,11 +248,11 @@ export const ApprovalDecisionPanel: React.FC<ApprovalDecisionPanelProps> = ({
               className={
                 confirmAction === "approve"
                   ? "bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
-                  : "bg-amber-600 hover:bg-amber-700 text-white gap-1.5"
+                  : "bg-rose-600 hover:bg-rose-700 text-white gap-1.5"
               }
             >
               {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {confirmAction === "approve" ? "Confirm Approval" : "Confirm Return"}
+              {confirmAction === "approve" ? "Confirm Approval" : "Confirm Reject"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

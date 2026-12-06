@@ -220,6 +220,7 @@ interface DirectusReceivingRecord {
     isPosted?: boolean | number | null;
     is_reverted?: boolean | number | null;
     receiving_method?: string | null;
+    is_unlisted?: boolean | number | null;
 }
 
 function isUnpostedWarehouseReceiving(row: DirectusReceivingRecord): boolean {
@@ -298,6 +299,7 @@ export interface ExtendedShipmentLineItem {
     remaining_quantity?: number;
     remaining_accepted_quantity?: number;
     is_over_received?: boolean;
+    is_unlisted?: boolean;
     over_delivery_quantity?: number;
     latest_receipt?: LatestReceivingSnapshot | null;
     warehouse_receipt?: WarehouseReceivingSnapshot | null;
@@ -986,11 +988,11 @@ export async function fetchShipmentLineItems(
 
         // Manufacturing dates are persisted on inventory movements. Resolve them through
         // the receiving-record IDs instead of substituting the inventory lot creation date.
-        const receivingUrl = `${DIRECTUS_URL}/items/purchase_order_receiving?filter[purchase_order_id][_eq]=${shipmentId}&filter[is_reverted][_eq]=0&fields=purchase_order_product_id,purchase_order_line_id,product_id,receipt_no,receipt_date,receiving_header_id,receiving_header_id.id,receiving_header_id.receiving_ticket_no,receiving_header_id.receipt_date,batch_no,mm_lot_id,receipt_type,received_quantity,quantity_allocated,isPosted,is_reverted,is_replacement,is_over_received,over_delivery_quantity,expiry_date,rejection_reason,qa_status,branch_id,received_date,receiving_method&limit=-1`;
+        const receivingUrl = `${DIRECTUS_URL}/items/purchase_order_receiving?filter[purchase_order_id][_eq]=${shipmentId}&filter[is_reverted][_eq]=0&fields=purchase_order_product_id,purchase_order_line_id,product_id,receipt_no,receipt_date,receiving_header_id,receiving_header_id.id,receiving_header_id.receiving_ticket_no,receiving_header_id.receipt_date,batch_no,mm_lot_id,receipt_type,received_quantity,quantity_allocated,isPosted,is_reverted,is_replacement,is_over_received,over_delivery_quantity,expiry_date,rejection_reason,qa_status,branch_id,received_date,receiving_method,is_unlisted&limit=-1`;
         let receivingRes = await fetch(receivingUrl, { headers, cache: "no-store" });
         if (!receivingRes.ok) {
             receivingRes = await fetch(
-                `${DIRECTUS_URL}/items/purchase_order_receiving?filter[purchase_order_id][_eq]=${shipmentId}&filter[is_reverted][_eq]=0&fields=purchase_order_product_id,product_id,receipt_no,receipt_date,batch_no,mm_lot_id,receipt_type,received_quantity,quantity_allocated,isPosted,is_reverted,is_replacement,expiry_date,rejection_reason,qa_status,branch_id,received_date,receiving_method,receiving_header_id,receiving_header_id.id,receiving_header_id.receiving_ticket_no,receiving_header_id.receipt_date&limit=-1`,
+                `${DIRECTUS_URL}/items/purchase_order_receiving?filter[purchase_order_id][_eq]=${shipmentId}&filter[is_reverted][_eq]=0&fields=purchase_order_product_id,product_id,receipt_no,receipt_date,batch_no,mm_lot_id,receipt_type,received_quantity,quantity_allocated,isPosted,is_reverted,is_replacement,expiry_date,rejection_reason,qa_status,branch_id,received_date,receiving_method,receiving_header_id,receiving_header_id.id,receiving_header_id.receiving_ticket_no,receiving_header_id.receipt_date,is_unlisted&limit=-1`,
                 { headers, cache: "no-store" }
             );
         }
@@ -1391,6 +1393,9 @@ export async function fetchShipmentLineItems(
                 && (rfidTagsByReceivingId.get(receivingRecordId(row.purchase_order_product_id))?.length || 0) > 0
             );
 
+            const unlistedFlag = (pop as unknown as Record<string, unknown>).is_unlisted;
+            const isUnlistedLine = Number(unlistedFlag) === 1 || unlistedFlag === true;
+
             return {
                 line_id: pop.purchase_order_product_id, // map line_id to pop.purchase_order_product_id so QA receiving can update it
                 shipment_id: shipmentId,
@@ -1400,15 +1405,16 @@ export async function fetchShipmentLineItems(
                 unit_outer_carton_weight_kg: weightBreakdown?.outerCartonWeightKg ?? null,
                 unit_pallet_weight_kg: weightBreakdown?.palletWeightKg ?? null,
                 category_type: categoryTypes.get(Number(rawProdId)),
-                quantity_ordered: Number(pop.ordered_quantity || 0),
-                quantity_received: previouslyReceivedQuantity,
-                quantity_rejected: previouslyRejectedQuantity,
-                previously_received_quantity: previouslyReceivedQuantity,
-                 previously_rejected_quantity: previouslyRejectedQuantity,
-                 previously_accepted_quantity: previouslyAcceptedQuantity,
-                 remaining_quantity: remainingQuantity,
-                 remaining_accepted_quantity: remainingAcceptedQuantity,
+                quantity_ordered: isUnlistedLine ? 0 : Number(pop.ordered_quantity || 0),
+                quantity_received: isUnlistedLine ? 0 : previouslyReceivedQuantity,
+                quantity_rejected: isUnlistedLine ? 0 : previouslyRejectedQuantity,
+                previously_received_quantity: isUnlistedLine ? 0 : previouslyReceivedQuantity,
+                 previously_rejected_quantity: isUnlistedLine ? 0 : previouslyRejectedQuantity,
+                 previously_accepted_quantity: isUnlistedLine ? 0 : previouslyAcceptedQuantity,
+                 remaining_quantity: isUnlistedLine ? 0 : remainingQuantity,
+                 remaining_accepted_quantity: isUnlistedLine ? 0 : remainingAcceptedQuantity,
                 is_over_received: latestSnapshot?.is_over_received || false,
+                is_unlisted: isUnlistedLine,
                 over_delivery_quantity: latestSnapshot?.over_delivery_quantity || 0,
                 latest_receipt: latestSnapshot,
                 warehouse_receipt: warehouseReceipt,

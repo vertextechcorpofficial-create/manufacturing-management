@@ -463,8 +463,11 @@ async function handleOverview(
       }
       return sum;
     }, 0);
+    const [yStr, mStr] = ym.split("-");
+    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const mIdx = Number(mStr) - 1;
     return {
-      month: new Date(ym + "-01").toLocaleString("en-US", { month: "short", year: "numeric" }),
+      month: mIdx >= 0 && mIdx < 12 ? `${monthNames[mIdx]} ${yStr}` : ym,
       depreciation: dep,
     };
   });

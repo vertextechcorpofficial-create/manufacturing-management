@@ -1,12 +1,49 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { authorizeAIExecutiveSummaryReport } from "./auth";
+import {
+    JOB_ORDER_STATUS,
+    normalizeJobOrderStatus,
+    type CanonicalJobOrderStatus
+} from "@/modules/manufacturing-management/job-order-status";
 import type {
     AIExecutiveReportPayload,
     DetailedKPIRow,
     AiTierInfo,
     DrilldownRecord
 } from "@/modules/manufacturing-management/ai-executive-summary-report/types";
+
+const IN_PRODUCTION_ONWARDS_STATUSES = new Set<CanonicalJobOrderStatus>([
+    JOB_ORDER_STATUS.IN_PRODUCTION,
+    JOB_ORDER_STATUS.ON_HOLD,
+    JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
+    JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+    JOB_ORDER_STATUS.QA_HOLD,
+    JOB_ORDER_STATUS.CLOSED
+]);
+
+const DISPATCHED_ONWARDS_SO_STATUSES = new Set<string>([
+    "Dispatched",
+    "En Route",
+    "Partially Delivered",
+    "Delivered"
+]);
+
+function formatMmDdYyyy(value: unknown): string {
+    if (!value) return "N/A";
+    const str = String(value).trim();
+    if (!str) return "N/A";
+    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+        return `${isoMatch[2]}/${isoMatch[3]}/${isoMatch[1]}`;
+    }
+    const parsed = new Date(str);
+    if (Number.isNaN(parsed.getTime())) return str;
+    const mm = String(parsed.getMonth() + 1).padStart(2, "0");
+    const dd = String(parsed.getDate()).padStart(2, "0");
+    const yyyy = parsed.getFullYear();
+    return `${mm}/${dd}/${yyyy}`;
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,6 +62,31 @@ async function fetchCollection<T = DirectusRow>(
     }
     const json = await res.json();
     return Array.isArray(json?.data) ? json.data : [];
+}
+
+function roundHalfUp(value: number, decimals = 1): number {
+    const factor = 10 ** decimals;
+    return Math.floor(value * factor + 0.5 + Number.EPSILON) / factor;
+}
+
+function formatPct(ratio: number, decimals = 1): string {
+    return roundHalfUp(ratio * 100, decimals).toFixed(decimals);
+}
+
+function extractRelationId(val: unknown, keys: string[]): number | null {
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+    if (typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) return Number(val);
+    if (typeof val === "object" && val !== null) {
+        const obj = val as Record<string, unknown>;
+        for (const k of keys) {
+            const candidate = obj[k];
+            if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
+            if (typeof candidate === "string" && candidate.trim() !== "" && Number.isFinite(Number(candidate))) {
+                return Number(candidate);
+            }
+        }
+    }
+    return null;
 }
 
 /**
@@ -98,7 +160,7 @@ export async function GET(request: Request) {
 
         const joParams = new URLSearchParams({
             limit: "-1",
-            fields: "job_order_id,job_order_no,branch_id,product_id.product_id,product_id.product_name,target_quantity,status,start_date,end_date,production_completed_at"
+            fields: "job_order_id,job_order_no,branch_id,primary_work_center_id,product_id.product_id,product_id.product_name,target_quantity,status,start_date,end_date,production_completed_at"
         });
         if (plantId !== "all") joParams.set("filter[branch_id][_eq]", plantId);
         if (dateFrom) joParams.set("filter[start_date][_gte]", dateFrom);
@@ -290,6 +352,15 @@ export async function GET(request: Request) {
             await Promise.all(fillInPromises);
         }
 
+        // Restrict Production Output and Equipment Effectiveness (Plant OEE) strictly to "In Production" onwards
+        const productionJobOrders = jobOrders.filter((jo) => {
+            const normalized = normalizeJobOrderStatus(jo.status);
+            return normalized !== null && IN_PRODUCTION_ONWARDS_STATUSES.has(normalized);
+        });
+        const productionJoIdSet = new Set(
+            productionJobOrders.map((jo) => Number(jo.job_order_id)).filter(Boolean)
+        );
+
         let plannedTargetUnits = 0;
 
         yieldLedger.forEach((yl) => {
@@ -304,10 +375,14 @@ export async function GET(request: Request) {
         });
 
         const outputRecords: DrilldownRecord[] = [];
-        jobOrders.forEach((jo) => {
+        let productionGoodProducedUnits = 0;
+        let productionTotalOutputBatch = 0;
+        productionJobOrders.forEach((jo) => {
             const tQty = Number(jo.target_quantity) || 0;
             plannedTargetUnits += tQty;
             const yData = joYieldMap.get(Number(jo.job_order_id)) || { good: 0, scrap: 0, rejected: 0 };
+            productionGoodProducedUnits += yData.good;
+            productionTotalOutputBatch += yData.good + yData.scrap + yData.rejected;
             const prodObj = (typeof jo.product_id === "object" && jo.product_id !== null) ? (jo.product_id as Record<string, unknown>) : null;
             const pName = String(prodObj?.product_name || `Product #${jo.product_id || ""}`);
 
@@ -317,7 +392,7 @@ export async function GET(request: Request) {
                 col2: pName,
                 col3: `${tQty.toLocaleString()} units`,
                 col4: `${yData.good.toLocaleString()} units`,
-                status: String(jo.status || "Draft"),
+                status: String(jo.status || "In Production"),
                 notes: jo.production_completed_at ? `Completed ${String(jo.production_completed_at).slice(0, 10)}` : undefined
             });
         });
@@ -355,20 +430,29 @@ export async function GET(request: Request) {
                 lotLabel = `Run #${yl.ledger_id} (Lot Unassigned)`;
             }
 
+            let defectStatus = "Zero Scrap";
+            if (s > 0 && r > 0) {
+                defectStatus = "Scrap & Reject";
+            } else if (r > 0) {
+                defectStatus = g > 0 ? "Partial Reject" : "Rejected";
+            } else if (s > 0) {
+                defectStatus = g > 0 ? "Scrap Logged" : "Scrapped";
+            }
+
             scrapRecords.push({
                 id: String(yl.ledger_id),
                 col1: lotLabel,
                 col2: `${joNo} (${pName})`,
                 col3: `${s.toLocaleString()} scrap`,
                 col4: `${r.toLocaleString()} rejected`,
-                status: (s === 0 && r === 0) ? "Zero Scrap" : String(yl.qa_status || "Passed"),
+                status: defectStatus,
                 notes: `Good Yield: ${g.toLocaleString()} units`
             });
         });
 
         // Fallback: If no yield ledger rows, show active job orders with quality status
         if (scrapRecords.length === 0) {
-            jobOrders.forEach((jo) => {
+            productionJobOrders.forEach((jo) => {
                 scrapRecords.push({
                     id: `qa-jo-${jo.job_order_id}`,
                     col1: String(jo.job_order_no || `JO-${jo.job_order_id}`),
@@ -381,7 +465,9 @@ export async function GET(request: Request) {
             });
         }
 
-        const outputVarianceUnits = goodProducedUnits - plannedTargetUnits;
+        // Use filtered production job orders' good yield for Output vs Target & Plant OEE
+        const outputGoodUnits = productionJoIdSet.size > 0 ? productionGoodProducedUnits : 0;
+        const outputVarianceUnits = outputGoodUnits - plannedTargetUnits;
         const outputVariancePct = plannedTargetUnits > 0
             ? Number(((outputVarianceUnits / plannedTargetUnits) * 100).toFixed(1))
             : null;
@@ -429,46 +515,164 @@ export async function GET(request: Request) {
             });
         }
 
-        const totalPlannedHours = Math.max(1, jobOrders.length * 8);
+        // Equipment-weighted Plant OEE aggregation across active work centers/lines
+        const assetToWcId = new Map<number, number>();
+        const wcNameMap = new Map<number, string>();
+        workCenters.forEach((wc) => {
+            const wcId = Number(wc.work_center_id);
+            if (!wcId) return;
+            wcNameMap.set(wcId, String(wc.work_center_name || `Work Center #${wcId}`));
+            const assetId = extractRelationId(wc.asset_id, ["id", "asset_id"]);
+            if (assetId) {
+                assetToWcId.set(assetId, wcId);
+            }
+        });
+
+        type LineOeeBucket = {
+            key: string;
+            label: string;
+            plannedHours: number;
+            downtimeMinutes: number;
+            targetUnits: number;
+            goodUnits: number;
+            totalBatchUnits: number;
+        };
+
+        const lineBuckets = new Map<string, LineOeeBucket>();
+        const getOrCreateBucket = (key: string, label: string): LineOeeBucket => {
+            let bucket = lineBuckets.get(key);
+            if (!bucket) {
+                bucket = {
+                    key,
+                    label,
+                    plannedHours: 0,
+                    downtimeMinutes: 0,
+                    targetUnits: 0,
+                    goodUnits: 0,
+                    totalBatchUnits: 0
+                };
+                lineBuckets.set(key, bucket);
+            }
+            return bucket;
+        };
+
+        productionJobOrders.forEach((jo) => {
+            const wcId = extractRelationId(jo.primary_work_center_id, ["work_center_id", "id"]);
+            const bucketKey = wcId ? `wc-${wcId}` : "unassigned";
+            const bucketLabel = wcId ? (wcNameMap.get(wcId) || `Work Center #${wcId}`) : "General / Unassigned Line";
+            const bucket = getOrCreateBucket(bucketKey, bucketLabel);
+            const yData = joYieldMap.get(Number(jo.job_order_id)) || { good: 0, scrap: 0, rejected: 0 };
+
+            bucket.plannedHours += 8;
+            bucket.targetUnits += Number(jo.target_quantity) || 0;
+            bucket.goodUnits += yData.good;
+            bucket.totalBatchUnits += yData.good + yData.scrap + yData.rejected;
+        });
+
+        let unmappedDowntimeMinutes = 0;
+        maintenanceRows.forEach((row) => {
+            let diffMin = 60;
+            if (row.started_at && row.ended_at) {
+                const start = new Date(String(row.started_at)).getTime();
+                const end = new Date(String(row.ended_at)).getTime();
+                diffMin = Math.max(0, (end - start) / 60000);
+            }
+            const assetId = extractRelationId(row.asset_id, ["id", "asset_id"]);
+            const wcId = assetId ? assetToWcId.get(assetId) : undefined;
+            if (wcId && lineBuckets.has(`wc-${wcId}`)) {
+                lineBuckets.get(`wc-${wcId}`)!.downtimeMinutes += diffMin;
+            } else {
+                unmappedDowntimeMinutes += diffMin;
+            }
+        });
+
+        const totalPlannedHours = Math.max(1, productionJobOrders.length * 8);
         const downtimeHours = totalDowntimeMinutes / 60;
-        const availability = Math.max(0, Math.min(1, (totalPlannedHours - downtimeHours) / totalPlannedHours));
-        const performance = plannedTargetUnits > 0
-            ? Math.min(1, Math.max(0, goodProducedUnits / plannedTargetUnits))
-            : 0.85;
-        const quality = totalOutputBatch > 0
-            ? Math.min(1, Math.max(0, goodProducedUnits / totalOutputBatch))
-            : 1.0;
-        const plantOeePct = totalPlannedHours > 0
-            ? Number((availability * performance * quality * 100).toFixed(1))
+
+        // Distribute any unmapped downtime proportionally by planned hours across active line buckets
+        const activeBuckets = Array.from(lineBuckets.values()).filter((b) => b.plannedHours > 0);
+        if (unmappedDowntimeMinutes > 0 && activeBuckets.length > 0) {
+            const sumBucketPlanned = activeBuckets.reduce((acc, b) => acc + b.plannedHours, 0);
+            activeBuckets.forEach((b) => {
+                b.downtimeMinutes += unmappedDowntimeMinutes * (b.plannedHours / sumBucketPlanned);
+            });
+        }
+
+        let availability = 1;
+        let performance = 0.85;
+        let quality = 1.0;
+        let weightedOeeRatio = 0;
+
+        if (activeBuckets.length > 0) {
+            const totalWeight = activeBuckets.reduce((acc, b) => acc + b.plannedHours, 0);
+            let weightedAvailSum = 0;
+            let weightedPerfSum = 0;
+            let weightedQualSum = 0;
+            let weightedOeeSum = 0;
+
+            activeBuckets.forEach((b) => {
+                const lineDowntimeHrs = b.downtimeMinutes / 60;
+                const lineAvail = Math.max(0, Math.min(1, (b.plannedHours - lineDowntimeHrs) / b.plannedHours));
+                const linePerf = b.targetUnits > 0
+                    ? Math.min(1, Math.max(0, b.goodUnits / b.targetUnits))
+                    : 0.85;
+                const lineQual = b.totalBatchUnits > 0
+                    ? Math.min(1, Math.max(0, b.goodUnits / b.totalBatchUnits))
+                    : 1.0;
+                const lineOee = lineAvail * linePerf * lineQual;
+
+                weightedAvailSum += b.plannedHours * lineAvail;
+                weightedPerfSum += b.plannedHours * linePerf;
+                weightedQualSum += b.plannedHours * lineQual;
+                weightedOeeSum += b.plannedHours * lineOee;
+            });
+
+            availability = weightedAvailSum / totalWeight;
+            performance = weightedPerfSum / totalWeight;
+            quality = weightedQualSum / totalWeight;
+            weightedOeeRatio = weightedOeeSum / totalWeight;
+        } else {
+            availability = Math.max(0, Math.min(1, (totalPlannedHours - downtimeHours) / totalPlannedHours));
+            performance = plannedTargetUnits > 0
+                ? Math.min(1, Math.max(0, outputGoodUnits / plannedTargetUnits))
+                : 0.85;
+            quality = productionTotalOutputBatch > 0
+                ? Math.min(1, Math.max(0, outputGoodUnits / productionTotalOutputBatch))
+                : 1.0;
+            weightedOeeRatio = availability * performance * quality;
+        }
+
+        const plantOeePct = productionJobOrders.length > 0
+            ? roundHalfUp(weightedOeeRatio * 100, 1)
             : null;
 
         const oeeComponentRecords: DrilldownRecord[] = [
             {
                 id: "oee-availability",
-                col1: "Availability Factor",
+                col1: "Availability Factor (Weighted)",
                 col2: "Effective Run Time vs Planned Hours",
                 col3: `${totalPlannedHours} planned hrs`,
-                col4: `${(availability * 100).toFixed(1)}% availability`,
+                col4: `${formatPct(availability, 1)}% availability`,
                 status: availability >= 0.9 ? "Optimal" : "Suppressed",
                 notes: `${Math.round(totalDowntimeMinutes)} mins downtime logged`
             },
             {
                 id: "oee-performance",
-                col1: "Performance Factor",
+                col1: "Performance Factor (Weighted)",
                 col2: "Actual Output vs Scheduled Job Targets",
                 col3: `${plannedTargetUnits.toLocaleString()} planned units`,
-                col4: `${(performance * 100).toFixed(1)}% performance`,
+                col4: `${formatPct(performance, 1)}% performance`,
                 status: performance >= 0.85 ? "Optimal" : "Low Volume",
-                notes: `${goodProducedUnits.toLocaleString()} units produced`
+                notes: `${outputGoodUnits.toLocaleString()} units produced`
             },
             {
                 id: "oee-quality",
-                col1: "Quality Factor",
+                col1: "Quality Factor (Weighted)",
                 col2: "Good Passed Yield vs Total Batch Output",
-                col3: `${totalOutputBatch.toLocaleString()} total units`,
-                col4: `${(quality * 100).toFixed(1)}% quality`,
+                col3: `${productionTotalOutputBatch.toLocaleString()} total units`,
+                col4: `${formatPct(quality, 1)}% quality`,
                 status: quality >= 0.98 ? "Optimal" : "Yield Loss",
-                notes: `${scrapUnits + rejectedUnits} scrap/defect units`
+                notes: `${Math.max(0, productionTotalOutputBatch - outputGoodUnits)} scrap/defect units`
             }
         ];
 
@@ -485,10 +689,15 @@ export async function GET(request: Request) {
             });
         });
 
+        // Restrict OTIF strictly to "Dispatched" onwards Sales Orders
+        const dispatchedSalesOrders = salesOrders.filter((so) =>
+            DISPATCHED_ONWARDS_SO_STATUSES.has(String(so.order_status || "").trim())
+        );
+
         let deliveredOrders = 0;
         const otifRecords: DrilldownRecord[] = [];
 
-        salesOrders.forEach((so) => {
+        dispatchedSalesOrders.forEach((so) => {
             const isDeliv = so.isDelivered === true || so.isDelivered === 1 || so.order_status === "Delivered";
             if (isDeliv) deliveredOrders++;
 
@@ -496,15 +705,15 @@ export async function GET(request: Request) {
                 id: String(so.order_id),
                 col1: String(so.order_no || `SO-${so.order_id}`),
                 col2: String(so.customer_code || "Direct Customer"),
-                col3: so.due_date ? String(so.due_date).slice(0, 10) : "N/A",
-                col4: so.delivery_date ? String(so.delivery_date).slice(0, 10) : (isDeliv ? "Delivered" : "Pending"),
-                status: String(so.order_status || (isDeliv ? "Delivered" : "Open"))
+                col3: formatMmDdYyyy(so.due_date),
+                col4: so.delivery_date ? formatMmDdYyyy(so.delivery_date) : (isDeliv ? "Delivered" : "Pending"),
+                status: String(so.order_status || (isDeliv ? "Delivered" : "Dispatched"))
             });
         });
 
-        const otifPct = salesOrders.length > 0
-            ? Number(((deliveredOrders / salesOrders.length) * 100).toFixed(1))
-            : (salesOrders.length === 0 ? null : 0);
+        const otifPct = dispatchedSalesOrders.length > 0
+            ? Number(((deliveredOrders / dispatchedSalesOrders.length) * 100).toFixed(1))
+            : null;
 
         let totalAllocatedMaterial = 0;
         let totalConsumedMaterial = 0;
@@ -520,6 +729,8 @@ export async function GET(request: Request) {
             const pName = String(pObj?.product_name || `Raw Material Item #${m.product_id || m.jo_material_id || "Unassigned"}`);
             const diff = consumed - alloc;
             const diffPct = alloc > 0 ? ((diff / alloc) * 100).toFixed(1) : "0.0";
+            const roundedDiff = Number(diff.toFixed(2));
+            const diffLabel = `${roundedDiff > 0 ? "+" : ""}${roundedDiff.toLocaleString()} (${diff > 0 ? "+" : ""}${diffPct}%)`;
 
             const jId = Number(m.job_order_id);
             const joNo = joNumberMap.get(jId) || `JO #${jId || "Unassigned"}`;
@@ -529,6 +740,7 @@ export async function GET(request: Request) {
                 col2: pName,
                 col3: `${alloc.toLocaleString()} standard`,
                 col4: `${consumed.toLocaleString()} actual`,
+                col5: diffLabel,
                 status: diff <= 0 ? "Favorable" : "Excess",
                 notes: alloc === 0 ? "Unscheduled direct consumption" : `${diff > 0 ? "+" : ""}${diffPct}% variance`
             });
@@ -536,13 +748,14 @@ export async function GET(request: Request) {
 
         // Fallback: If no material staging rows yet, show active job orders with standard recipe status
         if (costRecords.length === 0) {
-            jobOrders.forEach((jo) => {
+            productionJobOrders.forEach((jo) => {
                 costRecords.push({
                     id: `cost-jo-${jo.job_order_id}`,
                     col1: String(jo.job_order_no || `JO-${jo.job_order_id}`),
                     col2: "Standard Production BOM Recipe",
                     col3: `${Number(jo.target_quantity || 0).toLocaleString()} target`,
                     col4: "Standard Allocation",
+                    col5: "0 (0.0%)",
                     status: "Nominal Cost",
                     notes: "No material consumption overages reported"
                 });
@@ -564,31 +777,31 @@ export async function GET(request: Request) {
         });
 
         const dataGaps: string[] = [];
-        if (salesOrders.length === 0) dataGaps.push("No Sales Order delivery records found for selected period.");
+        if (dispatchedSalesOrders.length === 0) dataGaps.push("No dispatched Sales Order delivery records found for selected period.");
         if (maintenanceRows.length === 0) dataGaps.push("No machine maintenance stop episodes logged.");
-        if (jobOrders.length === 0) dataGaps.push("No production job orders found for selected date boundaries.");
+        if (productionJobOrders.length === 0) dataGaps.push("No In-Production onwards job orders found for selected date boundaries.");
 
         // KPI Summary Cards
         const kpiCards: AIExecutiveReportPayload["kpiCards"] = {
             output: {
                 id: "output",
                 title: "Output vs Target",
-                actual: Number(goodProducedUnits.toFixed(0)),
+                actual: Number(outputGoodUnits.toFixed(0)),
                 target: Number(plannedTargetUnits.toFixed(0)),
                 variance: Number(outputVarianceUnits.toFixed(0)),
                 variancePercent: outputVariancePct,
                 unit: "Units",
                 status: (outputVariancePct !== null && outputVariancePct >= 0) ? "good" : (outputVariancePct !== null && outputVariancePct >= -10 ? "warning" : "critical"),
                 freshnessCutoff,
-                targetBasis: "Approved Job Order Quantities",
+                targetBasis: "Approved Job Order Quantities (In Production Onwards)",
                 explanation: {
                     formula: "Good QA-Passed Yield / Planned Target Quantity",
                     numeratorLabel: "QA-Passed Yield Units",
-                    numeratorValue: goodProducedUnits,
+                    numeratorValue: outputGoodUnits,
                     denominatorLabel: "Target Planned Quantity",
                     denominatorValue: plannedTargetUnits,
                     dataSource: "Production Yield & Quality Inspection Logs",
-                    description: "Total finished goods output meeting quality acceptance against planned targets."
+                    description: "Total finished goods output meeting quality acceptance against planned targets (In Production onwards)."
                 }
             },
             plantOee: {
@@ -665,15 +878,15 @@ export async function GET(request: Request) {
                 status: otifPct !== null && otifPct >= 95 ? "good" : (otifPct !== null && otifPct >= 85 ? "warning" : "critical"),
                 freshnessCutoff,
                 targetBasis: "Commercial Service SLA Commitment (95%)",
-                dataCoverageNote: salesOrders.length === 0 ? "No active fulfillment orders" : undefined,
+                dataCoverageNote: dispatchedSalesOrders.length === 0 ? "No dispatched fulfillment orders" : undefined,
                 explanation: {
-                    formula: "Orders Delivered On-Time & In-Full / Total Committed Sales Orders * 100",
+                    formula: "Orders Delivered On-Time & In-Full / Total Dispatched Sales Orders * 100",
                     numeratorLabel: "Fulfilled On-Time Orders",
                     numeratorValue: deliveredOrders,
-                    denominatorLabel: "Total Committed Sales Orders",
-                    denominatorValue: salesOrders.length,
+                    denominatorLabel: "Total Dispatched Sales Orders",
+                    denominatorValue: dispatchedSalesOrders.length,
                     dataSource: "Sales Orders & Dispatch Execution Records",
-                    description: "Customer delivery reliability tracking committed dates vs dispatch delivery."
+                    description: "Customer delivery reliability tracking committed dates vs dispatch delivery (Dispatched onwards)."
                 }
             },
             costVariance: {
@@ -705,23 +918,23 @@ export async function GET(request: Request) {
                 key: "good_output",
                 category: "Production Output",
                 kpi: "Good QA-Passed Output",
-                actual: `${Math.round(goodProducedUnits).toLocaleString()} units`,
+                actual: `${Math.round(outputGoodUnits).toLocaleString()} units`,
                 target: `${roundedPlannedTargetUnits.toLocaleString()} units`,
-                targetBasis: "Sum of Approved Job Order Targets",
+                targetBasis: "Sum of In-Production Onwards Job Order Targets",
                 variance: outputVarianceUnits < 0
                     ? `- ${Math.abs(Math.round(outputVarianceUnits)).toLocaleString()} units below target (${outputVariancePct}%)`
                     : `+ ${Math.round(outputVarianceUnits).toLocaleString()} units above target (${outputVariancePct}%)`,
                 varianceType: outputVarianceUnits >= 0 ? "favorable" : "unfavorable",
                 status: kpiCards.output.status,
-                operationalScope: `${jobOrders.length} Active Job Orders`,
+                operationalScope: `${productionJobOrders.length} Active Production Job Orders`,
                 calculationDetails: {
                     formula: "Sum of QA-Passed Yield / Sum of Planned Target Quantity",
                     numeratorLabel: "QA-Passed Units",
-                    numeratorValue: goodProducedUnits,
+                    numeratorValue: outputGoodUnits,
                     denominatorLabel: "Target Planned Units",
                     denominatorValue: roundedPlannedTargetUnits,
-                    sourceRecordsCount: jobOrders.length,
-                    notes: "Only committed batches with passed QA status are included."
+                    sourceRecordsCount: productionJobOrders.length,
+                    notes: "Only In Production onwards job orders and committed batches with passed QA status are included."
                 },
                 records: outputRecords,
                 recordColumns: { col1: "Job Order No", col2: "Product Name", col3: "Target Qty", col4: "Good Yield" }
@@ -738,9 +951,9 @@ export async function GET(request: Request) {
                     : "N/A",
                 varianceType: plantOeePct !== null && plantOeePct >= 85 ? "favorable" : "unfavorable",
                 status: kpiCards.plantOee.status,
-                operationalScope: `${(availability * 100).toFixed(0)}% Avail x ${(performance * 100).toFixed(0)}% Perf x ${(quality * 100).toFixed(0)}% Qual`,
+                operationalScope: `${formatPct(availability, 1)}% Avail x ${formatPct(performance, 1)}% Perf x ${formatPct(quality, 1)}% Qual`,
                 calculationDetails: {
-                    formula: `Availability (${(availability * 100).toFixed(1)}%) x Performance (${(performance * 100).toFixed(1)}%) x Quality (${(quality * 100).toFixed(1)}%)`,
+                    formula: `Equipment-Weighted: Availability (${formatPct(availability, 1)}%) x Performance (${formatPct(performance, 1)}%) x Quality (${formatPct(quality, 1)}%)`,
                     numeratorLabel: "Effective Operating Hours",
                     numeratorValue: Number((totalPlannedHours - downtimeHours).toFixed(1)),
                     denominatorLabel: "Planned Operating Hours",
@@ -817,15 +1030,15 @@ export async function GET(request: Request) {
                     : "N/A",
                 varianceType: otifPct !== null && otifPct >= 95 ? "favorable" : "unfavorable",
                 status: kpiCards.otif.status,
-                operationalScope: `${salesOrders.length} Committed Sales Orders`,
+                operationalScope: `${dispatchedSalesOrders.length} Dispatched Sales Orders`,
                 calculationDetails: {
-                    formula: "Orders Delivered On/Before Due Date with Full Quantity / Total Committed Orders",
+                    formula: "Orders Delivered On/Before Due Date with Full Quantity / Total Dispatched Orders",
                     numeratorLabel: "Full & On-Time Dispatched Orders",
                     numeratorValue: deliveredOrders,
-                    denominatorLabel: "Total Sales Orders",
-                    denominatorValue: salesOrders.length,
-                    sourceRecordsCount: salesOrders.length,
-                    notes: "Orders pending dispatch or partially delivered are treated as unfulfilled."
+                    denominatorLabel: "Total Dispatched Sales Orders",
+                    denominatorValue: dispatchedSalesOrders.length,
+                    sourceRecordsCount: dispatchedSalesOrders.length,
+                    notes: "Includes Dispatched, En Route, Partially Delivered, and Delivered sales orders."
                 },
                 records: otifRecords,
                 recordColumns: { col1: "Order No", col2: "Customer Code", col3: "Due Date", col4: "Fulfillment Date" }
@@ -849,11 +1062,15 @@ export async function GET(request: Request) {
                     numeratorValue: Number(materialCostVarianceUnits.toFixed(2)),
                     denominatorLabel: "Standard Allocated Quantity",
                     denominatorValue: Number(totalAllocatedMaterial.toFixed(2)),
+                    extraSummaryMetric: {
+                        label: "Total Actual Consumed",
+                        value: Number(totalConsumedMaterial.toFixed(2))
+                    },
                     sourceRecordsCount: jomRows.length,
                     notes: "Reflects direct raw material excess over approved recipe versions."
                 },
                 records: costRecords,
-                recordColumns: { col1: "Job Order No", col2: "Material Product", col3: "BOM Allocated", col4: "Actual Consumed" }
+                recordColumns: { col1: "Job Order No", col2: "Material Product", col3: "BOM Allocated", col4: "Actual Consumed", col5: "Variance" }
             }
         ];
 

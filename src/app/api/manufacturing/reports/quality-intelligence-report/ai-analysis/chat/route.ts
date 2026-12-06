@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorizeQualityIntelligenceReport } from "../../auth";
 import { resolveServerAiTier } from "../../_report-service";
-import { GoogleGenAI } from "@google/genai";
-import { sanitizePayload, redactPiiFromString } from "@/lib/ai/guardrails";
+import { sanitizePayload, runGlobalAiChat, aiJsonError } from "@/lib/ai";
 import type { QualityReportPayload } from "@/modules/manufacturing-management/quality-intelligence-report/types";
 
 export const runtime = "nodejs";
@@ -24,22 +23,14 @@ export async function POST(request: Request) {
         const { messages, reportPayload } = body;
 
         if (!reportPayload || !reportPayload.meta || !reportPayload.kpis) {
-            return NextResponse.json({ error: "Missing report payload." }, { status: 400 });
-        }
-
-        const tierInfo = await resolveServerAiTier(request.signal);
-        if (tierInfo.tierLevel < 3) {
             return NextResponse.json(
-                {
-                    error: "Interactive Quality AI Chatbot is exclusive to Executive Tier (Level 3). Please upgrade module tier in Directus modules to access conversational intelligence.",
-                    code: "EXECUTIVE_TIER_REQUIRED"
-                },
-                { status: 403 }
+                { error: "Please load the quality report data first before asking the AI assistant." },
+                { status: 400 }
             );
         }
 
+        const tierInfo = await resolveServerAiTier(request.signal);
         const configuredModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-        const apiKey = process.env.GEMINI_API_KEY;
 
         const sanitizedReport = sanitizePayload(reportPayload, {
             stripSensitiveKeys: true,
@@ -48,9 +39,6 @@ export async function POST(request: Request) {
         }) as QualityReportPayload;
 
         const kpis = sanitizedReport.kpis;
-        const lastUserMessage =
-            messages[messages.length - 1]?.content || "Summarize quality intelligence.";
-        const sanitizedQuestion = redactPiiFromString(lastUserMessage);
 
         const domainSystemInstruction = `
 You are the Executive AI Copilot for Manufacturing Quality Intelligence, Root-Cause Analysis, and Lot Traceability.
@@ -77,49 +65,28 @@ Current Report Context:
 - Root-Cause Correlations: ${sanitizedReport.rootCauseCorrelations.slice(0, 5).map((r) => `${r.dimensionType} '${r.dimensionLabel}' (${r.defectiveQty} defective units)`).join("; ") || "None"}
 `.trim();
 
-        if (!apiKey) {
-            // Safe deterministic response if API key is not configured
-            return NextResponse.json({
-                reply: `Based on the evaluated period (${sanitizedReport.meta.dateLabel}): Defect Rate is ${
-                    kpis.defectRatePct !== null ? `${kpis.defectRatePct}%` : "undetermined"
-                }, First Pass Yield is ${
-                    kpis.fpyPct !== null ? `${kpis.fpyPct}%` : "undetermined"
-                }, and ${kpis.repeatDefectCount} repeat defect types were identified. The leading defect parameter is '${
-                    sanitizedReport.defectPareto[0]?.defectLabel || "None"
-                }'.`,
-                modelUsed: "Rule-Based Engine (API Key Unset)"
-            });
-        }
+        const buildOfflineAnswer = () =>
+            `Based on the evaluated period (${sanitizedReport.meta.dateLabel}): Defect Rate is ${
+                kpis.defectRatePct !== null ? `${kpis.defectRatePct}%` : "undetermined"
+            }, First Pass Yield is ${
+                kpis.fpyPct !== null ? `${kpis.fpyPct}%` : "undetermined"
+            }, and ${kpis.repeatDefectCount} repeat defect types were identified. The leading defect parameter is '${
+                sanitizedReport.defectPareto[0]?.defectLabel || "None"
+            }'.`;
 
-        const ai = new GoogleGenAI({ apiKey });
-
-        const historyContents = messages.slice(0, -1).map((m) => ({
-            role: m.role === "assistant" ? "model" : "user",
-            parts: [{ text: redactPiiFromString(m.content) }]
-        }));
-
-        const chat = ai.chats.create({
+        return await runGlobalAiChat({
+            moduleName: "quality-intelligence-report",
+            systemInstruction: domainSystemInstruction,
+            messages,
+            tierInfo,
             model: configuredModel,
-            config: {
-                systemInstruction: domainSystemInstruction,
-                temperature: 0.2
-            },
-            history: historyContents
-        });
-
-        const result = await chat.sendMessage({
-            message: sanitizedQuestion
-        });
-
-        const reply = result.text || "I was unable to synthesize a quality response.";
-
-        return NextResponse.json({
-            reply,
-            modelUsed: configuredModel
+            defaultQuestion: "Summarize quality intelligence.",
+            offlineFallback: buildOfflineAnswer
         });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to execute Quality AI chat.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "quality-intelligence-report",
+            context: "ai"
+        });
     }
 }

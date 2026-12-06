@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { Batch, BatchStatus, BatchQaStatus } from "@/modules/manufacturing-management/lot-management/types";
 import { movementQuantities } from "../_movement-quantity";
 import { unreflectedMovementDelta, type BatchBalanceMovement } from "../_batch-reconciliation";
@@ -599,8 +600,8 @@ export async function GET(request: Request) {
                     sourceType: "INVENTORY_MOVEMENT",
                     sourceReference: mv.referenceNo,
                     remarks: mv.remarks || "",
-                    createdAt: mv.postedAt || new Date().toISOString(),
-                    updatedAt: mv.postedAt || new Date().toISOString(),
+                    createdAt: mv.postedAt || nowUtcSql(),
+                    updatedAt: mv.postedAt || nowUtcSql(),
                     createdBy: "System",
                     updatedBy: "System"
                 });
@@ -672,8 +673,8 @@ export async function GET(request: Request) {
                     sourceType: "INVENTORY_MOVEMENT",
                     sourceReference: mv.referenceNo,
                     remarks: mv.remarks || "",
-                    createdAt: mv.postedAt || new Date().toISOString(),
-                    updatedAt: mv.postedAt || new Date().toISOString(),
+                    createdAt: mv.postedAt || nowUtcSql(),
+                    updatedAt: mv.postedAt || nowUtcSql(),
                     createdBy: "System",
                     updatedBy: "System"
                 });

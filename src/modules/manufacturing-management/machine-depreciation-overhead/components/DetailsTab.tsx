@@ -4,6 +4,7 @@ import React, { useState, useMemo } from "react";
 import { Search, ChevronLeft, ChevronRight, AlertCircle, RefreshCw, FileText, Download } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import type { DetailRow } from "../types";
 import { pesoFmt, numFmt } from "./OverviewTab";
 
@@ -40,6 +41,7 @@ export function DetailsTab({
   onPageSizeChange,
   onRefetch,
 }: Props) {
+  const { formatDateTime } = useTimeZone();
   const [search, setSearch] = useState("");
 
   const rows = useMemo(() => data?.rows ?? [], [data?.rows]);
@@ -70,16 +72,8 @@ export function DetailsTab({
   const isEmpty = !loading && !error && rows.length === 0;
 
   function fmt(date: string | null) {
-    if (!date) return "—";
-    try {
-      return new Date(date).toLocaleDateString("en-PH", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-    } catch {
-      return date;
-    }
+    if (!date) return "-";
+    return formatDateTime(date);
   }
 
   // Excel Export utility with explicit auto-fit column widths

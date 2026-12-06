@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ReceivingCommitResult, ReceivingMovementRoute, ReceivingPreview, ShipmentLineItem } from "../types";
 import { downloadPurchaseOrderPrintable } from "@/modules/manufacturing-management/procurement-and-inbound/incoming-shipments/services/purchase-order-print-api";
+import QaReceivingAttachments from "./QaReceivingAttachments";
 
 interface MovementPayloadModalProps {
     open: boolean;
@@ -484,6 +485,13 @@ export default function MovementPayloadModal({
                             </div>
                         )}
                     </section>
+
+                    <QaReceivingAttachments
+                        purchaseOrderId={preview!.shipmentId}
+                        receivingHeaderId={receivingHeaderId ?? null}
+                        readOnly
+                        className="mx-0 mt-0"
+                    />
                     </>
                     )}
                 </div>

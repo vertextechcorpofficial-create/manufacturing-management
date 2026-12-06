@@ -1,3 +1,4 @@
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
 import {
     AssetDepreciationRecord,
     AmortizationScheduleRow,
@@ -565,16 +566,15 @@ export function formatPercent(val: number | null | undefined): string {
     return `${val.toFixed(2)}%`;
 }
 
-export function formatDateString(dateVal: string | null | undefined): string {
-    if (!dateVal) return "—";
+export function formatDateString(dateVal: string | null | undefined, timeZone?: string | null): string {
+    if (!dateVal) return "-";
+    if (timeZone) {
+        const formatted = formatInZone(dateVal, timeZone);
+        return formatted === "-" ? "-" : formatted.split(" ")[0] || formatted;
+    }
     try {
         const d = parseDateSafe(dateVal);
-        return d.toLocaleDateString("en-US", {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-            timeZone: "UTC"
-        });
+        return nowUtcSql(d).slice(0, 10);
     } catch {
         return String(dateVal);
     }

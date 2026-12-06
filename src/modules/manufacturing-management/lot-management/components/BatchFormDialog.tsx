@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/select";
 import { SearchableLotSelect } from "./SearchableLotSelect";
 import { SearchableProductSelect } from "./SearchableProductSelect";
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 
 interface BatchFormDialogProps {
     isOpen: boolean;
@@ -63,12 +65,14 @@ export default function BatchFormDialog({
     products = [],
     saving
 }: BatchFormDialogProps) {
+    const { timeZone } = useTimeZone();
     const selectedLot = lots.find((l) => l.lotId === Number(formData.lotId));
     const selectedUom = uoms.find((u) => u.unitId === Number(formData.uomId)) ||
         (selectedLot ? { unitId: selectedLot.uomId, unitName: selectedLot.uomName, unitShortcut: selectedLot.uomShortcut } : null);
 
     const handleAutoGenerateBatchNo = () => {
-        const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+        const formatted = formatInZone(new Date(), timeZone);
+        const todayStr = (formatted !== "-" ? formatted.slice(0, 10) : nowUtcSql().slice(0, 10)).replace(/-/g, "");
         const randomNum = Math.floor(100 + Math.random() * 900);
         onFormChange("batchNumber", `BAT-${todayStr}-${randomNum}`);
     };

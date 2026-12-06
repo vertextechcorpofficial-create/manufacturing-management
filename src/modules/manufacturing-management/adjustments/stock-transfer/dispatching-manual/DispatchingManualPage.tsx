@@ -9,6 +9,8 @@ import { OrderGroupItem, ProductRow, ScannedItem, CurrentUser } from '../types/s
 import { cn } from '@/lib/utils';
 import { StockTransferPrintPreview } from '../shared/components/StockTransferPrintPreview';
 import { getAssetUrl } from '@/lib/assets';
+import { formatPhDateTime } from '../utils/date-utils';
+import { useTimeZone } from '@/providers/TimeZoneProvider';
 import { toast } from 'sonner';
 import { resolveBranchSalesman, getLotAndBatchDisplayLines } from '../services/stock-transfer.helpers';
 import { StockAllocationModal } from '../shared/components/StockAllocationModal';
@@ -40,6 +42,7 @@ import { Button } from '@/components/ui/button';
 
 export default function StockTransferDispatchManualView(props: { currentUser?: CurrentUser }) {
   void props;
+  const { timeZone } = useTimeZone();
   const {
     branches,
     orderGroups,
@@ -191,7 +194,7 @@ export default function StockTransferDispatchManualView(props: { currentUser?: C
                   </div>
                   <div>
                     <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Requested On</p>
-                    <p className="font-medium text-sm">{new Date(selectedGroup.dateRequested).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' })}</p>
+                    <p className="font-medium text-sm">{formatPhDateTime(selectedGroup.dateRequested, { formatType: 'dateOnly', timeZone })}</p>
                   </div>
                 </div>
               </div>
@@ -457,7 +460,7 @@ export default function StockTransferDispatchManualView(props: { currentUser?: C
           status={selectedGroup.status}
           sourceBranchLabel={getBranchName(selectedGroup.sourceBranch)}
           targetBranchLabel={getBranchName(selectedGroup.targetBranch)}
-          leadDate={selectedGroup.dateRequested ? new Date(selectedGroup.dateRequested).toLocaleDateString('en-PH') : '—'}
+          leadDate={selectedGroup.dateRequested ? formatPhDateTime(selectedGroup.dateRequested, { formatType: 'dateOnly', timeZone }) : '-'}
           salesmanName={resolveBranchSalesman(selectedGroup.targetBranch, branches)}
           scannedItems={selectedGroup.items.map((i: OrderGroupItem) => {
             const product = typeof i.product_id === 'object' && i.product_id !== null ? (i.product_id as ProductRow) : null;

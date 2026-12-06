@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { nowUtcSql } from "@/lib/datetime";
 import { saveAs } from "file-saver";
 import {
     BatchExpirationApiResponse,
@@ -102,7 +103,7 @@ export function exportBatchExpirationsToExcel(items: BatchExpirationItem[]): voi
 
     const metaRows = [
         ["BATCH EXPIRATION & SHELF-LIFE AUDIT REPORT"],
-        [`Generated On: ${new Date().toLocaleDateString("en-PH", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}`],
+        [`Generated On: ${nowUtcSql()}`],
         [`Total Batches Monitored: ${items.length}`],
         [`Total Inventory Value Exposure: PHP ${totalExposure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
         [], // blank separator row before table headers
@@ -117,7 +118,7 @@ export function exportBatchExpirationsToExcel(items: BatchExpirationItem[]): voi
 
     XLSX.utils.book_append_sheet(wb, ws, "Batches Expiration");
 
-    const dateSuffix = new Date().toISOString().split("T")[0];
+    const dateSuffix = nowUtcSql().slice(0, 10);
     const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
     const blob = new Blob([wbout], {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

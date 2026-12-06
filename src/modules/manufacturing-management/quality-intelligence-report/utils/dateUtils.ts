@@ -1,39 +1,30 @@
-/**
- * Returns date boundary strings (YYYY-MM-DD) for the current month in Asia/Manila (+08:00) timezone.
- */
-export function getThisMonthDates() {
-    const now = new Date();
-    // Offset by +8 hours for Manila timezone
-    const manilaTime = new Date(now.getTime() + 8 * 3600 * 1000);
-    const y = manilaTime.getUTCFullYear();
-    const m = manilaTime.getUTCMonth();
+import { formatInZone, nowUtcSql } from "@/lib/datetime";
 
-    const start = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-    const end = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10);
+/**
+ * Returns date boundary strings (YYYY-MM-DD) for the current month in the configured timezone
+ * (falling back to UTC only before timezone is loaded for initial filter state).
+ */
+export function getThisMonthDates(timeZone?: string | null) {
+    const formattedToday = formatInZone(new Date(), timeZone);
+    const todayStr = formattedToday !== "-" ? formattedToday.slice(0, 10) : nowUtcSql().slice(0, 10);
+    const [y, mOneBased] = todayStr.split("-").map(Number);
+    const m = mOneBased - 1;
+
+    const start = nowUtcSql(new Date(Date.UTC(y, m, 1))).slice(0, 10);
+    const end = nowUtcSql(new Date(Date.UTC(y, m + 1, 0))).slice(0, 10);
 
     return { start, end };
 }
 
-export function formatDisplayDate(dateStr: string | null | undefined): string {
+export function formatDisplayDate(dateStr: string | null | undefined, timeZone?: string | null): string {
     if (!dateStr) return "-";
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric"
-    });
+    const trimmed = dateStr.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const formatted = formatInZone(trimmed, timeZone);
+    return formatted === "-" ? "-" : formatted.slice(0, 10);
 }
 
-export function formatDisplayDateTime(dateStr: string | null | undefined): string {
+export function formatDisplayDateTime(dateStr: string | null | undefined, timeZone?: string | null): string {
     if (!dateStr) return "-";
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+    return formatInZone(dateStr, timeZone);
 }

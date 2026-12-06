@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 import { SalesmanDraft, User, Division, Branch, Operation, PriceType } from "@/modules/manufacturing-management/sales-management/salesman-approval/types";
 
 const DIRECTUS_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -40,43 +41,7 @@ async function fetchAll<T>(collection: string, filter?: string): Promise<T[]> {
 }
 
 async function getCurrentTimeInTimeZone() {
-    try {
-        const search = new URLSearchParams();
-        search.set("filter[setting_key][_eq]", "time_zone");
-        const url = `${DIRECTUS_URL}/items/general_setting?${search.toString()}`;
-        
-        const res = await fetch(url, {
-            headers: { Authorization: `Bearer ${DIRECTUS_TOKEN}` },
-            cache: "no-store",
-        });
-        
-        if (!res.ok) throw new Error("Failed to fetch timezone setting");
-        
-        const json = await res.json();
-        const timeZone = json.data?.[0]?.setting_value || "Asia/Manila";
-        
-        const now = new Date();
-        const formatter = new Intl.DateTimeFormat("sv-SE", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hour12: false,
-        });
-        
-        const parts = formatter.formatToParts(now);
-        const map: Record<string, string> = {};
-        parts.forEach(p => map[p.type] = p.value);
-        
-        return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
-    } catch (e) {
-        console.error("Error fetching timezone:", e);
-        const now = new Date();
-        return now.toLocaleString("sv-SE", { timeZone: "Asia/Manila" }).replace("T", " ");
-    }
+    return nowUtcSql();
 }
 
 async function findSalesmanConflict(params: {

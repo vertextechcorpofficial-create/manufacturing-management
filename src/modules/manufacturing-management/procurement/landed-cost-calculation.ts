@@ -36,6 +36,8 @@ export interface LandedCostCalculationResult {
     totalLandedFee: number;
     roundingVariance: number;
     roundingRecipientKey: number | null;
+    /** Allocated fee that could not be capitalized because unit costs are rounded. */
+    unallocatedFee: number;
 }
 
 const EPSILON = 0.0000001;
@@ -86,7 +88,8 @@ export function calculateLandedCost(
             fgFeePool: 0,
             totalLandedFee: roundMoney(finiteNonNegative(totalLandedFee)),
             roundingVariance: 0,
-            roundingRecipientKey: null
+            roundingRecipientKey: null,
+            unallocatedFee: 0
         };
     }
 
@@ -250,6 +253,17 @@ export function calculateLandedCost(
         line.finalLandedUnitCost = addMoney(line.baseUnitCostPhp, line.addedUnitCost);
     }
 
+    const totalAllocatedFee = results.reduce((sum, line) => addMoney(sum, line.allocatedExpense), 0);
+    const capitalizedFee = results.reduce(
+        (sum, line) => addMoney(sum, multiplyMoney(line.addedUnitCost, line.quantity)),
+        0
+    );
+    const unallocatedFee = Number(
+        DecimalValue.from(totalAllocatedFee)
+            .subtract(capitalizedFee)
+            .toFixed(PROCUREMENT_MONEY_DECIMAL_SCALE)
+    );
+
     return {
         lines: results,
         totalShipmentValue: roundMoney(totalShipmentValue),
@@ -261,6 +275,7 @@ export function calculateLandedCost(
         fgFeePool: roundMoney(fgFeePool),
         totalLandedFee: roundMoney(normalizedFee),
         roundingVariance,
-        roundingRecipientKey
+        roundingRecipientKey,
+        unallocatedFee
     };
 }

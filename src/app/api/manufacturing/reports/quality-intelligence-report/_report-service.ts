@@ -1,4 +1,5 @@
-import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, getGeneralSetting, headers } from "@/app/api/manufacturing/directus-api";
+import { formatInZone, isValidTimeZone, nowUtcSql, parseUtc } from "@/lib/datetime";
 import {
     JOB_ORDER_STATUS,
     displayJobOrderStatus,
@@ -16,7 +17,8 @@ import type {
     QualityLotTraceRow,
     QualityReportPayload,
     QualityRootCauseRow,
-    QualityTrendPoint
+    QualityTrendPoint,
+    QualityUnitMode
 } from "@/modules/manufacturing-management/quality-intelligence-report/types";
 
 type DirectusRecord = Record<string, unknown>;
@@ -53,6 +55,216 @@ function safeNumberOrNull(val: unknown): number | null {
     return Number.isFinite(n) ? n : null;
 }
 
+function relationId(val: unknown, keys: string[] = ["id"]): number | null {
+    if (val === null || val === undefined || val === "") return null;
+    if (isRecord(val)) {
+        for (const k of keys) {
+            const candidate = Number(val[k]);
+            if (Number.isInteger(candidate) && candidate > 0) return candidate;
+        }
+        return null;
+    }
+    const n = Number(val);
+    return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+const FINISHED_GOODS_PRODUCT_TYPE_ID = 388;
+
+function parsePositiveMultiplier(val: unknown): number {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function isReworkJobOrder(jo: DirectusRecord): boolean {
+    const parentJoId = relationId(jo.parent_job_order_id, ["job_order_id", "id"]);
+    if (parentJoId !== null) return true;
+    const joNo = String(jo.job_order_no || "").trim();
+    return /^JO-RWK-/i.test(joNo);
+}
+
+function normalizeManilaDateKey(value: unknown, fallbackDate: string): string {
+    if (value === null || value === undefined || value === "") return fallbackDate;
+    const raw = String(value).trim();
+    const dateOnlyMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (dateOnlyMatch && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)) {
+        return dateOnlyMatch[1];
+    }
+    const parsed = parseUtc(raw);
+    if (!parsed) {
+        return dateOnlyMatch ? dateOnlyMatch[1] : fallbackDate;
+    }
+    const formatted = nowUtcSql(parsed).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(formatted) ? formatted : fallbackDate;
+}
+
+interface ProductFamilyEntry {
+    productId: number;
+    parentId: number;
+    isChild: boolean;
+    parentName: string;
+    parentCode: string;
+    productTypeId: number | null;
+    isFinishedGood: boolean;
+    unitId: number | null;
+    unitLabel: string;
+    baseUnitLabel: string;
+    highestUnitLabel: string;
+    lowestUnitLabel: string;
+    multiplier: number;
+    sourceUnitLabel: string | null;
+    isActive: boolean;
+}
+
+interface ProductFamilyRegistry {
+    byProductId: Map<number, ProductFamilyEntry>;
+    familyMemberIdsByParentId: Map<number, number[]>;
+    parentProducts: ProductFamilyEntry[];
+}
+
+function buildProductFamilyRegistry(
+    productRows: DirectusRecord[],
+    unitRows: DirectusRecord[],
+    unitMode: QualityUnitMode = "highest"
+): ProductFamilyRegistry {
+    const unitMap = new Map<number, string>();
+    for (const u of unitRows) {
+        const id = relationId(u.unit_id, ["unit_id", "id"]);
+        if (id !== null) {
+            unitMap.set(id, String(u.unit_shortcut || u.unit_name || "PCS").trim());
+        }
+    }
+
+    const parentRawById = new Map<
+        number,
+        { name: string; code: string; productTypeId: number | null }
+    >();
+    const highestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const highestAnyUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestActiveUomByFamily = new Map<number, { count: number; label: string }>();
+    const lowestAnyUomByFamily = new Map<number, { count: number; label: string }>();
+
+    // Pass 1: Parent/root products define authoritative name, code, and product type;
+    // simultaneously identify the highest and lowest UOM (by unit_of_measurement_count) per family.
+    for (const p of productRows) {
+        const pid = relationId(p.product_id, ["product_id", "id"]);
+        if (pid === null) continue;
+        const parentId = relationId(p.parent_id, ["product_id", "id"]);
+        const isChild = parentId !== null && parentId !== pid;
+        const familyId = isChild ? parentId : pid;
+
+        const unitId = relationId(p.unit_of_measurement, ["unit_id", "id"]);
+        const unitLabel = (unitId !== null ? unitMap.get(unitId) : null) || "PCS";
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const isActive =
+            p.isActive === undefined || p.isActive === null ? true : parseBitBoolean(p.isActive);
+
+        const curAnyHigh = highestAnyUomByFamily.get(familyId);
+        if (!curAnyHigh || piecesPerUnit > curAnyHigh.count) {
+            highestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+        }
+        const curAnyLow = lowestAnyUomByFamily.get(familyId);
+        if (!curAnyLow || piecesPerUnit < curAnyLow.count) {
+            lowestAnyUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+        }
+        if (isActive) {
+            const curActiveHigh = highestActiveUomByFamily.get(familyId);
+            if (!curActiveHigh || piecesPerUnit > curActiveHigh.count) {
+                highestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+            const curActiveLow = lowestActiveUomByFamily.get(familyId);
+            if (!curActiveLow || piecesPerUnit < curActiveLow.count) {
+                lowestActiveUomByFamily.set(familyId, { count: piecesPerUnit, label: unitLabel });
+            }
+        }
+
+        if (!isChild) {
+            parentRawById.set(pid, {
+                name: String(p.product_name || `Product #${pid}`).trim(),
+                code: String(p.product_code || "").trim(),
+                productTypeId: relationId(p.product_type, ["id", "product_type"])
+            });
+        }
+    }
+
+    const byProductId = new Map<number, ProductFamilyEntry>();
+    const familyMemberIdsByParentId = new Map<number, number[]>();
+    const parentProducts: ProductFamilyEntry[] = [];
+
+    // Pass 2: Map both parent and child products with conversion factor to selected family target UOM
+    for (const p of productRows) {
+        const pid = relationId(p.product_id, ["product_id", "id"]);
+        if (pid === null) continue;
+
+        const rawParentId = relationId(p.parent_id, ["product_id", "id"]);
+        const isChild = rawParentId !== null && rawParentId !== pid;
+        const familyId = isChild ? rawParentId : pid;
+
+        const unitId = relationId(p.unit_of_measurement, ["unit_id", "id"]);
+        const unitLabel = (unitId !== null ? unitMap.get(unitId) : null) || "PCS";
+        const piecesPerUnit = parsePositiveMultiplier(p.unit_of_measurement_count);
+        const familyHighest =
+            highestActiveUomByFamily.get(familyId) ||
+            highestAnyUomByFamily.get(familyId) || { count: piecesPerUnit, label: unitLabel };
+        const familyLowest =
+            lowestActiveUomByFamily.get(familyId) ||
+            lowestAnyUomByFamily.get(familyId) || { count: piecesPerUnit, label: unitLabel };
+        const familyTarget = unitMode === "lowest" ? familyLowest : familyHighest;
+        const multiplier = piecesPerUnit / familyTarget.count;
+
+        const parentMeta = parentRawById.get(familyId);
+        const parentName = parentMeta?.name || String(p.product_name || `Product #${pid}`).trim();
+        const parentCode = parentMeta?.code || String(p.product_code || "").trim();
+        const ownProductTypeId = relationId(p.product_type, ["id", "product_type"]);
+        const productTypeId = parentMeta?.productTypeId ?? ownProductTypeId;
+        const isFinishedGood = productTypeId === FINISHED_GOODS_PRODUCT_TYPE_ID;
+        const baseUnitLabel = familyTarget.label || unitLabel;
+
+        const hasConversion = Math.abs(multiplier - 1) > 1e-6 && unitLabel !== baseUnitLabel;
+        const sourceUnitLabel = hasConversion
+            ? multiplier < 1
+                ? `${unitLabel} (${Number((1 / multiplier).toFixed(2))} ${unitLabel}=1 ${baseUnitLabel})`
+                : `${unitLabel} (1=${Number(multiplier.toFixed(2))} ${baseUnitLabel})`
+            : null;
+
+        const isActive =
+            p.isActive === undefined || p.isActive === null ? true : parseBitBoolean(p.isActive);
+
+        const entry: ProductFamilyEntry = {
+            productId: pid,
+            parentId: familyId,
+            isChild,
+            parentName,
+            parentCode,
+            productTypeId,
+            isFinishedGood,
+            unitId,
+            unitLabel,
+            baseUnitLabel,
+            highestUnitLabel: familyHighest.label || unitLabel,
+            lowestUnitLabel: familyLowest.label || unitLabel,
+            multiplier,
+            sourceUnitLabel,
+            isActive
+        };
+
+        byProductId.set(pid, entry);
+
+        const members = familyMemberIdsByParentId.get(familyId) || [];
+        members.push(pid);
+        familyMemberIdsByParentId.set(familyId, members);
+
+        if (!isChild) {
+            parentProducts.push(entry);
+        }
+    }
+
+    return {
+        byProductId,
+        familyMemberIdsByParentId,
+        parentProducts
+    };
+}
+
 function parseBitBoolean(val: unknown): boolean {
     if (val === true || val === 1 || val === "1" || val === "true") return true;
     if (val === false || val === 0 || val === "0" || val === "false" || val === null || val === undefined) return false;
@@ -81,18 +293,7 @@ function parseBitBoolean(val: unknown): boolean {
 }
 
 function manilaTimestamp(date: Date): string {
-    const parts = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Manila",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23"
-    }).formatToParts(date);
-    const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-    return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}:${pick("second")}`;
+    return nowUtcSql(date);
 }
 
 /**
@@ -100,6 +301,47 @@ function manilaTimestamp(date: Date): string {
  * value, so they must not be shifted by whatever clock the server runs on. Values that do
  * carry an offset are converted to Manila time.
  */
+function zonedWallClockToUtcSql(
+    ymd: string,
+    hms: string,
+    timeZone: string | null | undefined
+): string {
+    if (!timeZone || !isValidTimeZone(timeZone)) return `${ymd} ${hms}`;
+    const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+    const tm = /^(\d{2}):(\d{2}):(\d{2})$/.exec(hms.trim());
+    if (!dm || !tm) return `${ymd} ${hms}`;
+    const targetAsUtc = Date.UTC(
+        Number(dm[1]),
+        Number(dm[2]) - 1,
+        Number(dm[3]),
+        Number(tm[1]),
+        Number(tm[2]),
+        Number(tm[3])
+    );
+    const toOffsetMs = (utcMs: number): number | null => {
+        const zonedStr = formatInZone(new Date(utcMs), timeZone);
+        const zm = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(zonedStr);
+        if (!zm) return null;
+        const zonedAsUtc = Date.UTC(
+            Number(zm[1]),
+            Number(zm[2]) - 1,
+            Number(zm[3]),
+            Number(zm[4]),
+            Number(zm[5]),
+            Number(zm[6])
+        );
+        return zonedAsUtc - utcMs;
+    };
+    const offset1 = toOffsetMs(targetAsUtc);
+    if (offset1 === null) return `${ymd} ${hms}`;
+    let candidateMs = targetAsUtc - offset1;
+    const offset2 = toOffsetMs(candidateMs);
+    if (offset2 !== null && offset2 !== offset1) {
+        candidateMs = targetAsUtc - offset2;
+    }
+    return nowUtcSql(new Date(candidateMs)) || `${ymd} ${hms}`;
+}
+
 function manilaTimestampOrDash(value: unknown): string {
     if (value === null || value === undefined || value === "") return "-";
     const raw = String(value).trim();
@@ -107,8 +349,8 @@ function manilaTimestampOrDash(value: unknown): string {
     if (wallClock) {
         return `${wallClock[1]}-${wallClock[2]}-${wallClock[3]} ${wallClock[4]}:${wallClock[5]}:${wallClock[6]}`;
     }
-    const date = new Date(raw);
-    return Number.isNaN(date.getTime()) ? "-" : manilaTimestamp(date);
+    const date = parseUtc(raw);
+    return !date ? "-" : manilaTimestamp(date);
 }
 
 interface LotFieldObject {
@@ -246,10 +488,15 @@ export async function fetchQualityFilterCatalog(
         throw new Error("Directus API URL is not configured.");
     }
 
-    const [productRows, wcRows] = await Promise.all([
+    const [productRows, unitRows, wcRows] = await Promise.all([
         fetchDirectusRows(
-            `${directusBase}/items/products?fields=product_id,product_name,product_code&filter[isActive][_eq]=1&limit=-1`,
+            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,product_type,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
             "products",
+            signal
+        ),
+        fetchDirectusRows(
+            `${directusBase}/items/units?fields=unit_id,unit_shortcut,unit_name&limit=-1`,
+            "units",
             signal
         ),
         fetchDirectusRows(
@@ -259,12 +506,22 @@ export async function fetchQualityFilterCatalog(
         )
     ]);
 
+    const registry = buildProductFamilyRegistry(productRows, unitRows, "highest");
+    const parentProductOptions = registry.parentProducts
+        .filter((parent) => parent.isActive && parent.isFinishedGood)
+        .sort((a, b) => a.parentName.localeCompare(b.parentName))
+        .map((parent) => ({
+            id: parent.parentId,
+            code: parent.parentCode,
+            name: `${parent.parentName} (${parent.highestUnitLabel})`,
+            rawName: parent.parentName,
+            baseUnitLabel: parent.highestUnitLabel,
+            highestUnitLabel: parent.highestUnitLabel,
+            lowestUnitLabel: parent.lowestUnitLabel
+        }));
+
     return {
-        products: productRows.map((p: DirectusRecord) => ({
-            id: Number(p.product_id),
-            code: String(p.product_code || ""),
-            name: String(p.product_name || "Unnamed Product")
-        })),
+        products: parentProductOptions,
         workCenters: wcRows.map((wc: DirectusRecord) => ({
             id: Number(wc.work_center_id),
             name: String(wc.work_center_name || "Unnamed Work Center")
@@ -289,22 +546,54 @@ export async function buildQualityIntelligenceReport(params: {
         throw new Error("Directus API URL is not configured.");
     }
 
-    // 1. Build filter for Job Orders
-    const joFilter: Record<string, unknown> = {};
+    // Load product family hierarchy and units first so parent product filters expand to all child UOM variants
+    const [allProductRows, unitRows, configuredTimeZone] = await Promise.all([
+        fetchDirectusRows(
+            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,product_type,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
+            "products",
+            signal
+        ),
+        fetchDirectusRows(
+            `${directusBase}/items/units?fields=unit_id,unit_shortcut,unit_name&limit=-1`,
+            "units",
+            signal
+        ),
+        getGeneralSetting("time_zone").catch(() => null)
+    ]);
 
-    if (filters.dateFrom && filters.dateTo) {
-        joFilter._or = [
-            { start_date: { _between: [filters.dateFrom, filters.dateTo] } },
-            { created_at: { _between: [`${filters.dateFrom} 00:00:00`, `${filters.dateTo} 23:59:59`] } }
-        ];
+    const unitMode: QualityUnitMode = filters.unitMode === "lowest" ? "lowest" : "highest";
+    const productRegistry = buildProductFamilyRegistry(allProductRows, unitRows, unitMode);
+
+    // 1. Build filter for Job Orders using _and so date and work-center _or clauses never overwrite each other
+    const andClauses: Record<string, unknown>[] = [];
+    const dateFromUtc = filters.dateFrom
+        ? zonedWallClockToUtcSql(filters.dateFrom, "00:00:00", configuredTimeZone)
+        : null;
+    const dateToUtc = filters.dateTo
+        ? zonedWallClockToUtcSql(filters.dateTo, "23:59:59", configuredTimeZone)
+        : null;
+
+    if (filters.dateFrom && filters.dateTo && dateFromUtc && dateToUtc) {
+        andClauses.push({
+            _or: [
+                { start_date: { _between: [filters.dateFrom, filters.dateTo] } },
+                { created_at: { _between: [dateFromUtc, dateToUtc] } }
+            ]
+        });
     } else if (filters.dateFrom) {
-        joFilter.start_date = { _gte: filters.dateFrom };
+        andClauses.push({ start_date: { _gte: filters.dateFrom } });
     } else if (filters.dateTo) {
-        joFilter.start_date = { _lte: filters.dateTo };
+        andClauses.push({ start_date: { _lte: filters.dateTo } });
     }
 
     if (filters.productId && filters.productId !== "all") {
-        joFilter.product_id = { _eq: Number(filters.productId) };
+        const selectedProdId = Number(filters.productId);
+        if (Number.isInteger(selectedProdId) && selectedProdId > 0) {
+            const entry = productRegistry.byProductId.get(selectedProdId);
+            const parentId = entry ? entry.parentId : selectedProdId;
+            const familyIds = productRegistry.familyMemberIdsByParentId.get(parentId) || [selectedProdId];
+            andClauses.push({ product_id: { _in: familyIds } });
+        }
     }
 
     if (filters.workCenterId && filters.workCenterId !== "all") {
@@ -319,36 +608,66 @@ export async function buildQualityIntelligenceReport(params: {
             .filter((id) => Number.isInteger(id) && id > 0);
 
         if (matchingJoIds.length > 0) {
-            joFilter._or = [
-                { job_order_id: { _in: matchingJoIds } },
-                { primary_work_center_id: { _eq: Number(filters.workCenterId) } }
-            ];
+            andClauses.push({
+                _or: [
+                    { job_order_id: { _in: matchingJoIds } },
+                    { primary_work_center_id: { _eq: Number(filters.workCenterId) } }
+                ]
+            });
         } else {
-            joFilter.primary_work_center_id = { _eq: Number(filters.workCenterId) };
+            andClauses.push({ primary_work_center_id: { _eq: Number(filters.workCenterId) } });
         }
     }
 
     if (filters.status && filters.status !== "all") {
         const canonical = normalizeJobOrderStatus(filters.status);
         const variants = canonical ? STORED_STATUS_VARIANTS[canonical] : [String(filters.status)];
-        joFilter.status = { _in: variants };
+        andClauses.push({ status: { _in: variants } });
     }
+
+    const joFilter: Record<string, unknown> =
+        andClauses.length === 0
+            ? {}
+            : andClauses.length === 1
+            ? andClauses[0]
+            : { _and: andClauses };
 
     const joQuery = new URLSearchParams({
         filter: JSON.stringify(joFilter),
-        fields: "job_order_id,job_order_no,product_id.product_id,product_id.product_name,product_id.product_code,status,target_quantity,actual_quantity_produced,completed_quantity,rejected_quantity,start_date,end_date,primary_work_center_id.work_center_id,primary_work_center_id.work_center_name",
+        fields: "job_order_id,job_order_no,parent_job_order_id,product_id.product_id,product_id.product_name,product_id.product_code,status,target_quantity,actual_quantity_produced,completed_quantity,rejected_quantity,start_date,end_date,primary_work_center_id.work_center_id,primary_work_center_id.work_center_name",
         sort: "-created_at",
         limit: "500"
     });
 
-    const rawJobOrders = await fetchDirectusRows(
+    const fetchedJobOrders = await fetchDirectusRows(
         `${directusBase}/items/manufacturing_job_orders?${joQuery.toString()}`,
         "manufacturing_job_orders",
         signal
     );
+    // Restrict strictly to Finished Goods (product_type = 388)
+    const rawJobOrders = fetchedJobOrders.filter((jo) => {
+        const pid = relationId(jo.product_id, ["product_id", "id"]);
+        return pid !== null && productRegistry.byProductId.get(pid)?.isFinishedGood === true;
+    });
     const jobOrderIds = rawJobOrders
         .map((j) => Number(j.job_order_id))
         .filter((id) => Number.isInteger(id) && id > 0);
+
+    // Map each Job Order to its product family UOM conversion factor and rework status
+    const joConversionMap = new Map<number, ProductFamilyEntry>();
+    const reworkJoIds = new Set<number>();
+    for (const jo of rawJobOrders) {
+        const jid = Number(jo.job_order_id);
+        if (!Number.isInteger(jid) || jid <= 0) continue;
+        const pid = relationId(jo.product_id, ["product_id", "id"]);
+        if (pid !== null) {
+            const entry = productRegistry.byProductId.get(pid);
+            if (entry) joConversionMap.set(jid, entry);
+        }
+        if (isReworkJobOrder(jo)) {
+            reworkJoIds.add(jid);
+        }
+    }
 
     const EMPTY_ROWS: DirectusRecord[] = [];
     const scoped = jobOrderIds.length > 0;
@@ -463,7 +782,7 @@ export async function buildQualityIntelligenceReport(params: {
         if (id && ml.lot_name) lotNameMap.set(id, String(ml.lot_name).trim());
     }
 
-    // 3. Process Yield and Quality Per Job Order
+    // 3. Process Yield and Quality Per Job Order (converted to parent base unit)
     const yieldByJo = new Map<
         number,
         {
@@ -481,6 +800,7 @@ export async function buildQualityIntelligenceReport(params: {
         const jid = Number(isRecord(yr.job_order_id) ? yr.job_order_id.job_order_id : yr.job_order_id);
         if (!jid) continue;
 
+        const multiplier = joConversionMap.get(jid)?.multiplier ?? 1;
         const cur = yieldByJo.get(jid) || {
             yieldQty: 0,
             scrapQty: 0,
@@ -491,9 +811,9 @@ export async function buildQualityIntelligenceReport(params: {
             qaHoldCount: 0
         };
 
-        const y = safeNumber(yr.yield_quantity);
-        const s = safeNumber(yr.scrap_quantity);
-        const r = safeNumber(yr.rejected_quantity);
+        const y = safeNumber(yr.yield_quantity) * multiplier;
+        const s = safeNumber(yr.scrap_quantity) * multiplier;
+        const r = safeNumber(yr.rejected_quantity) * multiplier;
 
         cur.yieldQty += y;
         cur.scrapQty += s;
@@ -516,6 +836,29 @@ export async function buildQualityIntelligenceReport(params: {
         if (resolvedLot) cur.lots.add(resolvedLot);
 
         yieldByJo.set(jid, cur);
+    }
+
+    // Per-JO disposition failure loss (converted to parent base unit) and failed QA inspection counts
+    const dispositionLossByJo = new Map<number, number>();
+    const hasDispositionByJo = new Set<number>();
+    for (const d of dispositionRows) {
+        const jid = Number(isRecord(d.job_order_id) ? d.job_order_id.job_order_id : d.job_order_id);
+        if (!jid) continue;
+        hasDispositionByJo.add(jid);
+        const multiplier = joConversionMap.get(jid)?.multiplier ?? 1;
+        const loss = Math.max(0, safeNumber(d.expected_quantity) - safeNumber(d.actual_quantity)) * multiplier;
+        if (loss > 0) {
+            dispositionLossByJo.set(jid, (dispositionLossByJo.get(jid) || 0) + loss);
+        }
+    }
+
+    const failedQaCountByJo = new Map<number, number>();
+    for (const qr of qaRecords) {
+        if (!parseBitBoolean(qr.is_passed)) {
+            const jid = Number(isRecord(qr.job_order_id) ? qr.job_order_id.job_order_id : qr.job_order_id);
+            if (!jid) continue;
+            failedQaCountByJo.set(jid, (failedQaCountByJo.get(jid) || 0) + 1);
+        }
     }
 
     // Genealogy mapping per Job Order (captures both component lot/batch and finished output batch)
@@ -599,31 +942,62 @@ export async function buildQualityIntelligenceReport(params: {
         operatorsByJo.set(jid, cur);
     }
 
-    // 4. Assemble Lot Trace Rows
+    // 4. Assemble Lot Trace Rows (all quantities normalized to Parent Base Unit)
     const lotTrace: QualityLotTraceRow[] = rawJobOrders.map((jo) => {
         const id = Number(jo.job_order_id);
         const prod = nestedRecord(jo.product_id);
         const wc = nestedRecord(jo.primary_work_center_id);
+        const familyEntry = joConversionMap.get(id);
+        const multiplier = familyEntry?.multiplier ?? 1;
+        const isRework = reworkJoIds.has(id);
+        const parentJobOrderId = relationId(jo.parent_job_order_id, ["job_order_id", "id"]);
 
         const yInfo = yieldByJo.get(id);
-        const target = safeNumber(jo.target_quantity);
-        const actual = safeNumberOrNull(jo.actual_quantity_produced);
-        const completed = safeNumberOrNull(jo.completed_quantity);
-        const rejected = safeNumberOrNull(jo.rejected_quantity) ?? (yInfo?.rejectedQty ?? null);
-        const scrap = yInfo ? yInfo.scrapQty : null;
+        const target = Number((safeNumber(jo.target_quantity) * multiplier).toFixed(2));
+        const rawActual = safeNumberOrNull(jo.actual_quantity_produced);
+        const rawCompleted = safeNumberOrNull(jo.completed_quantity);
+        const rawJoRejected = safeNumberOrNull(jo.rejected_quantity);
 
-        const producedQty = completed ?? actual ?? (yInfo ? yInfo.yieldQty : null);
-        const defectiveUnits = (rejected || 0) + (yInfo?.qaHoldCount ? yInfo.qaHoldCount * 10 : 0);
+        const actual = rawActual !== null ? Number((rawActual * multiplier).toFixed(2)) : null;
+        const completed = rawCompleted !== null ? Number((rawCompleted * multiplier).toFixed(2)) : null;
+        const baseRejected =
+            rawJoRejected !== null
+                ? Number((rawJoRejected * multiplier).toFixed(2))
+                : yInfo
+                ? Number(yInfo.rejectedQty.toFixed(2))
+                : null;
+        const scrap = yInfo ? Number(yInfo.scrapQty.toFixed(2)) : null;
+
+        const producedQty =
+            completed ?? actual ?? (yInfo ? Number(yInfo.yieldQty.toFixed(2)) : null);
+
+        // Reconcile per-JO defective units from rejected_quantity, disposition loss, and failed QA checks
+        // Take max(rejected, dispositionLoss) to avoid double-counting the same defective units
+        const dispoLoss = Number((dispositionLossByJo.get(id) ?? 0).toFixed(2));
+        const failedQaCount = failedQaCountByJo.get(id) ?? 0;
+        const maxLoggedDefects = Math.max(baseRejected ?? 0, dispoLoss);
+        const defectiveQty = Number((maxLoggedDefects > 0 ? maxLoggedDefects : failedQaCount).toFixed(2));
+        const effectiveRejected = defectiveQty > 0 ? defectiveQty : baseRejected;
+
+        const inspectedBase =
+            yInfo && yInfo.yieldQty + yInfo.scrapQty + Math.max(yInfo.rejectedQty, defectiveQty) > 0
+                ? yInfo.yieldQty + yInfo.scrapQty + Math.max(yInfo.rejectedQty, defectiveQty)
+                : Math.max((producedQty ?? 0) + (scrap ?? 0), defectiveQty);
 
         let defectRatePct: number | null = null;
-        if (producedQty && producedQty > 0) {
-            defectRatePct = Number(((defectiveUnits / producedQty) * 100).toFixed(1));
+        if (inspectedBase > 0) {
+            defectRatePct = Number(Math.min(100, (defectiveQty / inspectedBase) * 100).toFixed(1));
         }
 
+        const joStatusLower = String(jo.status || "").toLowerCase();
         let qaStatus = "Passed";
-        if (yInfo && yInfo.qaHoldCount > 0) {
+        if (
+            (yInfo && yInfo.qaHoldCount > 0) ||
+            joStatusLower.includes("hold") ||
+            joStatusLower.includes("reconciliation")
+        ) {
             qaStatus = "QA Hold";
-        } else if (rejected && rejected > 0) {
+        } else if (defectiveQty > 0 || hasDispositionByJo.has(id)) {
             qaStatus = "Defects Detected";
         }
 
@@ -651,12 +1025,26 @@ export async function buildQualityIntelligenceReport(params: {
             resolvedWcName = String(wc.work_center_name || wc.name);
         }
 
+        const rawProductId = prod ? Number(prod.product_id) : safeNumber(jo.product_id);
+        const parentProductName =
+            familyEntry?.parentName ||
+            (prod ? String(prod.product_name || `Product #${jo.product_id}`) : `Product #${jo.product_id}`);
+        const parentProductCode =
+            familyEntry?.parentCode || (prod ? String(prod.product_code || "") : "");
+        const baseUnitLabel = familyEntry?.baseUnitLabel || "PCS";
+
         return {
             jobOrderId: id,
             jobOrderNo: String(jo.job_order_no || `JO-${id}`),
-            productId: prod ? Number(prod.product_id) : safeNumber(jo.product_id),
-            productCode: prod ? String(prod.product_code || "") : "",
-            productName: prod ? String(prod.product_name || `Product #${jo.product_id}`) : `Product #${jo.product_id}`,
+            isRework,
+            parentJobOrderId,
+            productId: rawProductId,
+            parentProductId: familyEntry?.parentId ?? rawProductId,
+            productCode: parentProductCode,
+            productName: `${parentProductName} (${baseUnitLabel})`,
+            baseUnitLabel,
+            sourceUnitLabel: familyEntry?.sourceUnitLabel ?? null,
+            uomMultiplier: multiplier,
             finishedLotNumber: lotStr,
             finishedBatchNo,
             startDate: jo.start_date ? String(jo.start_date) : null,
@@ -668,7 +1056,8 @@ export async function buildQualityIntelligenceReport(params: {
             targetQty: target,
             producedQty,
             completedQty: completed,
-            rejectedQty: rejected,
+            rejectedQty: effectiveRejected,
+            defectiveQty,
             scrapQty: scrap,
             defectRatePct,
             qaStatus,
@@ -676,10 +1065,18 @@ export async function buildQualityIntelligenceReport(params: {
         };
     });
 
-    // 5. Defect Pareto from Dispositions and QA Records
+    // Primary evaluated batches exclude Rework/Replacement JOs per First Pass Yield (FPY) Integrity Rule
+    const evaluatedJobOrders = rawJobOrders.filter((jo) => !reworkJoIds.has(Number(jo.job_order_id)));
+    const evaluatedLotTrace = lotTrace.filter((row) => !row.isRework);
+    const excludedReworkCount = reworkJoIds.size;
+
+    // 5. Defect Pareto from Dispositions and QA Records (excluding rework JOs, converted to parent base unit)
     const defectCountMap = new Map<string, { qty: number; count: number; isCrit: boolean }>();
 
     for (const d of dispositionRows) {
+        const jid = Number(isRecord(d.job_order_id) ? d.job_order_id.job_order_id : d.job_order_id);
+        if (jid && reworkJoIds.has(jid)) continue;
+
         let failedParams: unknown = d.failed_parameters;
         if (typeof failedParams === "string") {
             try {
@@ -690,7 +1087,8 @@ export async function buildQualityIntelligenceReport(params: {
         }
         if (!Array.isArray(failedParams) || failedParams.length === 0) continue;
 
-        const failedQty = Math.max(0, safeNumber(d.expected_quantity) - safeNumber(d.actual_quantity));
+        const multiplier = jid ? joConversionMap.get(jid)?.multiplier ?? 1 : 1;
+        const failedQty = Math.max(0, safeNumber(d.expected_quantity) - safeNumber(d.actual_quantity)) * multiplier;
         const share = failedQty > 0 ? failedQty / failedParams.length : 1;
 
         for (const p of failedParams as DirectusRecord[]) {
@@ -702,8 +1100,11 @@ export async function buildQualityIntelligenceReport(params: {
         }
     }
 
-    // Also include in-process QA failed records
+    // Also include in-process QA failed records (excluding rework JOs)
     for (const qr of qaRecords) {
+        const jid = Number(isRecord(qr.job_order_id) ? qr.job_order_id.job_order_id : qr.job_order_id);
+        if (jid && reworkJoIds.has(jid)) continue;
+
         if (!parseBitBoolean(qr.is_passed)) {
             const param = nestedRecord(qr.parameter_id);
             const label = String(param?.test_name || "Parameter Inspection Failure").trim();
@@ -733,40 +1134,49 @@ export async function buildQualityIntelligenceReport(params: {
         };
     });
 
-    // 6. Overall Quality KPIs
+    // 6. Overall Quality KPIs (excluding rework/replacement JOs per FPY Integrity Rule)
     let totalInspected = 0;
     let totalYieldProduced = 0;
     let totalScrap = 0;
-    let totalRejected = 0;
+    let totalDefective = 0;
     let totalPassedYield = 0;
 
-    for (const y of yieldByJo.values()) {
-        totalYieldProduced += y.yieldQty;
-        totalScrap += y.scrapQty;
-        totalRejected += y.rejectedQty;
-        totalPassedYield += y.passedYieldQty;
+    for (const row of evaluatedLotTrace) {
+        const yInfo = yieldByJo.get(row.jobOrderId);
+        const joDefects = row.defectiveQty ?? 0;
+        const joScrap = row.scrapQty ?? 0;
+        const joYield = yInfo ? yInfo.yieldQty : (row.producedQty ?? 0);
+        const joInspected =
+            yInfo && yInfo.yieldQty + yInfo.scrapQty + Math.max(yInfo.rejectedQty, joDefects) > 0
+                ? yInfo.yieldQty + yInfo.scrapQty + Math.max(yInfo.rejectedQty, joDefects)
+                : Math.max(joYield + joScrap, joDefects);
+
+        totalYieldProduced += joYield;
+        totalScrap += joScrap;
+        totalDefective += joDefects;
+        totalInspected += joInspected;
+
+        // First Pass Yield only counts units from clean initial-run batches (no QA Hold, no dispositions, no defects)
+        if (row.qaStatus === "Passed" && !hasDispositionByJo.has(row.jobOrderId) && joDefects === 0) {
+            totalPassedYield += yInfo ? yInfo.passedYieldQty : Math.max(0, joYield);
+        }
     }
 
-    totalInspected = totalYieldProduced + totalScrap + totalRejected;
-    if (totalInspected === 0) {
-        totalInspected = rawJobOrders.reduce((sum, jo) => sum + (safeNumber(jo.completed_quantity) || safeNumber(jo.actual_quantity_produced) || 0), 0);
-    }
-
-    const totalDefective = totalRejected + Array.from(defectCountMap.values()).reduce((sum, d) => sum + d.count, 0);
-
-    const defectRatePct = totalInspected > 0 ? Number(((totalDefective / totalInspected) * 100).toFixed(1)) : null;
+    const defectRatePct =
+        totalInspected > 0 ? Number(Math.min(100, (totalDefective / totalInspected) * 100).toFixed(1)) : null;
     const scrapRatePct =
         totalYieldProduced + totalScrap > 0
             ? Number(((totalScrap / (totalYieldProduced + totalScrap)) * 100).toFixed(1))
             : null;
 
-    // First Pass Yield excludes units requiring rework or rejected
-    const fpyPct = totalInspected > 0 ? Number(((totalPassedYield / totalInspected) * 100).toFixed(1)) : null;
+    // First Pass Yield excludes units requiring rework, QA Hold, dispositions, or rejected
+    const fpyPct =
+        totalInspected > 0 ? Number(Math.min(100, (totalPassedYield / totalInspected) * 100).toFixed(1)) : null;
 
     // Repeat Defect Count: defects that appear in >= 2 distinct places
     const repeatDefectCount = Array.from(defectCountMap.values()).filter((d) => d.count >= 2).length;
 
-    const qaHoldBatchCount = rawJobOrders.filter((jo) => {
+    const qaHoldBatchCount = evaluatedJobOrders.filter((jo) => {
         const s = String(jo.status || "").toLowerCase();
         return s.includes("hold") || s.includes("reconciliation");
     }).length;
@@ -780,10 +1190,11 @@ export async function buildQualityIntelligenceReport(params: {
         totalInspectedUnits: Number(totalInspected.toFixed(1)),
         totalDefectiveUnits: Number(totalDefective.toFixed(1)),
         totalScrapUnits: Number(totalScrap.toFixed(1)),
-        totalJobOrders: rawJobOrders.length
+        totalJobOrders: evaluatedJobOrders.length,
+        excludedReworkCount
     };
 
-    // 8. Trend Series (Grouped by date)
+    // 8. Trend Series (Grouped by Manila wall-clock date; excludes rework JOs & uses reconciled defective units)
     const trendMap = new Map<
         string,
         {
@@ -795,8 +1206,9 @@ export async function buildQualityIntelligenceReport(params: {
         }
     >();
 
-    for (const jo of lotTrace) {
-        const d = jo.startDate || filters.dateFrom || "2026-11-01";
+    const fallbackTrendDate = filters.dateFrom || "2026-11-01";
+    for (const jo of evaluatedLotTrace) {
+        const d = normalizeManilaDateKey(jo.startDate, fallbackTrendDate);
         const cur = trendMap.get(d) || {
             date: d,
             inspected: 0,
@@ -805,14 +1217,21 @@ export async function buildQualityIntelligenceReport(params: {
             passed: 0
         };
 
-        const ins = jo.producedQty || jo.targetQty || 0;
-        const def = jo.rejectedQty || 0;
-        const scr = jo.scrapQty || 0;
+        const yInfo = yieldByJo.get(jo.jobOrderId);
+        const def = jo.defectiveQty ?? 0;
+        const scr = jo.scrapQty ?? 0;
+        const baseProduced = yInfo ? yInfo.yieldQty : (jo.producedQty ?? jo.targetQty ?? 0);
+        const ins =
+            yInfo && yInfo.yieldQty + yInfo.scrapQty + Math.max(yInfo.rejectedQty, def) > 0
+                ? yInfo.yieldQty + yInfo.scrapQty + Math.max(yInfo.rejectedQty, def)
+                : Math.max(baseProduced + scr, def);
 
         cur.inspected += ins;
         cur.defective += def;
         cur.scrap += scr;
-        if (jo.qaStatus === "Passed") cur.passed += Math.max(0, ins - def - scr);
+        if (jo.qaStatus === "Passed" && !hasDispositionByJo.has(jo.jobOrderId) && def === 0) {
+            cur.passed += yInfo ? yInfo.passedYieldQty : Math.max(0, ins - def - scr);
+        }
 
         trendMap.set(d, cur);
     }
@@ -820,14 +1239,17 @@ export async function buildQualityIntelligenceReport(params: {
     const sortedDates = Array.from(trendMap.keys()).sort();
     const trendSeries: QualityTrendPoint[] = sortedDates.map((dateStr) => {
         const item = trendMap.get(dateStr)!;
-        const dObj = new Date(dateStr);
-        const periodLabel = !isNaN(dObj.getTime())
-            ? dObj.toLocaleDateString("en-US", { month: "short", day: "numeric" })
-            : dateStr;
+        const [, mStr, dStr] = dateStr.split("-");
+        const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const mIdx = Number(mStr) - 1;
+        const periodLabel = mIdx >= 0 && mIdx < 12 && dStr ? `${monthNames[mIdx]} ${Number(dStr)}` : dateStr;
 
-        const dRate = item.inspected > 0 ? Number(((item.defective / item.inspected) * 100).toFixed(1)) : null;
-        const sRate = item.inspected > 0 ? Number(((item.scrap / item.inspected) * 100).toFixed(1)) : null;
-        const fRate = item.inspected > 0 ? Number(((item.passed / item.inspected) * 100).toFixed(1)) : null;
+        const dRate =
+            item.inspected > 0 ? Number(Math.min(100, (item.defective / item.inspected) * 100).toFixed(1)) : null;
+        const sRate =
+            item.inspected > 0 ? Number(Math.min(100, (item.scrap / item.inspected) * 100).toFixed(1)) : null;
+        const fRate =
+            item.inspected > 0 ? Number(Math.min(100, (item.passed / item.inspected) * 100).toFixed(1)) : null;
 
         return {
             periodLabel,
@@ -841,17 +1263,18 @@ export async function buildQualityIntelligenceReport(params: {
         };
     });
 
-    // 9. Root-Cause Correlations
+    // 9. Root-Cause Correlations (excluding rework JOs)
     const rootCauseCorrelations: QualityRootCauseRow[] = [];
 
     // By Work Center
     const wcDefectMap = new Map<string, { label: string; count: number; defectiveQty: number }>();
-    for (const jo of lotTrace) {
+    for (const jo of evaluatedLotTrace) {
         if (!jo.workCenterName || jo.workCenterName === "-") continue;
         const cur = wcDefectMap.get(jo.workCenterName) || { label: jo.workCenterName, count: 0, defectiveQty: 0 };
-        if ((jo.rejectedQty && jo.rejectedQty > 0) || jo.qaStatus !== "Passed") {
+        const defQty = jo.defectiveQty ?? 0;
+        if (defQty > 0 || jo.qaStatus !== "Passed") {
             cur.count += 1;
-            cur.defectiveQty += jo.rejectedQty || 0;
+            cur.defectiveQty += defQty;
         }
         wcDefectMap.set(jo.workCenterName, cur);
     }
@@ -863,19 +1286,20 @@ export async function buildQualityIntelligenceReport(params: {
                 defectCount: val.count,
                 defectiveQty: Number(val.defectiveQty.toFixed(1)),
                 primaryDefectLabel: defectPareto[0]?.defectLabel || "General Rejection",
-                correlationScore: Math.min(100, Math.round((val.count / Math.max(1, rawJobOrders.length)) * 100))
+                correlationScore: Math.min(100, Math.round((val.count / Math.max(1, evaluatedJobOrders.length)) * 100))
             });
         }
     }
 
     // By Shift
     const shiftDefectMap = new Map<string, { label: string; count: number; defectiveQty: number }>();
-    for (const jo of lotTrace) {
+    for (const jo of evaluatedLotTrace) {
         if (!jo.shiftName || jo.shiftName === "-") continue;
         const cur = shiftDefectMap.get(jo.shiftName) || { label: jo.shiftName, count: 0, defectiveQty: 0 };
-        if ((jo.rejectedQty && jo.rejectedQty > 0) || jo.qaStatus !== "Passed") {
+        const defQty = jo.defectiveQty ?? 0;
+        if (defQty > 0 || jo.qaStatus !== "Passed") {
             cur.count += 1;
-            cur.defectiveQty += jo.rejectedQty || 0;
+            cur.defectiveQty += defQty;
         }
         shiftDefectMap.set(jo.shiftName, cur);
     }
@@ -887,7 +1311,7 @@ export async function buildQualityIntelligenceReport(params: {
                 defectCount: val.count,
                 defectiveQty: Number(val.defectiveQty.toFixed(1)),
                 primaryDefectLabel: defectPareto[0]?.defectLabel || "Shift Discrepancy",
-                correlationScore: Math.min(100, Math.round((val.count / Math.max(1, rawJobOrders.length)) * 100))
+                correlationScore: Math.min(100, Math.round((val.count / Math.max(1, evaluatedJobOrders.length)) * 100))
             });
         }
     }
@@ -895,16 +1319,30 @@ export async function buildQualityIntelligenceReport(params: {
     // Sort correlations by defective quantity
     rootCauseCorrelations.sort((a, b) => b.defectiveQty - a.defectiveQty);
 
-    // Meta Labels
+    // Meta Labels (resolved from parent product registry so child-only runs still show the parent label)
+    const selectedParentEntry =
+        filters.productId && filters.productId !== "all"
+            ? productRegistry.byProductId.get(Number(filters.productId))
+            : null;
     const productLabel =
         filters.productId && filters.productId !== "all"
-            ? lotTrace.find((j) => String(j.productId) === filters.productId)?.productName || "Selected SKU"
+            ? selectedParentEntry
+                ? `${selectedParentEntry.parentName} (${selectedParentEntry.baseUnitLabel})`
+                : lotTrace.find((j) => String(j.parentProductId ?? j.productId) === filters.productId)?.productName ||
+                  "Selected Product"
             : "All Products";
 
     const workCenterLabel =
         filters.workCenterId && filters.workCenterId !== "all"
             ? String(allWorkCenters.find((w) => String(w.work_center_id) === filters.workCenterId)?.work_center_name || "Selected Station")
             : "All Work Centers";
+
+    const notices: string[] = [];
+    if (excludedReworkCount > 0) {
+        notices.push(
+            `${excludedReworkCount} rework/replacement job order${excludedReworkCount === 1 ? " is" : "s are"} excluded from First Pass Yield, defect rate, and chronological trends per the FPY Integrity Rule.`
+        );
+    }
 
     return {
         meta: {
@@ -916,10 +1354,11 @@ export async function buildQualityIntelligenceReport(params: {
                 filters.status && filters.status !== "all"
                     ? displayJobOrderStatus(filters.status)
                     : "All Statuses",
+            unitMode,
             freshnessCutoff: manilaTimestamp(new Date()),
-            totalRecordsEvaluated: rawJobOrders.length,
+            totalRecordsEvaluated: evaluatedJobOrders.length,
             aiTier,
-            notices: []
+            notices
         },
         kpis,
         defectPareto,
@@ -931,7 +1370,8 @@ export async function buildQualityIntelligenceReport(params: {
 
 export async function fetchQualityJobOrderDetail(
     jobOrderId: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    unitMode: QualityUnitMode = "highest"
 ): Promise<QualityJobOrderDetail> {
     const directusBase = DIRECTUS_URL?.replace(/\/+$/, "");
     if (!directusBase) {
@@ -940,6 +1380,8 @@ export async function fetchQualityJobOrderDetail(
 
     const [
         joRaw,
+        allProductRows,
+        unitRows,
         yieldRows,
         genealogyRows,
         qaRows,
@@ -950,10 +1392,20 @@ export async function fetchQualityJobOrderDetail(
         lotsRows
     ] = await Promise.all([
         fetchDirectus(
-            `${directusBase}/items/manufacturing_job_orders/${jobOrderId}?fields=job_order_id,job_order_no,product_id.product_name,status,target_quantity,actual_quantity_produced,completed_quantity`,
+            `${directusBase}/items/manufacturing_job_orders/${jobOrderId}?fields=job_order_id,job_order_no,parent_job_order_id,product_id.product_id,product_id.product_name,status,target_quantity,actual_quantity_produced,completed_quantity`,
             `manufacturing_job_orders/${jobOrderId}`,
             signal
         ),
+        fetchDirectusRows(
+            `${directusBase}/items/products?fields=product_id,parent_id,product_name,product_code,product_type,unit_of_measurement,unit_of_measurement_count,isActive&limit=-1`,
+            "products",
+            signal
+        ).catch(() => []),
+        fetchDirectusRows(
+            `${directusBase}/items/units?fields=unit_id,unit_shortcut,unit_name&limit=-1`,
+            "units",
+            signal
+        ).catch(() => []),
         fetchDirectusRows(
             `${directusBase}/items/manufacturing_job_order_yield_ledger?filter[job_order_id][_eq]=${jobOrderId}&fields=ledger_id,shift_name,yield_quantity,scrap_quantity,rejected_quantity,qa_status,logged_at,lot_number,mm_lot_id,work_center_id.work_center_name&sort=-logged_at`,
             "manufacturing_job_order_yield_ledger",
@@ -1030,6 +1482,15 @@ export async function fetchQualityJobOrderDetail(
     const workCenterName = joRouteNames.length > 0 ? joRouteNames.join(" / ") : null;
 
     const jo = joRaw ?? {};
+    const productRegistry = buildProductFamilyRegistry(allProductRows, unitRows, unitMode);
+    const joProductId = relationId(jo.product_id, ["product_id", "id"]);
+    const familyEntry = joProductId !== null ? productRegistry.byProductId.get(joProductId) : undefined;
+    const multiplier = familyEntry?.multiplier ?? 1;
+    const baseUnitLabel = familyEntry?.baseUnitLabel || "PCS";
+    const resolvedProductName = familyEntry
+        ? `${familyEntry.parentName} (${baseUnitLabel})`
+        : String(nestedRecord(jo.product_id)?.product_name || "Finished Good");
+    const isRework = isReworkJobOrder(jo);
 
     // Output lot from yield ledger
     const distinctLots = new Set<string>();
@@ -1052,14 +1513,20 @@ export async function fetchQualityJobOrderDetail(
     }
     const outputBatchNo = distinctBatches.size > 0 ? Array.from(distinctBatches).join(", ") : null;
 
+    const rawActual = safeNumberOrNull(jo.actual_quantity_produced);
+    const rawCompleted = safeNumberOrNull(jo.completed_quantity);
+
     return {
         jobOrderId,
         jobOrderNo: String(jo.job_order_no || `JO-${jobOrderId}`),
-        productName: String(nestedRecord(jo.product_id)?.product_name || "Finished Good"),
+        isRework,
+        productName: resolvedProductName,
+        baseUnitLabel,
+        sourceUnitLabel: familyEntry?.sourceUnitLabel ?? null,
         status: displayJobOrderStatus(jo.status),
-        targetQty: safeNumber(jo.target_quantity),
-        actualQtyProduced: safeNumberOrNull(jo.actual_quantity_produced),
-        completedQty: safeNumberOrNull(jo.completed_quantity),
+        targetQty: Number((safeNumber(jo.target_quantity) * multiplier).toFixed(2)),
+        actualQtyProduced: rawActual !== null ? Number((rawActual * multiplier).toFixed(2)) : null,
+        completedQty: rawCompleted !== null ? Number((rawCompleted * multiplier).toFixed(2)) : null,
         outputLotNo,
         outputBatchNo,
         workCenterName,
@@ -1071,9 +1538,9 @@ export async function fetchQualityJobOrderDetail(
             return {
                 ledgerId: Number(yr.ledger_id),
                 shiftName: String(yr.shift_name || "Standard Shift"),
-                yieldQty: safeNumber(yr.yield_quantity),
-                scrapQty: safeNumber(yr.scrap_quantity),
-                rejectedQty: safeNumber(yr.rejected_quantity),
+                yieldQty: Number((safeNumber(yr.yield_quantity) * multiplier).toFixed(2)),
+                scrapQty: Number((safeNumber(yr.scrap_quantity) * multiplier).toFixed(2)),
+                rejectedQty: Number((safeNumber(yr.rejected_quantity) * multiplier).toFixed(2)),
                 qaStatus: String(yr.qa_status || "Passed"),
                 loggedAt: manilaTimestampOrDash(yr.logged_at),
                 lotNumber: resolvedLot,
@@ -1129,8 +1596,8 @@ export async function fetchQualityJobOrderDetail(
                 id: String(d.id),
                 taskName: String(d.task_name || "Inspection Task"),
                 stationName: d.station_name ? String(d.station_name) : null,
-                expectedQty: safeNumber(d.expected_quantity),
-                actualQty: safeNumber(d.actual_quantity),
+                expectedQty: Number((safeNumber(d.expected_quantity) * multiplier).toFixed(2)),
+                actualQty: Number((safeNumber(d.actual_quantity) * multiplier).toFixed(2)),
                 failedParameters: failedParams,
                 decision: d.decision ? String(d.decision) : null
             };

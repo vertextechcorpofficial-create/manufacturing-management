@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
+import { nowUtcSql } from "@/lib/datetime";
 import { authorizeQualityIntelligenceReport } from "../auth";
 import { resolveServerAiTier } from "../_report-service";
-import { runCoreAiAnalysis, parseJsonSafe } from "@/lib/ai";
+import { runCoreAiAnalysis, parseJsonSafe, aiJsonSuccess, aiJsonError } from "@/lib/ai";
 import type { GlobalAiTierSlug } from "@/lib/ai";
 import type {
     QualityAICommentaryPayload,
@@ -200,34 +201,48 @@ Strict Requirements:
 
         const isDeterministic = coreRes.governance?.isFallback === true;
         const data = coreRes.data || {};
-        const executiveSummary = String(data.executiveSummary || "");
+        const executiveSummary = String(data.executiveSummary || "").trim();
 
-        if (!executiveSummary) {
-            return NextResponse.json(
-                { error: "The quality analysis response did not contain usable content. Try again." },
-                { status: 502 }
+        const isRawApiErrorPayload = (text: string): boolean => {
+            const t = text.trim();
+            return (
+                t.startsWith('{"error"') ||
+                (t.startsWith("{") && (t.includes('"UNAVAILABLE"') || t.includes('"code":503') || t.includes('"RESOURCE_EXHAUSTED"')))
+            );
+        };
+
+        if (!executiveSummary || isRawApiErrorPayload(executiveSummary)) {
+            return aiJsonError(
+                executiveSummary || new Error("The quality analysis response did not contain usable content."),
+                {
+                    moduleName: "quality-intelligence-report",
+                    context: "ai"
+                }
             );
         }
 
         const finalPayload: QualityAICommentaryPayload = {
             executiveSummary,
-            verifiedFacts: Array.isArray(data.verifiedFacts) ? data.verifiedFacts.map(String) : [],
+            verifiedFacts: Array.isArray(data.verifiedFacts)
+                ? data.verifiedFacts.map(String).filter((item) => !isRawApiErrorPayload(item))
+                : [],
             hypotheses: Array.isArray(data.hypotheses) ? data.hypotheses : [],
             containmentPriorities: Array.isArray(data.containmentPriorities)
-                ? data.containmentPriorities.map(String)
+                ? data.containmentPriorities.map(String).filter((item) => !isRawApiErrorPayload(item))
                 : [],
             meta: {
                 modelUsed: coreRes.governance?.modelUsed || "Quality Intelligence Engine",
                 isFallback: isDeterministic,
-                generatedAt: new Date().toISOString(),
+                generatedAt: nowUtcSql(),
                 aiTier: tierInfo
             }
         };
 
-        return NextResponse.json(finalPayload);
+        return aiJsonSuccess(finalPayload);
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : "Failed to generate Quality AI analysis.";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return aiJsonError(error, {
+            moduleName: "quality-intelligence-report",
+            context: "ai"
+        });
     }
 }

@@ -30,6 +30,8 @@ import {
     CommandList,
 } from "@/components/ui/command";
 import { useSalesInvoices } from "./hooks/useSalesInvoices";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { formatInZone } from "@/lib/datetime";
 import SalesInvoiceDetailModal from "./components/SalesInvoiceDetailModal";
 import { SalesInvoiceHeader } from "./types";
 
@@ -43,6 +45,7 @@ const STATUS_OPTIONS = [
 ];
 
 export default function SalesInvoicesModule() {
+    const { timeZone, formatDateTime } = useTimeZone();
     const {
         invoices,
         salesmen,
@@ -82,12 +85,26 @@ export default function SalesInvoicesModule() {
                 String(inv.salesman_id) === salesmanFilter ||
                 (inv.salesman_name || "").toLowerCase() === salesmanFilter.toLowerCase();
 
-            // Date Range Filter
+            // Date Range Filter (in configured timezone)
             let matchesDate = true;
-            if (inv.invoice_date) {
-                const invDateStr = inv.invoice_date.slice(0, 10);
-                if (startDate && invDateStr < startDate) matchesDate = false;
-                if (endDate && invDateStr > endDate) matchesDate = false;
+            if (startDate || endDate) {
+                if (!inv.invoice_date) {
+                    matchesDate = false;
+                } else {
+                    const trimmed = inv.invoice_date.trim();
+                    const invDateStr = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+                        ? trimmed
+                        : (() => {
+                            const formatted = formatInZone(trimmed, timeZone);
+                            return formatted !== "-" ? formatted.slice(0, 10) : null;
+                        })();
+                    if (!invDateStr) {
+                        matchesDate = false;
+                    } else {
+                        if (startDate && invDateStr < startDate) matchesDate = false;
+                        if (endDate && invDateStr > endDate) matchesDate = false;
+                    }
+                }
             }
 
             // Search Query Filter
@@ -103,7 +120,7 @@ export default function SalesInvoicesModule() {
 
             return matchesStatus && matchesSalesman && matchesDate && matchesSearch;
         });
-    }, [invoices, search, statusFilter, salesmanFilter, startDate, endDate]);
+    }, [invoices, search, statusFilter, salesmanFilter, startDate, endDate, timeZone]);
 
     const totalRecords = filtered.length;
     const totalPages = Math.max(1, Math.ceil(totalRecords / limit));
@@ -492,12 +509,12 @@ export default function SalesInvoicesModule() {
                                             {invoice.payment_term_name || "N/A"}
                                         </td>
                                         <td className="p-3 text-muted-foreground">
-                                            {new Date(invoice.invoice_date).toLocaleDateString()}
+                                            {formatDateTime(invoice.invoice_date)}
                                         </td>
                                         <td className="p-3 text-muted-foreground">
                                             {invoice.due_date
-                                                ? new Date(invoice.due_date).toLocaleDateString()
-                                                : "N/A"}
+                                                ? formatDateTime(invoice.due_date)
+                                                : "-"}
                                         </td>
                                         <td className="p-3 font-semibold text-primary">
                                             {invoice.sales_order_no || "Manual"}

@@ -151,8 +151,8 @@ export async function POST(req: NextRequest) {
                     // Filter valid and sort by dispatch_date descending (newest first)
                     const validDispatches = dispatches.filter(d => d && d.dispatch_no);
                     validDispatches.sort((a, b) => {
-                        const dateA = a.dispatch_date ? new Date(a.dispatch_date).getTime() : 0;
-                        const dateB = b.dispatch_date ? new Date(b.dispatch_date).getTime() : 0;
+                        const dateA = parseUtc(a.dispatch_date)?.getTime() ?? 0;
+                        const dateB = parseUtc(b.dispatch_date)?.getTime() ?? 0;
                         if (dateA !== dateB) {
                             return dateB - dateA; // Descending (Newest first)
                         }
@@ -236,8 +236,7 @@ export async function POST(req: NextRequest) {
                 const isReceipt = isOfficial ? 1 : 0;
                 const vatAmount = isOfficial ? (netAmount / 1.12) * 0.12 : 0;
 
-                const dueDate = new Date();
-                dueDate.setDate(dueDate.getDate() + verifiedPaymentDays);
+                const dueDate = new Date(Date.now() + verifiedPaymentDays * 86_400_000);
 
                 // 2. Create or Update sales_invoice
                 let targetInvoiceId = null;
@@ -248,7 +247,7 @@ export async function POST(req: NextRequest) {
                     salesman_id: order.salesman_id?.id || null,
                     branch_id: order.branch_id?.id || null,
                     invoice_date: now,
-                    due_date: dueDate.toISOString(),
+                    due_date: nowUtcSql(dueDate),
                     payment_terms: paymentTermsId,
                     transaction_status: "Prepared", 
                     payment_status: "Unpaid",

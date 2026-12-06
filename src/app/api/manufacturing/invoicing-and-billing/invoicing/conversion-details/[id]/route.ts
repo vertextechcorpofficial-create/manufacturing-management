@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import fs from "fs";
 import path from "path";
+import { parseUtc } from "@/lib/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -381,7 +382,7 @@ export async function GET(
                             if (!a.expirationDate && !b.expirationDate) return 0;
                             if (!a.expirationDate) return 1;
                             if (!b.expirationDate) return -1;
-                            return new Date(a.expirationDate).getTime() - new Date(b.expirationDate).getTime();
+                            return (parseUtc(a.expirationDate)?.getTime() ?? Infinity) - (parseUtc(b.expirationDate)?.getTime() ?? Infinity);
                         });
                     });
                 }

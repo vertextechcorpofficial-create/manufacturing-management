@@ -1,3 +1,5 @@
+import { parseUtc } from "@/lib/datetime";
+
 type Row = Record<string, unknown>;
 
 export interface ReplacementCreditAttribution {
@@ -106,10 +108,8 @@ function allocationId(row: Row): number {
 }
 
 function compareAllocationOrder(left: Row, right: Row): number {
-    const leftTime = Date.parse(String(left.created_at || ""));
-    const rightTime = Date.parse(String(right.created_at || ""));
-    const normalizedLeftTime = Number.isFinite(leftTime) ? leftTime : 0;
-    const normalizedRightTime = Number.isFinite(rightTime) ? rightTime : 0;
+    const normalizedLeftTime = parseUtc(left.created_at)?.getTime() ?? 0;
+    const normalizedRightTime = parseUtc(right.created_at)?.getTime() ?? 0;
     return normalizedLeftTime - normalizedRightTime
         || allocationId(left) - allocationId(right)
         || jobOrderId(left) - jobOrderId(right);
@@ -231,10 +231,9 @@ export function attributeReplacementCredits(
     }
 
     return [...attributedByKey.values()].sort((left, right) => {
-        const leftTime = Date.parse(left.allocationCreatedAt || "");
-        const rightTime = Date.parse(right.allocationCreatedAt || "");
-        return (Number.isFinite(leftTime) ? leftTime : 0)
-            - (Number.isFinite(rightTime) ? rightTime : 0)
+        const leftTime = parseUtc(left.allocationCreatedAt)?.getTime() ?? 0;
+        const rightTime = parseUtc(right.allocationCreatedAt)?.getTime() ?? 0;
+        return leftTime - rightTime
             || left.allocationId - right.allocationId
             || left.predecessorJobOrderId - right.predecessorJobOrderId;
     });
