@@ -296,6 +296,7 @@ export interface ItemMedianRow {
     referencePostingRef: string | null;
     referencePostedAtUtc: string | null;
     changeVsReferencePct: string | null;
+    latestVsReferencePct: string | null;
     isDrifting: boolean;
     itemMasterCost: string | null;
     eligibleSamples: RegisterSampleLine[];

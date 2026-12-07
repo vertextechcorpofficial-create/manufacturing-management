@@ -72,6 +72,7 @@ const positiveInt = z.coerce.number().int().positive();
 const previewBodySchema = z.object({
     action: z.literal("preview"),
     windowMonths: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+    windowFromUtc: z.string().trim().optional().nullable(),
     windowToUtc: z.string().trim().optional().nullable(),
     productIds: z.array(positiveInt).min(1),
 });
@@ -79,6 +80,7 @@ const previewBodySchema = z.object({
 const createDraftBodySchema = z.object({
     action: z.literal("create-draft"),
     windowMonths: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+    windowFromUtc: z.string().trim().optional().nullable(),
     windowToUtc: z.string().trim().min(1),
     productIds: z.array(positiveInt).min(1),
     previewHash: z.string().trim().min(1),
@@ -101,6 +103,7 @@ const updateDraftBodySchema = z.object({
     remarks: z.string().max(500).optional().nullable(),
     refresh: z.boolean().optional(),
     windowMonths: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+    windowFromUtc: z.string().trim().optional().nullable(),
     windowToUtc: z.string().trim().optional(),
     productIds: z.array(positiveInt).optional(),
     previewHash: z.string().trim().optional(),
@@ -185,6 +188,7 @@ export async function GET(request: NextRequest) {
             case "items": {
                 const data = await listItemMedians({
                     windowMonths: parseOptionalWindowMonths(params.get("windowMonths")),
+                    windowFromUtc: params.get("windowFromUtc"),
                     windowToUtc: params.get("windowToUtc"),
                     productTypeId: parseOptionalInt(params.get("productTypeId")),
                     q: params.get("q"),
@@ -209,6 +213,7 @@ export async function GET(request: NextRequest) {
             case "components": {
                 const data = await getComponentAnalysis({
                     windowMonths: parseOptionalWindowMonths(params.get("windowMonths")),
+                    windowFromUtc: params.get("windowFromUtc"),
                     windowToUtc: params.get("windowToUtc"),
                     supplierId: parseOptionalInt(params.get("supplierId")),
                     branchId: parseOptionalInt(params.get("branchId")),
@@ -275,6 +280,7 @@ export async function POST(request: NextRequest) {
             }
             const data = await buildSheetPreview({
                 windowMonths: parsed.data.windowMonths ?? null,
+                windowFromUtc: parsed.data.windowFromUtc ?? null,
                 windowToUtc: parsed.data.windowToUtc ?? null,
                 productIds: parsed.data.productIds,
             });
@@ -292,6 +298,7 @@ export async function POST(request: NextRequest) {
             const result = await createDraftSheet(
                 {
                     windowMonths: parsed.data.windowMonths ?? null,
+                    windowFromUtc: parsed.data.windowFromUtc ?? null,
                     windowToUtc: parsed.data.windowToUtc,
                     productIds: parsed.data.productIds,
                     previewHash: parsed.data.previewHash,
@@ -357,6 +364,7 @@ export async function PATCH(request: NextRequest) {
                     remarks: parsed.data.remarks,
                     refresh: parsed.data.refresh,
                     windowMonths: parsed.data.windowMonths,
+                    windowFromUtc: parsed.data.windowFromUtc,
                     windowToUtc: parsed.data.windowToUtc,
                     productIds: parsed.data.productIds,
                     previewHash: parsed.data.previewHash,

@@ -99,6 +99,7 @@ export async function fetchRegisterDetail(computationId: number): Promise<Regist
 
 export async function fetchItemMedians(params: {
     windowMonths: number | null;
+    windowFromUtc?: string | null;
     windowToUtc?: string | null;
     productTypeId?: string;
     q?: string;
@@ -110,6 +111,7 @@ export async function fetchItemMedians(params: {
     const qs = buildQuery({
         view: "items",
         windowMonths: params.windowMonths === null ? "all" : params.windowMonths,
+        windowFromUtc: params.windowFromUtc,
         windowToUtc: params.windowToUtc,
         productTypeId: params.productTypeId,
         q: params.q,
@@ -130,6 +132,8 @@ export async function fetchItemTrend(productId: number): Promise<ItemTrendPoint[
 
 export async function fetchComponentAnalysis(params: {
     windowMonths: number | null;
+    windowFromUtc?: string | null;
+    windowToUtc?: string | null;
     supplierId?: string;
     branchId?: string;
     poCurrencyCode?: string;
@@ -137,6 +141,8 @@ export async function fetchComponentAnalysis(params: {
     const qs = buildQuery({
         view: "components",
         windowMonths: params.windowMonths === null ? "all" : params.windowMonths,
+        windowFromUtc: params.windowFromUtc,
+        windowToUtc: params.windowToUtc,
         supplierId: params.supplierId,
         branchId: params.branchId,
         poCurrencyCode: params.poCurrencyCode,
@@ -164,6 +170,7 @@ export async function fetchSheetDetail(snapshotId: number): Promise<SheetDetailP
 
 export async function previewSheet(input: {
     windowMonths: number | null;
+    windowFromUtc?: string | null;
     windowToUtc?: string | null;
     productIds: number[];
 }): Promise<SheetPreviewPayload> {
@@ -173,6 +180,7 @@ export async function previewSheet(input: {
         body: JSON.stringify({
             action: "preview",
             windowMonths: input.windowMonths,
+            windowFromUtc: input.windowFromUtc ?? null,
             windowToUtc: input.windowToUtc ?? null,
             productIds: input.productIds,
         }),
@@ -182,6 +190,7 @@ export async function previewSheet(input: {
 
 export async function createDraftSheetApi(input: {
     windowMonths: number | null;
+    windowFromUtc?: string | null;
     windowToUtc: string;
     productIds: number[];
     previewHash: string;
@@ -204,6 +213,7 @@ export async function updateDraftSheetApi(input: {
     remarks?: string | null;
     refresh?: boolean;
     windowMonths?: number | null;
+    windowFromUtc?: string | null;
     windowToUtc?: string;
     productIds?: number[];
     previewHash?: string;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
-import { formatInZone, isValidTimeZone, nowUtcSql } from "@/lib/datetime";
+import { formatInZone } from "@/lib/datetime";
 import {
     excludeAllocationApi,
     fetchComponentAnalysis,
@@ -18,7 +18,8 @@ import {
     restoreExclusionApi,
     transitionSheetApi,
 } from "../services/api";
-import { downloadCsv, formatWindowLabel } from "../utils/format";
+import { calendarDateToUtcSql, formatWindowLabel } from "../utils/format";
+import { downloadExcel } from "../utils/excel";
 import type { DraftModalMode } from "../components/CreateEditDraftModal";
 import type { ReasonModalConfig } from "../components/ReasonModal";
 import type {
@@ -35,35 +36,6 @@ import type {
     SheetDetailPayload,
     SheetSummaryRow,
 } from "../types";
-
-/**
- * Converts a local calendar date (`YYYY-MM-DD`) + wall clock (`00:00:00` or `23:59:59`)
- * in the configured General Settings timezone into a UTC SQL string (`YYYY-MM-DD HH:mm:ss`).
- */
-function calendarDateToUtcSql(
-    dateStr: string,
-    wallTime: "00:00:00" | "23:59:59",
-    timeZone: string | null
-): string | undefined {
-    const trimmed = dateStr.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return undefined;
-    if (!isValidTimeZone(timeZone)) return `${trimmed} ${wallTime}`;
-
-    const [y, m, d] = trimmed.split("-").map(Number);
-    const [hh, mm, ss] = wallTime.split(":").map(Number);
-    const targetUtcApprox = Date.UTC(y, m - 1, d, hh, mm, ss);
-
-    // Find the offset of `timeZone` at that instant via `formatInZone`
-    const zonedAtApprox = formatInZone(new Date(targetUtcApprox), timeZone);
-    if (!zonedAtApprox || zonedAtApprox === "-") return `${trimmed} ${wallTime}`;
-    const [zDate, zTime] = zonedAtApprox.split(" ");
-    const [zy, zm, zd] = zDate.split("-").map(Number);
-    const [zhh, zmm, zss] = zTime.split(":").map(Number);
-    const zonedMs = Date.UTC(zy, zm - 1, zd, zhh, zmm, zss);
-    const offsetMs = zonedMs - targetUtcApprox;
-    const exactUtcMs = targetUtcApprox - offsetMs;
-    return nowUtcSql(new Date(exactUtcMs)) || undefined;
-}
 
 type PendingAction =
     | { kind: "exclude"; line: RegisterSampleLine }
@@ -99,6 +71,8 @@ export function useRawMaterialsLandedCost() {
     const [itemPage, setItemPage] = useState(1);
     const [itemPageSize, setItemPageSize] = useState(25);
     const [itemWindow, setItemWindow] = useState("12");
+    const [itemDateFrom, setItemDateFrom] = useState("");
+    const [itemDateTo, setItemDateTo] = useState("");
     const [itemProductType, setItemProductType] = useState("");
     const [itemQuery, setItemQuery] = useState("");
     const [driftThresholdPct, setDriftThresholdPct] = useState(10);
@@ -124,6 +98,8 @@ export function useRawMaterialsLandedCost() {
     const [reportData, setReportData] = useState<ComponentAnalysisPayload | null>(null);
     const [reportLoading, setReportLoading] = useState(false);
     const [reportWindow, setReportWindow] = useState("12");
+    const [reportDateFrom, setReportDateFrom] = useState("");
+    const [reportDateTo, setReportDateTo] = useState("");
     const [reportSupplierId, setReportSupplierId] = useState("");
     const [reportBranchId, setReportBranchId] = useState("");
     const [reportCurrency, setReportCurrency] = useState("");
@@ -183,12 +159,39 @@ export function useRawMaterialsLandedCost() {
         }
     }, [regBranchId, regCurrency, regDateFrom, regDateTo, regPage, regPageSize, regQuery, regSupplierId, timeZone]);
 
+    const resolveFilterWindowParams = useCallback(
+        (windowVal: string, dateFrom: string, dateTo: string) => {
+            if (windowVal === "custom") {
+                if (dateFrom && dateTo && dateFrom > dateTo) {
+                    throw new Error("Start date must be on or before the end date.");
+                }
+                return {
+                    windowMonths: null as number | null,
+                    windowFromUtc: dateFrom
+                        ? calendarDateToUtcSql(dateFrom, "00:00:00", timeZone)
+                        : undefined,
+                    windowToUtc: dateTo
+                        ? calendarDateToUtcSql(dateTo, "23:59:59", timeZone, true)
+                        : undefined,
+                };
+            }
+            return {
+                windowMonths: windowVal === "all" ? null : Number(windowVal),
+                windowFromUtc: undefined as string | undefined,
+                windowToUtc: undefined as string | undefined,
+            };
+        },
+        [timeZone]
+    );
+
     const loadItemMedians = useCallback(async () => {
         setItemLoading(true);
         try {
-            const months = itemWindow === "all" ? null : Number(itemWindow);
+            const win = resolveFilterWindowParams(itemWindow, itemDateFrom, itemDateTo);
             const data = await fetchItemMedians({
-                windowMonths: months,
+                windowMonths: win.windowMonths,
+                windowFromUtc: win.windowFromUtc,
+                windowToUtc: win.windowToUtc,
                 productTypeId: itemProductType || undefined,
                 q: itemQuery.trim() || undefined,
                 driftThresholdPct,
@@ -202,7 +205,18 @@ export function useRawMaterialsLandedCost() {
         } finally {
             setItemLoading(false);
         }
-    }, [driftThresholdPct, itemPage, itemPageSize, itemProductType, itemQuery, itemWindow, onlyWithPrices]);
+    }, [
+        driftThresholdPct,
+        itemDateFrom,
+        itemDateTo,
+        itemPage,
+        itemPageSize,
+        itemProductType,
+        itemQuery,
+        itemWindow,
+        onlyWithPrices,
+        resolveFilterWindowParams,
+    ]);
 
     const loadSheets = useCallback(async () => {
         setSheetLoading(true);
@@ -225,9 +239,11 @@ export function useRawMaterialsLandedCost() {
     const loadReports = useCallback(async () => {
         setReportLoading(true);
         try {
-            const months = reportWindow === "all" ? null : Number(reportWindow);
+            const win = resolveFilterWindowParams(reportWindow, reportDateFrom, reportDateTo);
             const data = await fetchComponentAnalysis({
-                windowMonths: months,
+                windowMonths: win.windowMonths,
+                windowFromUtc: win.windowFromUtc,
+                windowToUtc: win.windowToUtc,
                 supplierId: reportSupplierId || undefined,
                 branchId: reportBranchId || undefined,
                 poCurrencyCode: reportCurrency || undefined,
@@ -238,7 +254,15 @@ export function useRawMaterialsLandedCost() {
         } finally {
             setReportLoading(false);
         }
-    }, [reportBranchId, reportCurrency, reportSupplierId, reportWindow]);
+    }, [
+        reportBranchId,
+        reportCurrency,
+        reportDateFrom,
+        reportDateTo,
+        reportSupplierId,
+        reportWindow,
+        resolveFilterWindowParams,
+    ]);
 
     useEffect(() => {
         void loadFilters();
@@ -342,10 +366,13 @@ export function useRawMaterialsLandedCost() {
         }
         setDraftModalMode({
             kind: "create",
-            initialWindowMonths: itemWindow === "all" ? null : Number(itemWindow),
+            initialWindowMonths:
+                itemWindow === "all" || itemWindow === "custom" ? null : Number(itemWindow),
+            initialCustomDateFrom: itemWindow === "custom" ? itemDateFrom : "",
+            initialCustomDateTo: itemWindow === "custom" ? itemDateTo : "",
             productIds: selectedProductIds,
         });
-    }, [itemData, itemWindow, selectedProductIds]);
+    }, [itemData, itemDateFrom, itemDateTo, itemWindow, selectedProductIds]);
 
     const openEditDraft = useCallback((detail: SheetDetailPayload) => {
         setSheetDetailOpen(false);
@@ -356,6 +383,8 @@ export function useRawMaterialsLandedCost() {
             expectedRevision: detail.sheet.currentRevision,
             initialRemarks: detail.sheet.remarks,
             initialWindowMonths: detail.sheet.windowMonths,
+            initialWindowFromUtc: detail.sheet.windowFromUtc,
+            initialWindowToUtc: detail.sheet.windowToUtc,
             productIds: detail.items.map((i) => i.productId),
         });
     }, []);
@@ -365,6 +394,8 @@ export function useRawMaterialsLandedCost() {
         setDraftModalMode({
             kind: "create",
             initialWindowMonths: detail.sheet.windowMonths,
+            initialWindowFromUtc: detail.sheet.windowFromUtc,
+            initialWindowToUtc: detail.sheet.windowToUtc,
             productIds: detail.items.map((i) => i.productId),
             revisedFromSnapshotId: detail.sheet.id,
         });
@@ -403,7 +434,7 @@ export function useRawMaterialsLandedCost() {
         const map: Record<SheetAction, ReasonModalConfig> = {
             submit: {
                 title: `Submit ${s.sheetNo} for Review`,
-                description: `Move ${s.sheetNo} (${s.itemCount} items, ${formatWindowLabel(s.windowMonths)}) from Draft to For Review.`,
+                description: `Move ${s.sheetNo} (${s.itemCount} items, ${formatWindowLabel(s.windowMonths, s.windowFromUtc)}) from Draft to For Review.`,
                 confirmLabel: "Submit for Review",
                 requireReason: false,
             },
@@ -522,6 +553,8 @@ export function useRawMaterialsLandedCost() {
                         setDraftModalMode({
                             kind: "create",
                             initialWindowMonths: detail.sheet.windowMonths,
+                            initialWindowFromUtc: detail.sheet.windowFromUtc,
+                            initialWindowToUtc: detail.sheet.windowToUtc,
                             productIds: detail.items.map((i) => i.productId),
                             reversesSnapshotId: detail.sheet.id,
                         });
@@ -549,104 +582,265 @@ export function useRawMaterialsLandedCost() {
         [loadItemMedians, loadSheets]
     );
 
-    // Type-aware CSV exports (numeric columns stay numeric; text columns are formula-escaped)
-    const exportRegisterCsv = useCallback(async () => {
+    // Styled Excel (.xlsx) exports with auto-fitted column widths and full pagination
+    const exportRegisterExcel = useCallback(async () => {
         try {
-            const data = await fetchRegister({
-                q: regQuery.trim() || undefined,
-                supplierId: regSupplierId || undefined,
-                branchId: regBranchId || undefined,
-                poCurrencyCode: regCurrency || undefined,
-                dateFromUtc: regDateFrom ? calendarDateToUtcSql(regDateFrom, "00:00:00", timeZone) : undefined,
-                dateToUtc: regDateTo ? calendarDateToUtcSql(regDateTo, "23:59:59", timeZone) : undefined,
-                page: 1,
-                pageSize: 100,
-            });
-            downloadCsv(
-                "raw-materials-landed-cost-register.csv",
+            const allRows: RegisterRow[] = [];
+            let pageNum = 1;
+            const pageSize = 100;
+            const dateFromUtc = regDateFrom
+                ? calendarDateToUtcSql(regDateFrom, "00:00:00", timeZone)
+                : undefined;
+            const dateToUtc = regDateTo
+                ? calendarDateToUtcSql(regDateTo, "23:59:59", timeZone)
+                : undefined;
+
+            while (pageNum <= 50) {
+                const data = await fetchRegister({
+                    q: regQuery.trim() || undefined,
+                    supplierId: regSupplierId || undefined,
+                    branchId: regBranchId || undefined,
+                    poCurrencyCode: regCurrency || undefined,
+                    dateFromUtc,
+                    dateToUtc,
+                    page: pageNum,
+                    pageSize,
+                });
+                allRows.push(...data.rows);
+                if (allRows.length >= data.total || data.rows.length < pageSize) break;
+                pageNum += 1;
+            }
+
+            if (allRows.length === 0) {
+                toast.error("No register rows to export.");
+                return;
+            }
+
+            await downloadExcel(
+                "raw-materials-landed-cost-register.xlsx",
+                "Landed Cost Register",
                 [
-                    { header: "Landed Cost No.", value: (r) => r.landedCostNo },
-                    { header: "PO No.", value: (r) => r.purchaseOrderNo },
-                    { header: "Supplier", value: (r) => r.supplierName },
-                    { header: "Branch / Warehouse", value: (r) => r.branchName },
-                    { header: "PO Currency", value: (r) => r.poCurrencyCode },
-                    { header: "PO Exchange Rate (to PHP)", numeric: true, value: (r) => r.poExchangeRate ?? "" },
-                    { header: "Materials & Packaging Purchase (PHP)", numeric: true, value: (r) => r.rmPkgPurchaseValue },
-                    { header: "Materials & Packaging Added Cost (PHP)", numeric: true, value: (r) => r.rmPkgAdditionalCost },
-                    { header: "Added Cost %", numeric: true, value: (r) => r.addedCostPct ?? "" },
-                    { header: "Materials & Packaging Landed Total (PHP)", numeric: true, value: (r) => r.rmPkgLandedTotal },
-                    { header: "Full PO Purchase (PHP)", numeric: true, value: (r) => r.poTotalShipmentValue },
-                    { header: "Full PO Charges (PHP)", numeric: true, value: (r) => r.poTotalLandedFee },
-                    { header: "Finished Goods Lines on PO", numeric: true, value: (r) => r.fgLineCount },
-                    { header: "Excluded Material/Packaging Lines", numeric: true, value: (r) => r.excludedLineCount },
-                    { header: "Finalized Date", value: (r) => formatInZone(r.finalizedAtUtc, timeZone) },
+                    { header: "Landed Cost No.", minWidth: 18, value: (r) => r.landedCostNo },
+                    { header: "PO No.", minWidth: 18, value: (r) => r.purchaseOrderNo },
+                    { header: "Supplier", minWidth: 22, value: (r) => r.supplierName },
+                    { header: "Branch / Warehouse", minWidth: 20, value: (r) => r.branchName },
+                    { header: "PO Currency", minWidth: 13, value: (r) => r.poCurrencyCode },
+                    { header: "PO Exchange Rate (to PHP)", format: "rate", value: (r) => r.poExchangeRate },
+                    { header: "Materials & Packaging Purchase (PHP)", format: "money4", value: (r) => r.rmPkgPurchaseValue },
+                    { header: "Materials & Packaging Added Cost (PHP)", format: "money4", value: (r) => r.rmPkgAdditionalCost },
+                    { header: "Added Cost %", format: "percent", value: (r) => r.addedCostPct },
+                    { header: "Materials & Packaging Landed Total (PHP)", format: "money4", value: (r) => r.rmPkgLandedTotal },
+                    { header: "Full PO Purchase (PHP)", format: "money4", value: (r) => r.poTotalShipmentValue },
+                    { header: "Full PO Charges (PHP)", format: "money4", value: (r) => r.poTotalLandedFee },
+                    { header: "Finished Goods Lines on PO", format: "integer", value: (r) => r.fgLineCount },
+                    { header: "Excluded Material/Packaging Lines", format: "integer", value: (r) => r.excludedLineCount },
+                    { header: "Finalized Date", minWidth: 22, value: (r) => formatInZone(r.finalizedAtUtc, timeZone) },
                 ],
-                data.rows
+                allRows
             );
-            toast.success(`Exported ${data.rows.length} register rows.`);
+            toast.success(`Exported ${allRows.length} register row${allRows.length === 1 ? "" : "s"} to Excel.`);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to export register CSV.");
+            toast.error(err instanceof Error ? err.message : "Failed to export register Excel.");
         }
     }, [regBranchId, regCurrency, regDateFrom, regDateTo, regQuery, regSupplierId, timeZone]);
 
-    const exportItemsCsv = useCallback(async () => {
+    const exportItemsExcel = useCallback(async () => {
         try {
-            const months = itemWindow === "all" ? null : Number(itemWindow);
-            const data = await fetchItemMedians({
-                windowMonths: months,
-                productTypeId: itemProductType || undefined,
-                q: itemQuery.trim() || undefined,
-                driftThresholdPct,
-                onlyWithPrices,
-                page: 1,
-                pageSize: 100,
-            });
-            downloadCsv(
-                "raw-materials-median-landed-costs.csv",
-                [
-                    { header: "Item Code", value: (r) => r.productCode },
-                    { header: "Item Name", value: (r) => r.productName },
-                    { header: "Product Type", value: (r) => r.productTypeName },
-                    { header: "UOM", value: (r) => r.uom },
-                    { header: "Eligible Prices", numeric: true, value: (r) => r.sampleCount },
-                    { header: "Total Eligible Qty", numeric: true, value: (r) => r.totalQuantity ?? "" },
-                    { header: "Lowest Landed (PHP)", numeric: true, value: (r) => r.minLandedUnitCost ?? "" },
-                    { header: "Highest Landed (PHP)", numeric: true, value: (r) => r.maxLandedUnitCost ?? "" },
-                    { header: "Spread %", numeric: true, value: (r) => r.spreadPct ?? "" },
-                    { header: "Latest Landed (PHP)", numeric: true, value: (r) => r.latestLandedUnitCost ?? "" },
-                    { header: "Median Landed Cost (PHP)", numeric: true, value: (r) => r.medianLandedUnitCost ?? "" },
-                    { header: "Median Purchase Cost (PHP)", numeric: true, value: (r) => r.medianPurchaseUnitCost ?? "" },
-                    { header: "Weighted Avg Landed (PHP)", numeric: true, value: (r) => r.weightedAvgLandedUnitCost ?? "" },
-                    { header: "Active Reference Cost (PHP)", numeric: true, value: (r) => r.referenceLandedUnitCost ?? "" },
-                    { header: "Change vs Reference %", numeric: true, value: (r) => r.changeVsReferencePct ?? "" },
-                    { header: "Item Master Cost (PHP)", numeric: true, value: (r) => r.itemMasterCost ?? "" },
-                ],
-                data.items
-            );
-            toast.success(`Exported ${data.items.length} item cost rows.`);
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to export item costs CSV.");
-        }
-    }, [driftThresholdPct, itemProductType, itemQuery, itemWindow, onlyWithPrices]);
+            const win = resolveFilterWindowParams(itemWindow, itemDateFrom, itemDateTo);
+            const allItems: ItemMediansPayload["items"] = [];
+            let pageNum = 1;
+            const pageSize = 100;
 
-    const exportComponentsCsv = useCallback(() => {
+            while (pageNum <= 50) {
+                const data = await fetchItemMedians({
+                    windowMonths: win.windowMonths,
+                    windowFromUtc: win.windowFromUtc,
+                    windowToUtc: win.windowToUtc,
+                    productTypeId: itemProductType || undefined,
+                    q: itemQuery.trim() || undefined,
+                    driftThresholdPct,
+                    onlyWithPrices,
+                    page: pageNum,
+                    pageSize,
+                });
+                allItems.push(...data.items);
+                if (allItems.length >= data.totalItems || data.items.length < pageSize) break;
+                pageNum += 1;
+            }
+
+            if (allItems.length === 0) {
+                toast.error("No item cost rows to export.");
+                return;
+            }
+
+            await downloadExcel(
+                "raw-materials-median-landed-costs.xlsx",
+                "Item Landed Costs",
+                [
+                    { header: "Item Code", minWidth: 18, value: (r) => r.productCode },
+                    { header: "Item Name", minWidth: 26, value: (r) => r.productName },
+                    { header: "Product Type", minWidth: 18, value: (r) => r.productTypeName },
+                    { header: "UOM", minWidth: 10, value: (r) => r.uom },
+                    { header: "Eligible Prices", format: "integer", value: (r) => r.sampleCount },
+                    { header: "Total Eligible Qty", format: "qty", value: (r) => r.totalQuantity },
+                    { header: "Lowest Landed (PHP)", format: "money4", value: (r) => r.minLandedUnitCost },
+                    { header: "Highest Landed (PHP)", format: "money4", value: (r) => r.maxLandedUnitCost },
+                    { header: "Spread %", format: "percent", value: (r) => r.spreadPct },
+                    { header: "Latest PO Landed (PHP)", format: "money4", value: (r) => r.latestLandedUnitCost },
+                    { header: "Median Landed (PHP)", format: "money4", value: (r) => r.medianLandedUnitCost },
+                    { header: "Median Base Price (PHP)", format: "money4", value: (r) => r.medianPurchaseUnitCost },
+                    { header: "Weighted Avg Landed (PHP)", format: "money4", value: (r) => r.weightedAvgLandedUnitCost },
+                    { header: "Posted Sheet Cost (PHP)", format: "money4", value: (r) => r.referenceLandedUnitCost },
+                    { header: "Median vs Posted %", format: "percent", value: (r) => r.changeVsReferencePct },
+                    { header: "Latest PO vs Posted %", format: "percent", value: (r) => r.latestVsReferencePct },
+                    { header: "Product Master Cost (PHP)", format: "money4", value: (r) => r.itemMasterCost },
+                ],
+                allItems
+            );
+            toast.success(`Exported ${allItems.length} item cost row${allItems.length === 1 ? "" : "s"} to Excel.`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export item costs Excel.");
+        }
+    }, [
+        driftThresholdPct,
+        itemDateFrom,
+        itemDateTo,
+        itemProductType,
+        itemQuery,
+        itemWindow,
+        onlyWithPrices,
+        resolveFilterWindowParams,
+    ]);
+
+    const exportSheetsExcel = useCallback(async () => {
+        try {
+            const allSheets: SheetSummaryRow[] = [];
+            let pageNum = 1;
+            const pageSize = 100;
+
+            while (pageNum <= 50) {
+                const data = await fetchSheets({
+                    status: sheetStatusFilter || undefined,
+                    q: sheetQuery.trim() || undefined,
+                    page: pageNum,
+                    pageSize,
+                });
+                allSheets.push(...data.rows);
+                if (allSheets.length >= data.total || data.rows.length < pageSize) break;
+                pageNum += 1;
+            }
+
+            if (allSheets.length === 0) {
+                toast.error("No reference cost sheets to export.");
+                return;
+            }
+
+            await downloadExcel(
+                "raw-materials-reference-cost-sheets.xlsx",
+                "Reference Cost Sheets",
+                [
+                    { header: "Sheet No.", minWidth: 20, value: (r) => r.sheetNo },
+                    { header: "Version", format: "integer", minWidth: 10, value: (r) => r.currentRevision },
+                    { header: "Status", minWidth: 14, value: (r) => r.status },
+                    { header: "Price Window", minWidth: 16, value: (r) => formatWindowLabel(r.windowMonths, r.windowFromUtc) },
+                    {
+                        header: "Window Start",
+                        minWidth: 22,
+                        value: (r) => (r.windowFromUtc ? formatInZone(r.windowFromUtc, timeZone) : "All time"),
+                    },
+                    { header: "As-Of Cutoff Date", minWidth: 22, value: (r) => formatInZone(r.windowToUtc, timeZone) },
+                    { header: "Items", format: "integer", minWidth: 10, value: (r) => r.itemCount },
+                    { header: "Posting Reference", minWidth: 22, value: (r) => r.postingRef || "-" },
+                    { header: "Prepared By", minWidth: 20, value: (r) => r.createdByName },
+                    { header: "Created Date", minWidth: 22, value: (r) => formatInZone(r.createdAtUtc, timeZone) },
+                    { header: "Approved By", minWidth: 20, value: (r) => r.approvedByName || "-" },
+                    { header: "Approved Date", minWidth: 22, value: (r) => formatInZone(r.approvedAtUtc, timeZone) },
+                    { header: "Posted By", minWidth: 20, value: (r) => r.postedByName || "-" },
+                    { header: "Posted Date", minWidth: 22, value: (r) => formatInZone(r.postedAtUtc, timeZone) },
+                    { header: "Finalized By", minWidth: 20, value: (r) => r.finalizedByName || "-" },
+                    { header: "Finalized Date", minWidth: 22, value: (r) => formatInZone(r.finalizedAtUtc, timeZone) },
+                    { header: "Remarks", minWidth: 24, maxWidth: 50, value: (r) => r.remarks || "-" },
+                ],
+                allSheets
+            );
+            toast.success(`Exported ${allSheets.length} reference cost sheet${allSheets.length === 1 ? "" : "s"} to Excel.`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export reference cost sheets Excel.");
+        }
+    }, [sheetQuery, sheetStatusFilter, timeZone]);
+
+    const exportSheetDetailExcel = useCallback(
+        async (detail: SheetDetailPayload) => {
+            if (!detail.items.length) {
+                toast.error("No saved item rows to export for this cost sheet.");
+                return;
+            }
+            try {
+                const s = detail.sheet;
+                const safeSheetNo = s.sheetNo.replace(/[^a-zA-Z0-9_-]/g, "_");
+                await downloadExcel(
+                    `${safeSheetNo}-v${s.currentRevision}.xlsx`,
+                    `${s.sheetNo} v${s.currentRevision}`,
+                    [
+                        { header: "Sheet No.", minWidth: 20, value: () => s.sheetNo },
+                        { header: "Version", format: "integer", minWidth: 10, value: () => s.currentRevision },
+                        { header: "Status", minWidth: 14, value: () => s.status },
+                        { header: "Posting Reference", minWidth: 22, value: () => s.postingRef || "-" },
+                        { header: "Price Window", minWidth: 16, value: () => formatWindowLabel(s.windowMonths, s.windowFromUtc) },
+                        { header: "As-Of Cutoff Date", minWidth: 22, value: () => formatInZone(s.windowToUtc, timeZone) },
+                        { header: "Item Code", minWidth: 18, value: (i) => i.productCode },
+                        { header: "Item Name", minWidth: 26, value: (i) => i.productName },
+                        { header: "Product Type", minWidth: 18, value: (i) => i.productTypeName },
+                        { header: "UOM", minWidth: 10, value: (i) => i.uom },
+                        { header: "Prices Used", format: "integer", value: (i) => i.sampleCount },
+                        { header: "Total Accepted Qty", format: "qty", value: (i) => i.totalQuantity },
+                        { header: "Lowest Landed (PHP)", format: "money4", value: (i) => i.minLandedUnitCost },
+                        { header: "Highest Landed (PHP)", format: "money4", value: (i) => i.maxLandedUnitCost },
+                        { header: "Median Base Price (PHP)", format: "money4", value: (i) => i.medianPurchaseUnitCost },
+                        { header: "Median Landed (PHP)", format: "money4", value: (i) => i.medianLandedUnitCost },
+                        { header: "Weighted Average (PHP)", format: "money4", value: (i) => i.weightedAvgLandedUnitCost },
+                        { header: "Latest PO Landed (PHP)", format: "money4", value: (i) => i.latestLandedUnitCost },
+                        { header: "Prior Sheet Median (PHP)", format: "money4", value: (i) => i.previousMedianLandedUnitCost },
+                        { header: "Change vs Prior %", format: "percent", value: (i) => i.changeVsSavedPreviousPct },
+                        { header: "Posted Sheet Cost (PHP)", format: "money4", value: (i) => i.liveReferenceLandedUnitCost },
+                    ],
+                    detail.items
+                );
+                toast.success(
+                    `Exported ${detail.items.length} item row${detail.items.length === 1 ? "" : "s"} from ${s.sheetNo} to Excel.`
+                );
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to export cost sheet Excel.");
+            }
+        },
+        [timeZone]
+    );
+
+    const exportComponentsExcel = useCallback(async () => {
         if (!reportData || reportData.rows.length === 0) {
             toast.error("No cost component rows to export.");
             return;
         }
-        downloadCsv(
-            "raw-materials-cost-components.csv",
-            [
-                { header: "Expense Type", value: (r) => r.expenseType },
-                { header: "PO Count", numeric: true, value: (r) => r.poCount },
-                { header: "Total Amount (PHP)", numeric: true, value: (r) => r.totalAmountPhp },
-                { header: "Average per PO (PHP)", numeric: true, value: (r) => r.avgPerPoPhp },
-                { header: "Share of Additional Cost %", numeric: true, value: (r) => r.shareOfAdditionalCostPct ?? "" },
-                { header: "% of PO Purchase Value", numeric: true, value: (r) => r.pctOfPoPurchaseValue ?? "" },
-            ],
-            reportData.rows
-        );
-        toast.success(`Exported ${reportData.rows.length} cost component rows.`);
+        try {
+            await downloadExcel(
+                "raw-materials-cost-components.xlsx",
+                "Cost Components",
+                [
+                    { header: "Charge Type", minWidth: 24, value: (r) => r.expenseType },
+                    { header: "PO Count", format: "integer", value: (r) => r.poCount },
+                    { header: "Total Amount (PHP)", format: "money4", value: (r) => r.totalAmountPhp },
+                    { header: "Average per PO (PHP)", format: "money4", value: (r) => r.avgPerPoPhp },
+                    { header: "Share of Additional Cost %", format: "percent", value: (r) => r.shareOfAdditionalCostPct },
+                    { header: "% of PO Purchase Value", format: "percent", value: (r) => r.pctOfPoPurchaseValue },
+                ],
+                reportData.rows
+            );
+            toast.success(
+                `Exported ${reportData.rows.length} cost component row${reportData.rows.length === 1 ? "" : "s"} to Excel.`
+            );
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export cost components Excel.");
+        }
     }, [reportData]);
 
     const resetRegisterFilters = useCallback(() => {
@@ -729,6 +923,16 @@ export function useRawMaterialsLandedCost() {
             setItemWindow(v);
             setItemPage(1);
         },
+        itemDateFrom,
+        setItemDateFrom: (v: string) => {
+            setItemDateFrom(v);
+            setItemPage(1);
+        },
+        itemDateTo,
+        setItemDateTo: (v: string) => {
+            setItemDateTo(v);
+            setItemPage(1);
+        },
         itemProductType,
         setItemProductType: (v: string) => {
             setItemProductType(v);
@@ -784,6 +988,10 @@ export function useRawMaterialsLandedCost() {
         reportLoading,
         reportWindow,
         setReportWindow,
+        reportDateFrom,
+        setReportDateFrom,
+        reportDateTo,
+        setReportDateTo,
         reportSupplierId,
         setReportSupplierId,
         reportBranchId,
@@ -807,10 +1015,12 @@ export function useRawMaterialsLandedCost() {
         requestRestoreLine,
         requestSheetTransition,
         confirmPendingAction,
-        // CSV
-        exportRegisterCsv,
-        exportItemsCsv,
-        exportComponentsCsv,
+        // Excel exports
+        exportRegisterExcel,
+        exportItemsExcel,
+        exportSheetsExcel,
+        exportSheetDetailExcel,
+        exportComponentsExcel,
         // Refresh all
         refreshCurrent: () => {
             void loadItemMedians();

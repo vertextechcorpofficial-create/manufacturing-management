@@ -32,7 +32,7 @@ export function KpiCards({ kpis, driftThresholdPct, loading }: KpiCardsProps) {
             borderAccent: "border-t-indigo-500",
         },
         {
-            label: "Items with Active Cost",
+            label: "Items with Posted Cost",
             value: kpis ? kpis.itemsWithReferenceCount.toLocaleString("en-PH") : "-",
             sub: "From Posted / Finalized sheets",
             icon: CheckCircle2,
@@ -40,15 +40,15 @@ export function KpiCards({ kpis, driftThresholdPct, loading }: KpiCardsProps) {
             borderAccent: "border-t-emerald-500",
         },
         {
-            label: `Items with Price Change (>${driftThresholdPct}%)`,
+            label: `Latest PO Price Alerts (>${driftThresholdPct}%)`,
             value:
                 kpis && kpis.driftingItemCount !== null
                     ? kpis.driftingItemCount.toLocaleString("en-PH")
                     : "-",
             sub:
                 kpis && kpis.driftingItemCount === null
-                    ? "Post a cost sheet to monitor changes"
-                    : "Latest price vs. active cost",
+                    ? "Post a cost sheet to monitor alerts"
+                    : "Latest PO landed vs. posted cost",
             icon: AlertTriangle,
             accent: "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300",
             borderAccent: "border-t-amber-500",

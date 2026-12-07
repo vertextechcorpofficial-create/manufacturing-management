@@ -1,3 +1,4 @@
+import { formatInZone, isValidTimeZone, nowUtcSql } from "@/lib/datetime";
 import type {
     ComboboxOption,
     CurrencyOption,
@@ -119,9 +120,68 @@ export function buildCurrencyComboboxOptions(
     ];
 }
 
-export function formatWindowLabel(windowMonths: number | null | undefined): string {
-    if (windowMonths === null || windowMonths === undefined) return "All time";
+export function formatWindowLabel(
+    windowMonths: number | null | undefined,
+    windowFromUtc?: string | null
+): string {
+    if (windowMonths === null || windowMonths === undefined) {
+        return windowFromUtc ? "Custom range" : "All time";
+    }
     return `Last ${windowMonths} month${windowMonths === 1 ? "" : "s"}`;
+}
+
+/**
+ * Converts a local calendar date (`YYYY-MM-DD`) + wall clock (`00:00:00` or `23:59:59`)
+ * in the configured General Settings timezone into a UTC SQL string (`YYYY-MM-DD HH:mm:ss`).
+ * When `clampToNow` is true, future instants (e.g. end of today) are clamped to the current UTC instant.
+ */
+export function calendarDateToUtcSql(
+    dateStr: string,
+    wallTime: "00:00:00" | "23:59:59",
+    timeZone: string | null,
+    clampToNow = false
+): string | undefined {
+    const trimmed = dateStr.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return undefined;
+    let exactUtcMs: number;
+    const [y, m, d] = trimmed.split("-").map(Number);
+    const [hh, mm, ss] = wallTime.split(":").map(Number);
+    const targetUtcApprox = Date.UTC(y, m - 1, d, hh, mm, ss);
+
+    if (!isValidTimeZone(timeZone)) {
+        exactUtcMs = targetUtcApprox;
+    } else {
+        const zonedAtApprox = formatInZone(new Date(targetUtcApprox), timeZone);
+        if (!zonedAtApprox || zonedAtApprox === "-") {
+            exactUtcMs = targetUtcApprox;
+        } else {
+            const [zDate, zTime] = zonedAtApprox.split(" ");
+            const [zy, zm, zd] = zDate.split("-").map(Number);
+            const [zhh, zmm, zss] = zTime.split(":").map(Number);
+            const zonedMs = Date.UTC(zy, zm - 1, zd, zhh, zmm, zss);
+            const offsetMs = zonedMs - targetUtcApprox;
+            exactUtcMs = targetUtcApprox - offsetMs;
+        }
+    }
+
+    if (clampToNow && exactUtcMs > Date.now()) {
+        return nowUtcSql(new Date()) || undefined;
+    }
+    return nowUtcSql(new Date(exactUtcMs)) || undefined;
+}
+
+/**
+ * Extracts `YYYY-MM-DD` in the configured timezone from a persisted UTC timestamp.
+ */
+export function utcToCalendarDate(
+    utcValue: string | null | undefined,
+    timeZone: string | null
+): string {
+    if (!utcValue) return "";
+    const formatted = formatInZone(utcValue, timeZone);
+    if (!formatted || formatted === "-" || formatted.length < 10) return "";
+    const datePart = formatted.slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? datePart : "";
 }
 
 export function exclusionReasonLabel(code: ExclusionReasonCode): string {

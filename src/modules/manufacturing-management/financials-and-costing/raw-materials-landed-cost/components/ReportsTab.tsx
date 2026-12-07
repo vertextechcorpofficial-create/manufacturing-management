@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import { Download, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
     Table,
@@ -36,6 +37,7 @@ const WINDOW_OPTIONS: ComboboxOption[] = [
     { value: "6", label: "Last 6 months" },
     { value: "12", label: "Last 12 months" },
     { value: "all", label: "All time" },
+    { value: "custom", label: "Custom date range" },
 ];
 
 interface ReportsTabProps {
@@ -44,14 +46,18 @@ interface ReportsTabProps {
     filters: FilterOptionsPayload | null;
     liveForex: LiveForexPayload | null;
     windowValue: string;
+    dateFrom: string;
+    dateTo: string;
     supplierId: string;
     branchId: string;
     poCurrencyCode: string;
     onWindowChange: (val: string) => void;
+    onDateFromChange: (val: string) => void;
+    onDateToChange: (val: string) => void;
     onSupplierChange: (val: string) => void;
     onBranchChange: (val: string) => void;
     onCurrencyChange: (val: string) => void;
-    onExportComponentsCsv: () => void;
+    onExportComponentsExcel: () => void;
 }
 
 export function ReportsTab({
@@ -60,14 +66,18 @@ export function ReportsTab({
     filters,
     liveForex,
     windowValue,
+    dateFrom,
+    dateTo,
     supplierId,
     branchId,
     poCurrencyCode,
     onWindowChange,
+    onDateFromChange,
+    onDateToChange,
     onSupplierChange,
     onBranchChange,
     onCurrencyChange,
-    onExportComponentsCsv,
+    onExportComponentsExcel,
 }: ReportsTabProps) {
     const supplierOptions: ComboboxOption[] = [
         { value: "", label: "All suppliers" },
@@ -104,46 +114,73 @@ export function ReportsTab({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={onExportComponentsCsv}
+                        onClick={onExportComponentsExcel}
                         disabled={loading || !data || data.rows.length === 0}
                     >
                         <Download className="mr-1.5 h-3.5 w-3.5" />
-                        Export CSV
+                        Export Excel
                     </Button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 border-b bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <FilterCombobox
-                        value={windowValue}
-                        onValueChange={onWindowChange}
-                        options={WINDOW_OPTIONS}
-                        placeholder="Time Window"
-                        className="w-full bg-background"
-                    />
-                    <FilterCombobox
-                        value={supplierId}
-                        onValueChange={onSupplierChange}
-                        options={supplierOptions}
-                        placeholder="All suppliers"
-                        searchPlaceholder="Search supplier..."
-                        className="w-full bg-background"
-                    />
-                    <FilterCombobox
-                        value={branchId}
-                        onValueChange={onBranchChange}
-                        options={branchOptions}
-                        placeholder="All branches"
-                        searchPlaceholder="Search branch..."
-                        className="w-full bg-background"
-                    />
-                    <FilterCombobox
-                        value={poCurrencyCode}
-                        onValueChange={onCurrencyChange}
-                        options={currencyOptions}
-                        placeholder="All currencies"
-                        searchPlaceholder="Search ISO currency..."
-                        className="w-full bg-background"
-                    />
+                <div className="space-y-2.5 border-b bg-muted/20 p-4">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                        <FilterCombobox
+                            value={windowValue}
+                            onValueChange={onWindowChange}
+                            options={WINDOW_OPTIONS}
+                            placeholder="Time Window"
+                            className="w-full bg-background"
+                        />
+                        <FilterCombobox
+                            value={supplierId}
+                            onValueChange={onSupplierChange}
+                            options={supplierOptions}
+                            placeholder="All suppliers"
+                            searchPlaceholder="Search supplier..."
+                            className="w-full bg-background"
+                        />
+                        <FilterCombobox
+                            value={branchId}
+                            onValueChange={onBranchChange}
+                            options={branchOptions}
+                            placeholder="All branches"
+                            searchPlaceholder="Search branch..."
+                            className="w-full bg-background"
+                        />
+                        <FilterCombobox
+                            value={poCurrencyCode}
+                            onValueChange={onCurrencyChange}
+                            options={currencyOptions}
+                            placeholder="All currencies"
+                            searchPlaceholder="Search ISO currency..."
+                            className="w-full bg-background"
+                        />
+                    </div>
+                    {windowValue === "custom" ? (
+                        <div className="flex flex-wrap items-center gap-2.5 rounded-lg border bg-background/80 px-3 py-2">
+                            <span className="text-xs font-medium text-muted-foreground">Custom Date Range:</span>
+                            <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-muted-foreground">From</span>
+                                <Input
+                                    type="date"
+                                    aria-label="Report custom range start date"
+                                    value={dateFrom}
+                                    onChange={(e) => onDateFromChange(e.target.value)}
+                                    className="h-8 w-40 bg-background text-xs"
+                                />
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-muted-foreground">To</span>
+                                <Input
+                                    type="date"
+                                    aria-label="Report custom range end date"
+                                    value={dateTo}
+                                    onChange={(e) => onDateToChange(e.target.value)}
+                                    className="h-8 w-40 bg-background text-xs"
+                                />
+                            </div>
+                        </div>
+                    ) : null}
                 </div>
 
                 <div className="space-y-4 p-5">

@@ -12,6 +12,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -29,7 +30,13 @@ import {
     previewSheet,
     updateDraftSheetApi,
 } from "../services/api";
-import { formatPhp, formatQty, generateIdempotencyKey } from "../utils/format";
+import {
+    calendarDateToUtcSql,
+    formatPhp,
+    formatQty,
+    generateIdempotencyKey,
+    utcToCalendarDate,
+} from "../utils/format";
 import { FilterCombobox } from "./FilterCombobox";
 import type { ComboboxOption, SheetDetailPayload, SheetPreviewPayload } from "../types";
 
@@ -38,6 +45,7 @@ const WINDOW_OPTIONS: ComboboxOption[] = [
     { value: "6", label: "Last 6 months" },
     { value: "12", label: "Last 12 months" },
     { value: "all", label: "All time" },
+    { value: "custom", label: "Custom date range" },
 ];
 
 export interface DraftModalMode {
@@ -47,6 +55,10 @@ export interface DraftModalMode {
     expectedRevision?: number;
     initialRemarks?: string | null;
     initialWindowMonths: number | null;
+    initialWindowFromUtc?: string | null;
+    initialWindowToUtc?: string | null;
+    initialCustomDateFrom?: string;
+    initialCustomDateTo?: string;
     productIds: number[];
     revisedFromSnapshotId?: number | null;
     reversesSnapshotId?: number | null;
@@ -70,6 +82,8 @@ export function CreateEditDraftModal({
     onSaved,
 }: CreateEditDraftModalProps) {
     const [windowVal, setWindowVal] = useState<string>("12");
+    const [customDateFrom, setCustomDateFrom] = useState<string>("");
+    const [customDateTo, setCustomDateTo] = useState<string>("");
     const [remarks, setRemarks] = useState<string>("");
     const [preview, setPreview] = useState<SheetPreviewPayload | null>(null);
     const [loadingPreview, setLoadingPreview] = useState(false);
@@ -83,12 +97,31 @@ export function CreateEditDraftModal({
             setPreview(null);
             setRevalidatedNotice(null);
             setRemarks("");
+            setCustomDateFrom("");
+            setCustomDateTo("");
             setDidChangeWindow(false);
             return;
         }
 
-        const initialWinStr = mode.initialWindowMonths === null ? "all" : String(mode.initialWindowMonths);
+        const isInitialCustom =
+            mode.initialWindowMonths === null &&
+            Boolean(mode.initialCustomDateFrom || mode.initialCustomDateTo || mode.initialWindowFromUtc);
+        const initialWinStr =
+            mode.initialWindowMonths !== null
+                ? String(mode.initialWindowMonths)
+                : isInitialCustom
+                  ? "custom"
+                  : "all";
+        const initFromDate =
+            mode.initialCustomDateFrom ||
+            (isInitialCustom ? utcToCalendarDate(mode.initialWindowFromUtc, timeZone) : "");
+        const initToDate =
+            mode.initialCustomDateTo ||
+            (isInitialCustom ? utcToCalendarDate(mode.initialWindowToUtc, timeZone) : "");
+
         setWindowVal(initialWinStr);
+        setCustomDateFrom(initFromDate);
+        setCustomDateTo(initToDate);
         // Never auto-fill on Create; only load persisted remarks when explicitly editing an existing Draft
         setRemarks(mode.kind === "edit" ? mode.initialRemarks || "" : "");
         setRevalidatedNotice(null);
@@ -99,8 +132,21 @@ export function CreateEditDraftModal({
         const loadInitialPreview = async () => {
             setLoadingPreview(true);
             try {
+                const initFromUtc = isInitialCustom
+                    ? initFromDate
+                        ? calendarDateToUtcSql(initFromDate, "00:00:00", timeZone)
+                        : mode.initialWindowFromUtc ?? null
+                    : null;
+                const initToUtc = isInitialCustom
+                    ? initToDate
+                        ? calendarDateToUtcSql(initToDate, "23:59:59", timeZone, true)
+                        : mode.initialWindowToUtc ?? null
+                    : null;
+
                 const data = await previewSheet({
                     windowMonths: mode.initialWindowMonths,
+                    windowFromUtc: initFromUtc,
+                    windowToUtc: initToUtc,
                     productIds: mode.productIds,
                 });
                 if (!cancelled) {
@@ -123,14 +169,34 @@ export function CreateEditDraftModal({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mode]);
 
-    const runRevalidation = async (nextWindowVal: string) => {
+    const runRevalidation = async (
+        nextWindowVal: string,
+        nextFromDate = customDateFrom,
+        nextToDate = customDateTo
+    ) => {
         if (!mode) return;
-        const months = nextWindowVal === "all" ? null : Number(nextWindowVal);
+        const isCustom = nextWindowVal === "custom";
+        if (isCustom && nextFromDate && nextToDate && nextFromDate > nextToDate) {
+            toast.error("Start date must be on or before the end date.");
+            return;
+        }
+        const months = nextWindowVal === "all" || isCustom ? null : Number(nextWindowVal);
+        const windowFromUtc =
+            isCustom && nextFromDate
+                ? calendarDateToUtcSql(nextFromDate, "00:00:00", timeZone) ?? null
+                : null;
+        const windowToUtc =
+            isCustom && nextToDate
+                ? calendarDateToUtcSql(nextToDate, "23:59:59", timeZone, true) ?? null
+                : null;
+
         setLoadingPreview(true);
         setRevalidatedNotice(null);
         try {
             const data = await previewSheet({
                 windowMonths: months,
+                windowFromUtc,
+                windowToUtc,
                 productIds: mode.productIds,
             });
             setPreview(data);
@@ -145,7 +211,17 @@ export function CreateEditDraftModal({
 
     const handleWindowChange = (nextVal: string) => {
         setWindowVal(nextVal);
-        void runRevalidation(nextVal);
+        void runRevalidation(nextVal, customDateFrom, customDateTo);
+    };
+
+    const handleCustomDateFromChange = (nextFrom: string) => {
+        setCustomDateFrom(nextFrom);
+        void runRevalidation("custom", nextFrom, customDateTo);
+    };
+
+    const handleCustomDateToChange = (nextTo: string) => {
+        setCustomDateTo(nextTo);
+        void runRevalidation("custom", customDateFrom, nextTo);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -166,6 +242,7 @@ export function CreateEditDraftModal({
             if (mode.kind === "create") {
                 const res = await createDraftSheetApi({
                     windowMonths: preview.windowMonths,
+                    windowFromUtc: preview.windowFromUtc,
                     windowToUtc: preview.windowToUtc,
                     productIds: preview.items.map((i) => i.productId),
                     previewHash: preview.previewHash,
@@ -185,6 +262,7 @@ export function CreateEditDraftModal({
                     remarks: remarks.trim() || null,
                     refresh: true,
                     windowMonths: preview.windowMonths,
+                    windowFromUtc: preview.windowFromUtc,
                     windowToUtc: preview.windowToUtc,
                     productIds: preview.items.map((i) => i.productId),
                     previewHash: preview.previewHash,
@@ -251,45 +329,75 @@ export function CreateEditDraftModal({
                                 </div>
                             ) : null}
 
-                            <div className="grid grid-cols-1 gap-4 rounded-xl border bg-muted/20 p-4 md:grid-cols-12">
-                                <div className="space-y-1.5 md:col-span-4">
-                                    <Label className="text-xs font-medium text-muted-foreground">Price Window</Label>
-                                    <FilterCombobox
-                                        value={windowVal}
-                                        onValueChange={handleWindowChange}
-                                        options={WINDOW_OPTIONS}
-                                        placeholder="Select window"
-                                        disabled={loadingPreview || submitting}
-                                        className="w-full bg-background"
-                                    />
-                                </div>
-                                <div className="space-y-1 md:col-span-5">
-                                    <p className="text-xs font-medium text-muted-foreground">Date Range</p>
-                                    <p className="pt-1.5 text-xs font-semibold text-foreground tabular-nums">
-                                        {preview.windowFromUtc
-                                            ? `${formatInZone(preview.windowFromUtc, timeZone)} → ${formatInZone(preview.windowToUtc, timeZone)}`
-                                            : `All finalized up to ${formatInZone(preview.windowToUtc, timeZone)}`}
-                                    </p>
-                                </div>
-                                <div className="flex items-end justify-between gap-3 md:col-span-3">
-                                    <div>
-                                        <p className="text-xs font-medium text-muted-foreground">Included</p>
-                                        <p className="mt-0.5 text-xs font-semibold tabular-nums">
-                                            {preview.items.length} item{preview.items.length === 1 ? "" : "s"} • {preview.totalSampleRows} price{preview.totalSampleRows === 1 ? "" : "s"}
+                            <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
+                                <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+                                    <div className="space-y-1.5 md:col-span-4">
+                                        <Label className="text-xs font-medium text-muted-foreground">Price Window</Label>
+                                        <FilterCombobox
+                                            value={windowVal}
+                                            onValueChange={handleWindowChange}
+                                            options={WINDOW_OPTIONS}
+                                            placeholder="Select window"
+                                            disabled={loadingPreview || submitting}
+                                            className="w-full bg-background"
+                                        />
+                                    </div>
+                                    <div className="space-y-1 md:col-span-5">
+                                        <p className="text-xs font-medium text-muted-foreground">Date Range</p>
+                                        <p className="pt-1.5 text-xs font-semibold text-foreground tabular-nums">
+                                            {preview.windowFromUtc
+                                                ? `${formatInZone(preview.windowFromUtc, timeZone)} → ${formatInZone(preview.windowToUtc, timeZone)}`
+                                                : `All finalized up to ${formatInZone(preview.windowToUtc, timeZone)}`}
                                         </p>
                                     </div>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={loadingPreview || submitting}
-                                        onClick={() => void runRevalidation(windowVal)}
-                                        className="h-9 shrink-0 text-xs"
-                                    >
-                                        <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loadingPreview ? "animate-spin" : ""}`} />
-                                        Refresh Prices
-                                    </Button>
+                                    <div className="flex items-end justify-between gap-3 md:col-span-3">
+                                        <div>
+                                            <p className="text-xs font-medium text-muted-foreground">Included</p>
+                                            <p className="mt-0.5 text-xs font-semibold tabular-nums">
+                                                {preview.items.length} item{preview.items.length === 1 ? "" : "s"} • {preview.totalSampleRows} price{preview.totalSampleRows === 1 ? "" : "s"}
+                                            </p>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={loadingPreview || submitting}
+                                            onClick={() => void runRevalidation(windowVal, customDateFrom, customDateTo)}
+                                            className="h-9 shrink-0 text-xs"
+                                        >
+                                            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loadingPreview ? "animate-spin" : ""}`} />
+                                            Refresh Prices
+                                        </Button>
+                                    </div>
                                 </div>
+
+                                {windowVal === "custom" ? (
+                                    <div className="flex flex-wrap items-center gap-3 border-t pt-3">
+                                        <span className="text-xs font-medium text-muted-foreground">Custom Date Range:</span>
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="text-xs text-muted-foreground">From</span>
+                                            <Input
+                                                type="date"
+                                                aria-label="Draft custom range start date"
+                                                value={customDateFrom}
+                                                disabled={loadingPreview || submitting}
+                                                onChange={(e) => handleCustomDateFromChange(e.target.value)}
+                                                className="h-8 w-40 bg-background text-xs"
+                                            />
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="text-xs text-muted-foreground">To</span>
+                                            <Input
+                                                type="date"
+                                                aria-label="Draft custom range end date"
+                                                value={customDateTo}
+                                                disabled={loadingPreview || submitting}
+                                                onChange={(e) => handleCustomDateToChange(e.target.value)}
+                                                className="h-8 w-40 bg-background text-xs"
+                                            />
+                                        </div>
+                                    </div>
+                                ) : null}
                             </div>
 
                             <div className="overflow-x-auto rounded-xl border">
@@ -300,8 +408,8 @@ export function CreateEditDraftModal({
                                             <TableHead className="whitespace-nowrap">Type</TableHead>
                                             <TableHead className="whitespace-nowrap text-right">Prices</TableHead>
                                             <TableHead className="whitespace-nowrap text-right">Accepted Qty</TableHead>
-                                            <TableHead className="whitespace-nowrap text-right">Median Purchase</TableHead>
-                                            <TableHead className="whitespace-nowrap text-right">Median Landed Cost</TableHead>
+                                            <TableHead className="whitespace-nowrap text-right">Median Base Price</TableHead>
+                                            <TableHead className="whitespace-nowrap text-right">Median Landed</TableHead>
                                             <TableHead className="whitespace-nowrap text-right">Weighted Average</TableHead>
                                         </TableRow>
                                     </TableHeader>

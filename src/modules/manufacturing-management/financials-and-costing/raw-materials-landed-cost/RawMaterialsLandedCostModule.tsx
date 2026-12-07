@@ -188,6 +188,8 @@ export default function RawMaterialsLandedCostModule() {
                             filters={state.filters}
                             excluded={state.itemData?.excluded ?? null}
                             windowValue={state.itemWindow}
+                            dateFrom={state.itemDateFrom}
+                            dateTo={state.itemDateTo}
                             productTypeId={state.itemProductType}
                             query={state.itemQuery}
                             driftThresholdPct={state.driftThresholdPct}
@@ -196,6 +198,8 @@ export default function RawMaterialsLandedCostModule() {
                             timeZone={state.timeZone}
                             trendByProduct={state.trendByProduct}
                             onWindowChange={state.setItemWindow}
+                            onDateFromChange={state.setItemDateFrom}
+                            onDateToChange={state.setItemDateTo}
                             onProductTypeChange={state.setItemProductType}
                             onQueryChange={state.setItemQuery}
                             onDriftThresholdChange={state.setDriftThresholdPct}
@@ -208,7 +212,7 @@ export default function RawMaterialsLandedCostModule() {
                             onOpenExcluded={() => state.setExcludedOpen(true)}
                             onRequestExclude={state.requestExcludeLine}
                             onOpenCreateDraft={state.openCreateDraftFromSelection}
-                            onExportCsv={() => void state.exportItemsCsv()}
+                            onExportExcel={() => void state.exportItemsExcel()}
                         />
                     </TabPanelMotion>
                 ) : null}
@@ -240,7 +244,7 @@ export default function RawMaterialsLandedCostModule() {
                             onPageChange={state.setRegPage}
                             onPageSizeChange={state.setRegPageSize}
                             onOpenDetail={(id) => void state.openRegisterDetail(id)}
-                            onExportCsv={() => void state.exportRegisterCsv()}
+                            onExportExcel={() => void state.exportRegisterExcel()}
                         />
                     </TabPanelMotion>
                 ) : null}
@@ -261,6 +265,7 @@ export default function RawMaterialsLandedCostModule() {
                             onPageChange={state.setSheetPage}
                             onPageSizeChange={state.setSheetPageSize}
                             onOpenDetail={(id) => void state.openSheetDetail(id)}
+                            onExportExcel={() => void state.exportSheetsExcel()}
                         />
                     </TabPanelMotion>
                 ) : null}
@@ -273,14 +278,18 @@ export default function RawMaterialsLandedCostModule() {
                             filters={state.filters}
                             liveForex={state.liveForex}
                             windowValue={state.reportWindow}
+                            dateFrom={state.reportDateFrom}
+                            dateTo={state.reportDateTo}
                             supplierId={state.reportSupplierId}
                             branchId={state.reportBranchId}
                             poCurrencyCode={state.reportCurrency}
                             onWindowChange={state.setReportWindow}
+                            onDateFromChange={state.setReportDateFrom}
+                            onDateToChange={state.setReportDateTo}
                             onSupplierChange={state.setReportSupplierId}
                             onBranchChange={state.setReportBranchId}
                             onCurrencyChange={state.setReportCurrency}
-                            onExportComponentsCsv={state.exportComponentsCsv}
+                            onExportComponentsExcel={() => void state.exportComponentsExcel()}
                         />
                     </TabPanelMotion>
                 ) : null}
@@ -323,6 +332,7 @@ export default function RawMaterialsLandedCostModule() {
                 onEditDraft={state.openEditDraft}
                 onRequestTransition={state.requestSheetTransition}
                 onReviseRejected={state.openReviseRejected}
+                onExportExcel={(detail) => void state.exportSheetDetailExcel(detail)}
             />
 
             <ReasonModal

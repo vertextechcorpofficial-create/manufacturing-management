@@ -51,7 +51,7 @@ interface RegisterTabProps {
     onPageChange: (p: number) => void;
     onPageSizeChange: (size: number) => void;
     onOpenDetail: (computationId: number) => void;
-    onExportCsv: () => void;
+    onExportExcel: () => void;
 }
 
 export function RegisterTab({
@@ -79,7 +79,7 @@ export function RegisterTab({
     onPageChange,
     onPageSizeChange,
     onOpenDetail,
-    onExportCsv,
+    onExportExcel,
 }: RegisterTabProps) {
     const supplierOptions: ComboboxOption[] = [
         { value: "", label: "All suppliers" },
@@ -113,9 +113,9 @@ export function RegisterTab({
                         Materials &amp; Packaging totals from finalized purchase orders (all monetary amounts shown in PHP).
                     </p>
                 </div>
-                <Button type="button" variant="outline" size="sm" onClick={onExportCsv} disabled={loading || rows.length === 0}>
+                <Button type="button" variant="outline" size="sm" onClick={onExportExcel} disabled={loading || rows.length === 0}>
                     <Download className="mr-1.5 h-3.5 w-3.5" />
-                    Export CSV
+                    Export Excel
                 </Button>
             </div>
 

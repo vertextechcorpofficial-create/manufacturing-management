@@ -46,6 +46,7 @@ const WINDOW_OPTIONS: ComboboxOption[] = [
     { value: "6", label: "Last 6 months" },
     { value: "12", label: "Last 12 months" },
     { value: "all", label: "All time" },
+    { value: "custom", label: "Custom date range" },
 ];
 
 interface ItemCostsTabProps {
@@ -57,6 +58,8 @@ interface ItemCostsTabProps {
     filters: FilterOptionsPayload | null;
     excluded: ExcludedSummary | null;
     windowValue: string;
+    dateFrom: string;
+    dateTo: string;
     productTypeId: string;
     query: string;
     driftThresholdPct: number;
@@ -65,6 +68,8 @@ interface ItemCostsTabProps {
     timeZone: string | null;
     trendByProduct: Record<number, { loading: boolean; points: ItemTrendPoint[] }>;
     onWindowChange: (val: string) => void;
+    onDateFromChange: (val: string) => void;
+    onDateToChange: (val: string) => void;
     onProductTypeChange: (val: string) => void;
     onQueryChange: (val: string) => void;
     onDriftThresholdChange: (val: number) => void;
@@ -77,7 +82,7 @@ interface ItemCostsTabProps {
     onOpenExcluded: () => void;
     onRequestExclude: (line: RegisterSampleLine) => void;
     onOpenCreateDraft: () => void;
-    onExportCsv: () => void;
+    onExportExcel: () => void;
 }
 
 export function ItemCostsTab({
@@ -89,6 +94,8 @@ export function ItemCostsTab({
     filters,
     excluded,
     windowValue,
+    dateFrom,
+    dateTo,
     productTypeId,
     query,
     driftThresholdPct,
@@ -97,6 +104,8 @@ export function ItemCostsTab({
     timeZone,
     trendByProduct,
     onWindowChange,
+    onDateFromChange,
+    onDateToChange,
     onProductTypeChange,
     onQueryChange,
     onDriftThresholdChange,
@@ -109,7 +118,7 @@ export function ItemCostsTab({
     onOpenExcluded,
     onRequestExclude,
     onOpenCreateDraft,
-    onExportCsv,
+    onExportExcel,
 }: ItemCostsTabProps) {
     const [expandedId, setExpandedId] = useState<number | null>(null);
     const [driftInput, setDriftInput] = useState<string>(String(driftThresholdPct));
@@ -193,11 +202,11 @@ export function ItemCostsTab({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={onExportCsv}
+                        onClick={onExportExcel}
                         disabled={loading || items.length === 0}
                     >
                         <Download className="mr-1.5 h-3.5 w-3.5" />
-                        Export CSV
+                        Export Excel
                     </Button>
                     <Button
                         type="button"
@@ -213,57 +222,88 @@ export function ItemCostsTab({
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 border-b bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-12">
-                <div className="relative lg:col-span-4">
-                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                    <Input
-                        value={query}
-                        onChange={(e) => onQueryChange(e.target.value)}
-                        placeholder="Search item code or name..."
-                        className="h-9 bg-background pl-8 text-sm"
-                    />
+            <div className="space-y-2.5 border-b bg-muted/20 p-4">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
+                    <div className="relative lg:col-span-4">
+                        <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                        <Input
+                            value={query}
+                            onChange={(e) => onQueryChange(e.target.value)}
+                            placeholder="Search item code or name..."
+                            className="h-9 bg-background pl-8 text-sm"
+                        />
+                    </div>
+                    <div className="lg:col-span-2">
+                        <FilterCombobox
+                            value={productTypeId}
+                            onValueChange={onProductTypeChange}
+                            options={productTypeOptions}
+                            placeholder="All Product Types"
+                            searchPlaceholder="Filter product type..."
+                            className="w-full bg-background"
+                        />
+                    </div>
+                    <div className="lg:col-span-2">
+                        <FilterCombobox
+                            value={windowValue}
+                            onValueChange={onWindowChange}
+                            options={WINDOW_OPTIONS}
+                            placeholder="Price Window"
+                            searchPlaceholder="Select time window..."
+                            className="w-full bg-background"
+                        />
+                    </div>
+                    <div
+                        className="flex items-center gap-2 rounded-md border bg-background px-2.5 lg:col-span-2"
+                        title="Flags items whose Latest PO Landed cost differs from their Posted Sheet Cost by more than this percentage"
+                    >
+                        <span className="whitespace-nowrap text-xs text-muted-foreground">Latest PO Alert &gt; %</span>
+                        <Input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label="Latest PO price alert percentage"
+                            value={driftInput}
+                            onFocus={handleDriftFocusOrClick}
+                            onClick={handleDriftFocusOrClick}
+                            onChange={handleDriftChange}
+                            onBlur={handleDriftBlur}
+                            className="h-8 border-0 px-1 text-right font-mono text-xs shadow-none focus-visible:ring-0"
+                        />
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-md border bg-background px-3 text-xs lg:col-span-2">
+                        <Checkbox
+                            checked={onlyWithPrices}
+                            onCheckedChange={(checked) => onOnlyWithPricesChange(checked === true)}
+                        />
+                        <span className="truncate">Only items with prices</span>
+                    </label>
                 </div>
-                <div className="lg:col-span-2">
-                    <FilterCombobox
-                        value={productTypeId}
-                        onValueChange={onProductTypeChange}
-                        options={productTypeOptions}
-                        placeholder="All Product Types"
-                        searchPlaceholder="Filter product type..."
-                        className="w-full bg-background"
-                    />
-                </div>
-                <div className="lg:col-span-2">
-                    <FilterCombobox
-                        value={windowValue}
-                        onValueChange={onWindowChange}
-                        options={WINDOW_OPTIONS}
-                        placeholder="Price Window"
-                        searchPlaceholder="Select time window..."
-                        className="w-full bg-background"
-                    />
-                </div>
-                <div className="flex items-center gap-2 rounded-md border bg-background px-2.5 lg:col-span-2">
-                    <span className="whitespace-nowrap text-xs text-muted-foreground">Alert Over %</span>
-                    <Input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label="Price change alert percentage"
-                        value={driftInput}
-                        onFocus={handleDriftFocusOrClick}
-                        onClick={handleDriftFocusOrClick}
-                        onChange={handleDriftChange}
-                        onBlur={handleDriftBlur}
-                        className="h-8 border-0 px-1 text-right font-mono text-xs shadow-none focus-visible:ring-0"
-                    />
-                </div>
-                <label className="flex cursor-pointer items-center gap-2 rounded-md border bg-background px-3 text-xs lg:col-span-2">
-                    <Checkbox
-                        checked={onlyWithPrices}
-                        onCheckedChange={(checked) => onOnlyWithPricesChange(checked === true)}
-                    />
-                    <span className="truncate">Only items with prices</span>
-                </label>
+
+                {windowValue === "custom" ? (
+                    <div className="flex flex-wrap items-center gap-2.5 rounded-lg border bg-background/80 px-3 py-2">
+                        <span className="text-xs font-medium text-muted-foreground">Custom Date Range:</span>
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-muted-foreground">From</span>
+                            <Input
+                                type="date"
+                                aria-label="Custom range start date"
+                                value={dateFrom}
+                                onChange={(e) => onDateFromChange(e.target.value)}
+                                className="h-8 w-40 bg-background text-xs"
+                            />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-muted-foreground">To</span>
+                            <Input
+                                type="date"
+                                aria-label="Custom range end date"
+                                value={dateTo}
+                                onChange={(e) => onDateToChange(e.target.value)}
+                                className="h-8 w-40 bg-background text-xs"
+                            />
+                        </div>
+                    </div>
+                ) : null}
             </div>
 
             {loading ? (
@@ -296,12 +336,42 @@ export function ItemCostsTab({
                                 <TableHead>Unit</TableHead>
                                 <TableHead className="text-right">Prices</TableHead>
                                 <TableHead className="text-right">Price Range</TableHead>
-                                <TableHead className="text-right">Latest Cost</TableHead>
-                                <TableHead className="text-right">Median Landed Cost</TableHead>
-                                <TableHead className="text-right">Median Purchase</TableHead>
-                                <TableHead className="text-right">Active Cost</TableHead>
-                                <TableHead className="text-right">Change vs. Active</TableHead>
-                                <TableHead className="text-right">Current Item Cost</TableHead>
+                                <TableHead
+                                    className="text-right"
+                                    title="Final landed unit cost from the most recent finalized PO in this window"
+                                >
+                                    Latest PO Landed
+                                </TableHead>
+                                <TableHead
+                                    className="text-right"
+                                    title="Middle (median) landed unit cost across eligible finalized POs"
+                                >
+                                    Median Landed
+                                </TableHead>
+                                <TableHead
+                                    className="text-right"
+                                    title="Middle supplier PO unit price before freight, duties, and landed charges"
+                                >
+                                    Median Base Price
+                                </TableHead>
+                                <TableHead
+                                    className="text-right"
+                                    title="Active reference cost from the latest Posted or Finalized Reference Cost Sheet"
+                                >
+                                    Posted Sheet Cost
+                                </TableHead>
+                                <TableHead
+                                    className="text-right"
+                                    title="Percentage difference between Median Landed and Posted Sheet Cost"
+                                >
+                                    Median vs. Posted %
+                                </TableHead>
+                                <TableHead
+                                    className="text-right"
+                                    title="Current cost_per_unit saved in Product Master"
+                                >
+                                    Product Master Cost
+                                </TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -361,8 +431,16 @@ export function ItemCostsTab({
                                                         <Badge
                                                             variant="outline"
                                                             className="bg-amber-50 text-amber-800 border-amber-200 text-[10px]"
+                                                            title={
+                                                                item.latestVsReferencePct !== null
+                                                                    ? `Latest PO Landed is ${formatPct(item.latestVsReferencePct, { signed: true })} vs. Posted Sheet Cost`
+                                                                    : "Latest PO Landed exceeds the alert threshold vs. Posted Sheet Cost"
+                                                            }
                                                         >
-                                                            Price Alert
+                                                            Latest PO Alert
+                                                            {item.latestVsReferencePct !== null
+                                                                ? ` (${formatPct(item.latestVsReferencePct, { signed: true })})`
+                                                                : ""}
                                                         </Badge>
                                                     ) : null}
                                                 </div>

@@ -2,7 +2,7 @@
 
 import React from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, Eye, Lock, Search } from "lucide-react";
+import { AlertTriangle, Download, Eye, Lock, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,6 +41,7 @@ interface SheetsTabProps {
     onPageChange: (p: number) => void;
     onPageSizeChange: (size: number) => void;
     onOpenDetail: (snapshotId: number) => void;
+    onExportExcel: () => void;
 }
 
 export function SheetsTab({
@@ -57,6 +58,7 @@ export function SheetsTab({
     onPageChange,
     onPageSizeChange,
     onOpenDetail,
+    onExportExcel,
 }: SheetsTabProps) {
     return (
         <div className="rounded-xl border bg-card shadow-xs">
@@ -67,6 +69,16 @@ export function SheetsTab({
                         Tracks median cost sheets through Draft, For Review, For Approval, Approved, Posted, Finalized, and Reversed states.
                     </p>
                 </div>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onExportExcel}
+                    disabled={loading || rows.length === 0}
+                >
+                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                    Export Excel
+                </Button>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 border-b bg-muted/20 p-4 sm:grid-cols-3">
@@ -142,7 +154,15 @@ export function SheetsTab({
                                                 {row.remarks ? ` • ${row.remarks.slice(0, 42)}${row.remarks.length > 42 ? "…" : ""}` : ""}
                                             </div>
                                         </TableCell>
-                                        <TableCell className="text-xs">{formatWindowLabel(row.windowMonths)}</TableCell>
+                                        <TableCell className="text-xs">
+                                            <div>{formatWindowLabel(row.windowMonths, row.windowFromUtc)}</div>
+                                            {row.windowMonths === null && row.windowFromUtc ? (
+                                                <div className="text-[10px] text-muted-foreground tabular-nums">
+                                                    {formatInZone(row.windowFromUtc, timeZone).slice(0, 10)} →{" "}
+                                                    {formatInZone(row.windowToUtc, timeZone).slice(0, 10)}
+                                                </div>
+                                            ) : null}
+                                        </TableCell>
                                         <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
                                             {row.itemCount}
                                         </TableCell>

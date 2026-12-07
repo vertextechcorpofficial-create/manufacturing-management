@@ -7,6 +7,7 @@ import {
     ChevronDown,
     ChevronRight,
     Clock,
+    Download,
     ExternalLink,
     FileText,
     Info,
@@ -64,6 +65,7 @@ interface SheetDetailModalProps {
     onEditDraft: (detail: SheetDetailPayload) => void;
     onRequestTransition: (action: SheetAction, detail: SheetDetailPayload) => void;
     onReviseRejected: (detail: SheetDetailPayload) => void;
+    onExportExcel: (detail: SheetDetailPayload) => void;
 }
 
 /**
@@ -79,6 +81,7 @@ export function SheetDetailModal({
     onEditDraft,
     onRequestTransition,
     onReviseRejected,
+    onExportExcel,
 }: SheetDetailModalProps) {
     const [activeTab, setActiveTab] = useState<SheetTab>("overview");
     const [expandedProductId, setExpandedProductId] = useState<number | null>(null);
@@ -163,7 +166,7 @@ export function SheetDetailModal({
 
                                     </DialogTitle>
                                     <DialogDescription className="mt-1">
-                                        {formatWindowLabel(sheet.windowMonths)} • {sheet.itemCount} item
+                                        {formatWindowLabel(sheet.windowMonths, sheet.windowFromUtc)} • {sheet.itemCount} item
                                         {sheet.itemCount === 1 ? "" : "s"}
                                         {sheet.postingRef ? ` • Posting Ref: ${sheet.postingRef}` : ""}
                                     </DialogDescription>
@@ -247,7 +250,7 @@ export function SheetDetailModal({
                                                 <InfoBox label="Cost Sheet No." value={sheet.sheetNo} />
                                                 <InfoBox label="Status" value={sheet.status} />
                                                 <InfoBox label="Posting Reference" value={sheet.postingRef || "-"} />
-                                                <InfoBox label="Price Window" value={formatWindowLabel(sheet.windowMonths)} />
+                                                <InfoBox label="Price Window" value={formatWindowLabel(sheet.windowMonths, sheet.windowFromUtc)} />
                                                 <InfoBox
                                                     label="Window Start"
                                                     value={sheet.windowFromUtc ? formatInZone(sheet.windowFromUtc, timeZone) : "All time"}
@@ -329,10 +332,10 @@ export function SheetDetailModal({
                                                             <TableHead className="w-8" />
                                                             <TableHead>Item / Type</TableHead>
                                                             <TableHead className="text-right">Prices</TableHead>
-                                                            <TableHead className="text-right">Median Purchase</TableHead>
-                                                            <TableHead className="text-right">Median Landed Cost</TableHead>
-                                                            <TableHead className="text-right">Change vs. Prior Cost</TableHead>
-                                                            <TableHead className="text-right">Current Active Cost</TableHead>
+                                                            <TableHead className="text-right">Median Base Price</TableHead>
+                                                            <TableHead className="text-right">Median Landed</TableHead>
+                                                            <TableHead className="text-right">Change vs. Prior Sheet</TableHead>
+                                                            <TableHead className="text-right">Posted Sheet Cost</TableHead>
                                                             <TableHead className="text-right">Weighted Average</TableHead>
                                                         </TableRow>
                                                     </TableHeader>
@@ -766,15 +769,27 @@ export function SheetDetailModal({
                                 ) : null}
                             </div>
 
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => handleOpenChange(false)}
-                                disabled={actionBusy}
-                            >
-                                Close
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => onExportExcel(detail)}
+                                    disabled={actionBusy || detail.items.length === 0}
+                                >
+                                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                                    Export Excel
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => handleOpenChange(false)}
+                                    disabled={actionBusy}
+                                >
+                                    Close
+                                </Button>
+                            </div>
                         </DialogFooter>
                     </>
                 ) : null}

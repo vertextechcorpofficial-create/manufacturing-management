@@ -201,7 +201,8 @@ export function formatPostingRef(id: number, createdAtUtc: string | null | undef
 
 function resolveWindowBounds(
     windowMonths: number | null | undefined,
-    windowToUtcInput?: string | null
+    windowToUtcInput?: string | null,
+    windowFromUtcInput?: string | null
 ): { windowMonths: number | null; windowFromUtc: string | null; windowToUtc: string; toDate: Date } {
     const normalizedMonths =
         windowMonths === null || windowMonths === undefined ? null : Number(windowMonths);
@@ -247,6 +248,26 @@ function resolveWindowBounds(
     if (normalizedMonths !== null) {
         const fromDate = subtractMonthsClamped(toDate, normalizedMonths);
         windowFromUtc = nowUtcSql(fromDate);
+        if (!windowFromUtc) {
+            throw new RawMaterialsLandedCostError(500, "UTC_FORMAT_FAILED", "Failed to format UTC start.");
+        }
+    } else if (windowFromUtcInput && windowFromUtcInput.trim()) {
+        const parsedFrom = parseUtc(windowFromUtcInput.trim());
+        if (!parsedFrom) {
+            throw new RawMaterialsLandedCostError(
+                400,
+                "INVALID_WINDOW_FROM_UTC",
+                "Invalid start date for custom date range."
+            );
+        }
+        if (parsedFrom.getTime() > toDate.getTime()) {
+            throw new RawMaterialsLandedCostError(
+                400,
+                "INVALID_DATE_RANGE",
+                "Start date must be on or before the end date."
+            );
+        }
+        windowFromUtc = nowUtcSql(parsedFrom);
         if (!windowFromUtc) {
             throw new RawMaterialsLandedCostError(500, "UTC_FORMAT_FAILED", "Failed to format UTC start.");
         }
@@ -1809,6 +1830,7 @@ export async function getRegisterDetail(computationId: number): Promise<Register
 
 export async function listItemMedians(input: {
     windowMonths?: number | null;
+    windowFromUtc?: string | null;
     windowToUtc?: string | null;
     productTypeId?: number | null;
     q?: string | null;
@@ -1819,8 +1841,10 @@ export async function listItemMedians(input: {
 }): Promise<ItemMediansPayload> {
     const { windowMonths, windowFromUtc, windowToUtc } = resolveWindowBounds(
         input.windowMonths,
-        input.windowToUtc
+        input.windowToUtc,
+        input.windowFromUtc
     );
+    const isCustomRange = windowMonths === null && windowFromUtc !== null;
     const driftThresholdPct =
         Number.isFinite(input.driftThresholdPct) && (input.driftThresholdPct as number) >= 0
             ? (input.driftThresholdPct as number)
@@ -1831,11 +1855,19 @@ export async function listItemMedians(input: {
     const productTypeMap = await loadProductTypeNameMap();
     const [windowDataset, allTimeDataset, masterProducts, currentRefMap, pendingCount] =
         await Promise.all([
-            loadFinalizedDataset({
-                windowFromUtc,
-                windowToUtc,
-                skipRegisterAggregation: true,
-            }),
+            loadFinalizedDataset(
+                isCustomRange
+                    ? {
+                          dateFromUtc: windowFromUtc,
+                          dateToUtc: windowToUtc,
+                          skipRegisterAggregation: true,
+                      }
+                    : {
+                          windowFromUtc,
+                          windowToUtc,
+                          skipRegisterAggregation: true,
+                      }
+            ),
             loadFinalizedDataset({}),
             loadAllEligibleMasterProducts(productTypeMap),
             loadCurrentReferenceMap(productTypeMap),
@@ -1971,6 +2003,7 @@ export async function listItemMedians(input: {
             referencePostingRef: ref?.postingRef ?? null,
             referencePostedAtUtc: ref?.postedAtUtc ?? null,
             changeVsReferencePct: changeVsRef,
+            latestVsReferencePct: latestVsRef,
             isDrifting,
             itemMasterCost: master?.costPerUnit ?? null,
             eligibleSamples: sortedSamples,
@@ -2095,6 +2128,7 @@ export async function getItemTrend(productId: number): Promise<ItemTrendPoint[]>
  */
 export async function getComponentAnalysis(input: {
     windowMonths?: number | null;
+    windowFromUtc?: string | null;
     windowToUtc?: string | null;
     supplierId?: number | null;
     branchId?: number | null;
@@ -2102,13 +2136,22 @@ export async function getComponentAnalysis(input: {
 }): Promise<ComponentAnalysisPayload> {
     const { windowMonths, windowFromUtc, windowToUtc } = resolveWindowBounds(
         input.windowMonths,
-        input.windowToUtc
+        input.windowToUtc,
+        input.windowFromUtc
     );
+    const isCustomRange = windowMonths === null && windowFromUtc !== null;
 
-    const { registerRows } = await loadFinalizedDataset({
-        windowFromUtc,
-        windowToUtc,
-    });
+    const { registerRows } = await loadFinalizedDataset(
+        isCustomRange
+            ? {
+                  dateFromUtc: windowFromUtc,
+                  dateToUtc: windowToUtc,
+              }
+            : {
+                  windowFromUtc,
+                  windowToUtc,
+              }
+    );
 
     let matchingRegs = registerRows;
     if (input.supplierId) matchingRegs = matchingRegs.filter((r) => r.supplierId === input.supplierId);
@@ -2402,6 +2445,7 @@ export async function restoreExclusion(
 
 export async function buildSheetPreview(input: {
     windowMonths?: number | null;
+    windowFromUtc?: string | null;
     windowToUtc?: string | null;
     productIds: number[];
 }): Promise<SheetPreviewPayload> {
@@ -2419,17 +2463,28 @@ export async function buildSheetPreview(input: {
 
     const { windowMonths, windowFromUtc, windowToUtc } = resolveWindowBounds(
         input.windowMonths,
-        input.windowToUtc
+        input.windowToUtc,
+        input.windowFromUtc
     );
+    const isCustomRange = windowMonths === null && windowFromUtc !== null;
 
     const productTypeMap = await loadProductTypeNameMap();
     const [dataset, productMap, currentRefMap] = await Promise.all([
-        loadFinalizedDataset({
-            windowFromUtc,
-            windowToUtc,
-            productIds: uniqueProductIds,
-            skipRegisterAggregation: true,
-        }),
+        loadFinalizedDataset(
+            isCustomRange
+                ? {
+                      dateFromUtc: windowFromUtc,
+                      dateToUtc: windowToUtc,
+                      productIds: uniqueProductIds,
+                      skipRegisterAggregation: true,
+                  }
+                : {
+                      windowFromUtc,
+                      windowToUtc,
+                      productIds: uniqueProductIds,
+                      skipRegisterAggregation: true,
+                  }
+        ),
         loadProductsByIds(uniqueProductIds),
         loadCurrentReferenceMap(productTypeMap),
     ]);
@@ -2730,6 +2785,7 @@ async function handleExistingIdempotentRow(
 export async function createDraftSheet(
     input: {
         windowMonths?: number | null;
+        windowFromUtc?: string | null;
         windowToUtc: string;
         productIds: number[];
         previewHash: string;
@@ -2748,7 +2804,11 @@ export async function createDraftSheet(
         throw new RawMaterialsLandedCostError(400, "PREVIEW_HASH_REQUIRED", "Preview verification hash is required.");
     }
 
-    const { windowMonths, windowToUtc } = resolveWindowBounds(input.windowMonths, input.windowToUtc);
+    const { windowMonths, windowFromUtc, windowToUtc } = resolveWindowBounds(
+        input.windowMonths,
+        input.windowToUtc,
+        input.windowFromUtc
+    );
     const remarks = input.remarks ? input.remarks.trim().slice(0, 500) : null;
     const payloadHash = computePayloadHash({
         productIds: input.productIds,
@@ -2766,6 +2826,7 @@ export async function createDraftSheet(
 
     const freshPreview = await buildSheetPreview({
         windowMonths,
+        windowFromUtc,
         windowToUtc,
         productIds: input.productIds,
     });
@@ -2980,6 +3041,7 @@ export async function updateDraftSheet(
         remarks?: string | null;
         refresh?: boolean;
         windowMonths?: number | null;
+        windowFromUtc?: string | null;
         windowToUtc?: string;
         productIds?: number[];
         previewHash?: string;
@@ -3076,6 +3138,7 @@ export async function updateDraftSheet(
 
     const freshPreview = await buildSheetPreview({
         windowMonths: input.windowMonths,
+        windowFromUtc: input.windowFromUtc,
         windowToUtc: input.windowToUtc,
         productIds: input.productIds,
     });
