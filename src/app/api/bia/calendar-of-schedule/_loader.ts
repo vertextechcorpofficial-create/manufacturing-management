@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import type {
+    BomIngredientItem,
     CalendarWorkspacePayload,
     FinishedGoodOption,
+    ProductRouteStep,
+    ProductVersionOption,
     SalesOrderOption,
     ScheduledRun,
     ShiftOption,
@@ -97,10 +100,12 @@ interface DirectusScheduleRunRow {
     run_code?: string | null;
     branch_id?: number | null;
     schedule_date?: string | null;
+    due_date?: string | null;
     product_id: number;
     version_id?: number | null;
     work_center_id: number;
     shift_option?: string | null;
+    hours_per_shift?: number | string | null;
     target_quantity?: number | string | null;
     planned_hours?: number | string | null;
     auto_sync_hours?: number | boolean | null;
@@ -134,8 +139,48 @@ interface DirectusProductRow {
 interface DirectusVersionRow {
     version_id: number;
     product_id: number;
+    version_name?: string | null;
+    base_quantity?: number | string | null;
     status?: string | null;
     is_primary?: number | boolean | null;
+}
+
+interface DirectusMfgRouteRow {
+    route_id: number;
+    version_id: number;
+    work_center_id: number;
+    operation_id: number;
+    sequence_order?: number | null;
+    setup_time_hours?: number | string | null;
+    run_time_hours?: number | string | null;
+}
+
+interface DirectusMfgRouteBomRow {
+    id: number;
+    route_id: number;
+    product_id: number;
+    quantity_required?: number | string | null;
+    unit_of_measurement?: number | null;
+    wastage_factor_percentage?: number | string | null;
+}
+
+interface DirectusOperationRow {
+    id: number;
+    operation_name?: string | null;
+}
+
+interface DirectusMatAllocationRow {
+    allocation_id?: number;
+    schedule_run_id: number;
+    material_product_id: number;
+    allocated_quantity?: number | string | null;
+}
+
+interface DirectusRouteAssignmentRow {
+    assignment_id?: number;
+    schedule_run_id: number;
+    route_id: number;
+    work_center_id: number;
 }
 
 interface DirectusUnitRow {
@@ -220,6 +265,11 @@ export async function GET() {
             productTypesRes,
             productsRes,
             versionsRes,
+            mfgRoutesRes,
+            mfgRoutesBomRes,
+            operationsRes,
+            matAllocationsRes,
+            routeAssignmentsRes,
             unitsRes,
             workCentersRes,
             salesOrdersRes,
@@ -240,13 +290,33 @@ export async function GET() {
                 directusHeaders
             ).catch(() => [] as DirectusProductTypeRow[]),
             fetchItems<DirectusProductRow>(
-                "/items/products?limit=500&filter[isActive][_eq]=1&fields=product_id,product_code,product_name,product_type,unit_of_measurement,isActive,has_bom",
+                "/items/products?limit=-1&filter[isActive][_eq]=1&fields=product_id,product_code,product_name,product_type,unit_of_measurement,isActive,has_bom",
                 directusHeaders
             ).catch(() => [] as DirectusProductRow[]),
             fetchItems<DirectusVersionRow>(
-                "/items/product_manufacturing_version?limit=-1&filter[status][_eq]=Active&fields=version_id,product_id,status,is_primary",
+                "/items/product_manufacturing_version?limit=-1&filter[status][_eq]=Active&fields=version_id,product_id,version_name,base_quantity,status,is_primary",
                 directusHeaders
             ).catch(() => [] as DirectusVersionRow[]),
+            fetchItems<DirectusMfgRouteRow>(
+                "/items/manufacturing_routes?limit=-1&fields=route_id,version_id,work_center_id,operation_id,sequence_order,setup_time_hours,run_time_hours",
+                directusHeaders
+            ).catch(() => [] as DirectusMfgRouteRow[]),
+            fetchItems<DirectusMfgRouteBomRow>(
+                "/items/manufacturing_routes_bom?limit=-1&fields=id,route_id,product_id,quantity_required,unit_of_measurement,wastage_factor_percentage",
+                directusHeaders
+            ).catch(() => [] as DirectusMfgRouteBomRow[]),
+            fetchItems<DirectusOperationRow>(
+                "/items/manufacturing_operations?limit=-1&fields=id,operation_name",
+                directusHeaders
+            ).catch(() => [] as DirectusOperationRow[]),
+            fetchItems<DirectusMatAllocationRow>(
+                "/items/bia_calendar_schedule_material_allocations?limit=-1&fields=allocation_id,schedule_run_id,material_product_id,allocated_quantity",
+                directusHeaders
+            ).catch(() => [] as DirectusMatAllocationRow[]),
+            fetchItems<DirectusRouteAssignmentRow>(
+                "/items/bia_calendar_schedule_route_assignments?limit=-1&fields=assignment_id,schedule_run_id,route_id,work_center_id",
+                directusHeaders
+            ).catch(() => [] as DirectusRouteAssignmentRow[]),
             fetchItems<DirectusUnitRow>(
                 "/items/units?limit=-1&fields=unit_id,unit_name,unit_shortcut",
                 directusHeaders
@@ -270,6 +340,33 @@ export async function GET() {
             fetchSpringOnhandByProduct()
         ]);
 
+        const postedRunIds = new Set<number>(
+            runsRes
+                .filter((r) => String(r.status || "").toLowerCase() === "released")
+                .map((r) => Number(r.schedule_run_id))
+        );
+
+        // Module-scoped planning stock deduction: subtract Posted (Released) run allocations
+        const planningOnhandByProduct = new Map<number, number>(onhandByProduct);
+        const postedRunIdsWithChildAlloc = new Set<number>();
+        for (const row of matAllocationsRes) {
+            const runId = Number(row.schedule_run_id);
+            if (!postedRunIds.has(runId)) continue;
+            postedRunIdsWithChildAlloc.add(runId);
+            const matId = Number(row.material_product_id);
+            const deducted = Math.max(0, Math.round(Number(row.allocated_quantity || 0)));
+            const current = planningOnhandByProduct.get(matId) || 0;
+            planningOnhandByProduct.set(matId, Math.max(0, current - deducted));
+        }
+        for (const run of runsRes) {
+            const runId = Number(run.schedule_run_id);
+            if (!postedRunIds.has(runId) || postedRunIdsWithChildAlloc.has(runId)) continue;
+            const pid = Number(run.product_id);
+            const deducted = Math.max(0, Math.round(Number(run.allocated_material_kg || 0)));
+            const current = planningOnhandByProduct.get(pid) || 0;
+            planningOnhandByProduct.set(pid, Math.max(0, current - deducted));
+        }
+
         const unitMap = new Map<number, string>(
             unitsRes.map((u) => [Number(u.unit_id), u.unit_shortcut || u.unit_name || "PCS"])
         );
@@ -285,10 +382,22 @@ export async function GET() {
                 .map((t) => Number(t.id))
         );
 
-        const activeVersionProductIds = new Set<number>();
+        const activeVersionByProduct = new Map<number, DirectusVersionRow>();
+        const activeVersionsByProduct = new Map<number, DirectusVersionRow[]>();
         for (const v of versionsRes) {
-            activeVersionProductIds.add(Number(v.product_id));
+            const pid = Number(v.product_id);
+            const list = activeVersionsByProduct.get(pid) || [];
+            list.push(v);
+            activeVersionsByProduct.set(pid, list);
+            const existing = activeVersionByProduct.get(pid);
+            if (!existing || (v.is_primary && !existing.is_primary)) {
+                activeVersionByProduct.set(pid, v);
+            }
         }
+
+        const operationMap = new Map<number, string>(
+            operationsRes.map((o) => [Number(o.id), o.operation_name || `Operation #${o.id}`])
+        );
 
         const workCenters: WorkCenterOption[] = workCentersRes.length > 0
             ? workCentersRes.map((wc) => ({
@@ -301,37 +410,121 @@ export async function GET() {
                   { id: 2, name: "Line 2 — Packaging & Finish", dailyCapacityHours: 16 }
               ];
 
+        const workCenterNameMap = new Map<number, string>(
+            workCenters.map((w) => [w.id, w.name])
+        );
+
         const productNameMap = new Map<number, DirectusProductRow>(
             productsRes.map((p) => [Number(p.product_id), p])
         );
 
-        const filteredProducts = productsRes.filter((p) => {
-            const pid = Number(p.product_id);
-            if (activeVersionProductIds.size > 0 && activeVersionProductIds.has(pid)) return true;
-            if (finishedGoodTypeIds.size > 0 && p.product_type && finishedGoodTypeIds.has(Number(p.product_type))) {
-                return true;
+        const routesByVersion = new Map<number, DirectusMfgRouteRow[]>();
+        for (const r of mfgRoutesRes) {
+            const list = routesByVersion.get(Number(r.version_id)) || [];
+            list.push(r);
+            routesByVersion.set(Number(r.version_id), list);
+        }
+
+        const bomByRoute = new Map<number, DirectusMfgRouteBomRow[]>();
+        for (const b of mfgRoutesBomRes) {
+            const list = bomByRoute.get(Number(b.route_id)) || [];
+            list.push(b);
+            bomByRoute.set(Number(b.route_id), list);
+        }
+
+        const buildProductBomAndRoutes = (pid: number): {
+            baseQuantity: number;
+            bomIngredients: BomIngredientItem[];
+            routes: ProductRouteStep[];
+            activeVersions: ProductVersionOption[];
+        } => {
+            const verList = activeVersionsByProduct.get(pid) || [];
+            const activeVersions: ProductVersionOption[] = verList.map((v) => {
+                const vRoutes = [...(routesByVersion.get(Number(v.version_id)) || [])].sort(
+                    (a, b) => Number(a.sequence_order || 0) - Number(b.sequence_order || 0)
+                );
+                return {
+                    versionId: Number(v.version_id),
+                    versionName: v.version_name || `Version #${v.version_id}`,
+                    baseQuantity: Math.max(0.0001, Number(v.base_quantity || 1)),
+                    isPrimary: Boolean(v.is_primary),
+                    defaultWorkCenterId: vRoutes[0]?.work_center_id ? Number(vRoutes[0].work_center_id) : null
+                };
+            });
+
+            const ver = activeVersionByProduct.get(pid);
+            if (!ver) return { baseQuantity: 1, bomIngredients: [], routes: [], activeVersions };
+            const baseQuantity = Math.max(0.0001, Number(ver.base_quantity || 1));
+            const rawRoutes = [...(routesByVersion.get(Number(ver.version_id)) || [])].sort(
+                (a, b) => Number(a.sequence_order || 0) - Number(b.sequence_order || 0)
+            );
+
+            const routes: ProductRouteStep[] = rawRoutes.map((r) => ({
+                routeId: Number(r.route_id),
+                sequenceOrder: Number(r.sequence_order || 0),
+                operationId: Number(r.operation_id),
+                operationName: operationMap.get(Number(r.operation_id)) || `Operation #${r.operation_id}`,
+                defaultWorkCenterId: Number(r.work_center_id),
+                defaultWorkCenterName:
+                    workCenterNameMap.get(Number(r.work_center_id)) || `Work Center #${r.work_center_id}`,
+                setupTimeHours: Number(r.setup_time_hours || 0),
+                runTimeHours: Number(r.run_time_hours || 0)
+            }));
+
+            const bomIngredients: BomIngredientItem[] = [];
+            for (const r of rawRoutes) {
+                const boms = bomByRoute.get(Number(r.route_id)) || [];
+                for (const b of boms) {
+                    const matPid = Number(b.product_id);
+                    const matProd = productNameMap.get(matPid);
+                    bomIngredients.push({
+                        bomId: Number(b.id),
+                        routeId: Number(r.route_id),
+                        materialProductId: matPid,
+                        materialCode: matProd?.product_code || `MAT-${matPid}`,
+                        materialName: matProd?.product_name || `Material #${matPid}`,
+                        quantityPerBase: Number(b.quantity_required || 0),
+                        wastageFactorPct: Number(b.wastage_factor_percentage || 0),
+                        uomLabel: unitMap.get(Number(b.unit_of_measurement || 0)) || "kg",
+                        availableStock: Math.max(0, Math.round(planningOnhandByProduct.get(matPid) || 0))
+                    });
+                }
             }
-            return p.has_bom !== 0 && p.has_bom !== false;
-        });
 
-        const products: FinishedGoodOption[] = filteredProducts.slice(0, 200).map((p) => {
+            return { baseQuantity, bomIngredients, routes, activeVersions };
+        };
+
+        // Strictly Finished Goods products that have an Active version with existing BOM ingredients
+        const products: FinishedGoodOption[] = [];
+        for (const p of productsRes) {
             const pid = Number(p.product_id);
-            const spec = specsByProduct.get(pid);
-            const matId = Number(spec?.primary_material_product_id || 0);
-            const matRow = matId ? productNameMap.get(matId) : undefined;
-            const stockKg = Math.round(onhandByProduct.get(matId || pid) || 0);
+            const isFinishedGood =
+                finishedGoodTypeIds.size > 0
+                    ? Boolean(p.product_type && finishedGoodTypeIds.has(Number(p.product_type)))
+                    : Number(p.product_type) === 388;
+            if (!isFinishedGood) continue;
 
-            return {
+            const { baseQuantity, bomIngredients, routes, activeVersions } = buildProductBomAndRoutes(pid);
+            if (activeVersions.length === 0 || bomIngredients.length === 0) continue;
+
+            const spec = specsByProduct.get(pid);
+            const stockKg = bomIngredients.reduce((sum, item) => sum + item.availableStock, 0);
+
+            products.push({
                 id: pid,
                 code: p.product_code || `FG-${pid}`,
                 name: p.product_name || `Product #${pid}`,
                 stdUnitsPerHour: Number(spec?.std_units_per_hour || 100),
-                materialName: matRow?.product_name || "Primary Raw Material Blend",
+                baseQuantity,
+                materialName: `${bomIngredients.length} BOM Ingredient${bomIngredients.length > 1 ? "s" : ""}`,
                 materialRatioKgPerUnit: Number(spec?.material_ratio_kg_per_unit || 0.5),
                 availableStockKg: stockKg,
-                uomLabel: unitMap.get(Number(p.unit_of_measurement || 0)) || "PCS"
-            };
-        });
+                uomLabel: unitMap.get(Number(p.unit_of_measurement || 0)) || "PCS",
+                bomIngredients,
+                routes,
+                activeVersions
+            });
+        }
 
         const productOptionMap = new Map<number, FinishedGoodOption>(
             products.map((p) => [p.id, p])
@@ -350,10 +543,14 @@ export async function GET() {
         }
 
         const salesOrders: SalesOrderOption[] = salesOrdersRes.map((so) => {
-            const firstDetail = (detailsByOrderId.get(Number(so.order_id)) || [])[0];
+            const orderDetails = detailsByOrderId.get(Number(so.order_id)) || [];
+            const firstDetail = orderDetails[0];
             const prodId = Number(firstDetail?.product_id || 0);
+            const productIds = Array.from(
+                new Set(orderDetails.map((d) => Number(d.product_id || 0)).filter((id) => id > 0))
+            );
             const prod = productNameMap.get(prodId);
-            const totalQty = (detailsByOrderId.get(Number(so.order_id)) || []).reduce(
+            const totalQty = orderDetails.reduce(
                 (sum, d) => sum + Number(d.ordered_quantity || 0),
                 0
             );
@@ -363,6 +560,7 @@ export async function GET() {
                 orderNo: so.order_no || `SO-${so.order_id}`,
                 customerName: customerMap.get(so.customer_code || "") || so.customer_code || "Customer",
                 productId: prodId,
+                productIds,
                 productCode: prod?.product_code || (prodId ? `FG-${prodId}` : "N/A"),
                 productName: prod?.product_name || "Finished Good",
                 quantity: totalQty,
@@ -371,21 +569,51 @@ export async function GET() {
             };
         });
 
+        const matAllocByRun = new Map<number, Record<number, number>>();
+        for (const row of matAllocationsRes) {
+            const runId = Number(row.schedule_run_id);
+            const existing = matAllocByRun.get(runId) || {};
+            existing[Number(row.material_product_id)] = Math.max(
+                0,
+                Math.round(Number(row.allocated_quantity || 0))
+            );
+            matAllocByRun.set(runId, existing);
+        }
+
+        const routeAssignByRun = new Map<number, Record<number, number>>();
+        for (const row of routeAssignmentsRes) {
+            const runId = Number(row.schedule_run_id);
+            const existing = routeAssignByRun.get(runId) || {};
+            existing[Number(row.route_id)] = Number(row.work_center_id);
+            routeAssignByRun.set(runId, existing);
+        }
+
         const defaultWcId = workCenters[0]?.id ?? 1;
         const runs: ScheduledRun[] = runsRes.map((row) => {
             const prodId = Number(row.product_id || 0);
             const prodRow = productNameMap.get(prodId);
 
             if (prodId && !productOptionMap.has(prodId)) {
+                const { baseQuantity, bomIngredients, routes, activeVersions } = buildProductBomAndRoutes(prodId);
                 const fallbackProd: FinishedGoodOption = {
                     id: prodId,
                     code: prodRow?.product_code || `FG-${prodId}`,
                     name: prodRow?.product_name || `Product #${prodId}`,
                     stdUnitsPerHour: 100,
-                    materialName: "Primary Raw Material Blend",
+                    baseQuantity,
+                    materialName:
+                        bomIngredients.length > 0
+                            ? `${bomIngredients.length} BOM Ingredient${bomIngredients.length > 1 ? "s" : ""}`
+                            : "Primary Raw Material Blend",
                     materialRatioKgPerUnit: 0.5,
-                    availableStockKg: Math.round(onhandByProduct.get(prodId) || 0),
-                    uomLabel: "PCS"
+                    availableStockKg:
+                        bomIngredients.length > 0
+                            ? bomIngredients.reduce((sum, item) => sum + item.availableStock, 0)
+                            : Math.round(planningOnhandByProduct.get(prodId) || 0),
+                    uomLabel: "PCS",
+                    bomIngredients,
+                    routes,
+                    activeVersions
                 };
                 products.push(fallbackProd);
                 productOptionMap.set(prodId, fallbackProd);
@@ -396,15 +624,20 @@ export async function GET() {
                 id: String(row.schedule_run_id),
                 jobOrderNo: row.run_code || `SCH-${row.schedule_run_id}`,
                 date: normalizeDateOnly(row.schedule_date),
+                dueDate: row.due_date ? normalizeDateOnly(row.due_date) : normalizeDateOnly(row.schedule_date),
                 productId: prodId,
+                versionId: row.version_id ? Number(row.version_id) : null,
                 productCode: prodRow?.product_code || `FG-${prodId}`,
                 productName: prodRow?.product_name || `Product #${prodId}`,
                 targetQty: Math.max(1, Math.round(Number(row.target_quantity || 1))),
                 plannedHours: Number(row.planned_hours || 0.5),
+                hoursPerShift: Number(row.hours_per_shift || 8),
                 autoSyncHours: Boolean(row.auto_sync_hours ?? true),
                 workCenterId: workCenters.some((w) => w.id === wcId) ? wcId : defaultWcId,
                 shift: mapShiftOption(row.shift_option),
                 allocatedKg: Math.max(0, Math.round(Number(row.allocated_material_kg || 0))),
+                ingredientAllocations: matAllocByRun.get(Number(row.schedule_run_id)) || {},
+                routeWorkCenters: routeAssignByRun.get(Number(row.schedule_run_id)) || {},
                 linkedSoId: row.sales_order_id ? `SO-${row.sales_order_id}` : null,
                 status: row.status || "Active"
             };
@@ -435,16 +668,19 @@ export async function POST(request: Request) {
 
         const body = (await request.json()) as {
             date?: string;
+            dueDate?: string;
             workCenterId?: number;
             shift?: ShiftOption;
+            hoursPerShift?: number;
             productId?: number;
+            versionId?: number;
             targetQty?: number;
             plannedHours?: number;
             autoSyncHours?: boolean;
             linkedSoId?: string | null;
         };
 
-        if (!body.date || !body.workCenterId || !body.productId || !body.targetQty || !body.plannedHours) {
+        if (!body.date || !body.productId || !body.targetQty || !body.plannedHours) {
             return NextResponse.json({ error: "Missing required schedule run fields." }, { status: 400 });
         }
 
@@ -463,13 +699,40 @@ export async function POST(request: Request) {
             branchId = null;
         }
 
+        let resolvedWorkCenterId = body.workCenterId ? Number(body.workCenterId) : 0;
+        if (!resolvedWorkCenterId && body.versionId) {
+            try {
+                const versionRoutes = await fetchItems<{ work_center_id: number }>(
+                    `/items/manufacturing_routes?limit=1&sort=sequence_order&filter[version_id][_eq]=${Number(body.versionId)}&fields=work_center_id`,
+                    headers
+                );
+                if (versionRoutes[0]?.work_center_id) {
+                    resolvedWorkCenterId = Number(versionRoutes[0].work_center_id);
+                }
+            } catch {}
+        }
+        if (!resolvedWorkCenterId) {
+            try {
+                const wcs = await fetchItems<{ work_center_id: number }>(
+                    "/items/manufacturing_work_centers?limit=1&filter[is_active][_eq]=1&fields=work_center_id",
+                    headers
+                );
+                if (wcs[0]?.work_center_id) {
+                    resolvedWorkCenterId = Number(wcs[0].work_center_id);
+                }
+            } catch {}
+        }
+
         const payload: Record<string, unknown> = {
             run_code: runCode,
             ...(branchId !== null ? { branch_id: branchId } : {}),
             schedule_date: body.date,
+            due_date: body.dueDate || body.date,
             product_id: Number(body.productId),
-            work_center_id: Number(body.workCenterId),
+            ...(body.versionId ? { version_id: Number(body.versionId) } : {}),
+            work_center_id: resolvedWorkCenterId || 1,
             shift_option: mapShiftOption(body.shift),
+            hours_per_shift: Number(body.hoursPerShift || 8),
             target_quantity: Math.max(1, Math.round(Number(body.targetQty))),
             planned_hours: Number(body.plannedHours),
             auto_sync_hours: body.autoSyncHours ? 1 : 0,
@@ -514,17 +777,209 @@ export async function PATCH(request: Request) {
             updates?: { id: string; allocatedKg: number }[];
             id?: string;
             date?: string;
+            dueDate?: string;
             workCenterId?: number;
             shift?: ShiftOption;
+            hoursPerShift?: number;
             productId?: number;
+            versionId?: number;
             targetQty?: number;
             plannedHours?: number;
             autoSyncHours?: boolean;
             allocatedKg?: number;
+            ingredientAllocations?: { materialProductId: number; allocatedQty: number }[];
+            routeAssignments?: { routeId: number; workCenterId: number }[];
             linkedSoId?: string | null;
         };
 
         const headers = getDirectusHeaders();
+
+        // Post action: lock run (status = 'Released')
+        if (body.action === "post" && body.id) {
+            const existingRunRes = await fetch(
+                `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(body.id)}?fields=schedule_run_id,status`,
+                { headers, cache: "no-store" }
+            );
+            if (existingRunRes.ok) {
+                const existingJson = (await existingRunRes.json()) as { data?: DirectusScheduleRunRow };
+                if (String(existingJson.data?.status || "").toLowerCase() === "released") {
+                    return NextResponse.json({ error: "This schedule run is already posted." }, { status: 400 });
+                }
+            }
+            const postRes = await fetch(
+                `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(body.id)}`,
+                {
+                    method: "PATCH",
+                    headers,
+                    body: JSON.stringify({ status: "Released" })
+                }
+            );
+            if (!postRes.ok) {
+                const errText = await postRes.text();
+                return NextResponse.json(
+                    { error: `Failed to post schedule run (${postRes.status}): ${errText}` },
+                    { status: postRes.status }
+                );
+            }
+            return NextResponse.json({ ok: true });
+        }
+
+        // Immutability guard: block edits on already-Posted (Released) runs
+        if (body.id) {
+            const checkRes = await fetch(
+                `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(body.id)}?fields=schedule_run_id,status,product_id`,
+                { headers, cache: "no-store" }
+            );
+            if (checkRes.ok) {
+                const checkJson = (await checkRes.json()) as { data?: DirectusScheduleRunRow };
+                if (String(checkJson.data?.status || "").toLowerCase() === "released") {
+                    return NextResponse.json(
+                        { error: "Posted schedule runs are locked and cannot be modified." },
+                        { status: 400 }
+                    );
+                }
+                // Validate SO product match when linking a Sales Order
+                const numericSoId = parseSoIdToNumeric(body.linkedSoId);
+                if (body.linkedSoId !== undefined && numericSoId !== null && checkJson.data?.product_id) {
+                    const soDetails = await fetchItems<DirectusSalesOrderDetailRow>(
+                        `/items/sales_order_details?limit=-1&filter[order_id][_eq]=${numericSoId}&fields=detail_id,order_id,product_id`,
+                        headers
+                    ).catch(() => [] as DirectusSalesOrderDetailRow[]);
+                    const hasProduct = soDetails.some(
+                        (d) => Number(d.product_id) === Number(checkJson.data?.product_id)
+                    );
+                    if (!hasProduct) {
+                        return NextResponse.json(
+                            { error: "Selected Sales Order does not contain this run's product." },
+                            { status: 400 }
+                        );
+                    }
+                }
+            }
+        }
+
+        // Per-route Work Center assignment save
+        if (body.id && Array.isArray(body.routeAssignments)) {
+            const existing = await fetchItems<DirectusRouteAssignmentRow>(
+                `/items/bia_calendar_schedule_route_assignments?limit=-1&filter[schedule_run_id][_eq]=${encodeURIComponent(body.id)}`,
+                headers
+            ).catch(() => [] as DirectusRouteAssignmentRow[]);
+
+            const existingByRoute = new Map(existing.map((r) => [Number(r.route_id), r]));
+            await Promise.all(
+                body.routeAssignments.map((item) => {
+                    const routeId = Number(item.routeId);
+                    const wcId = Number(item.workCenterId);
+                    const match = existingByRoute.get(routeId);
+                    if (match?.assignment_id) {
+                        return fetch(
+                            `${DIRECTUS_URL}/items/bia_calendar_schedule_route_assignments/${match.assignment_id}`,
+                            {
+                                method: "PATCH",
+                                headers,
+                                body: JSON.stringify({ work_center_id: wcId })
+                            }
+                        );
+                    }
+                    return fetch(`${DIRECTUS_URL}/items/bia_calendar_schedule_route_assignments`, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({
+                            schedule_run_id: Number(body.id),
+                            route_id: routeId,
+                            work_center_id: wcId
+                        })
+                    });
+                })
+            );
+
+            // Also sync primary work_center_id on the parent run if assignments exist
+            const firstWcId = body.routeAssignments[0]?.workCenterId;
+            if (firstWcId) {
+                await fetch(
+                    `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(body.id)}`,
+                    {
+                        method: "PATCH",
+                        headers,
+                        body: JSON.stringify({ work_center_id: Number(firstWcId) })
+                    }
+                );
+            }
+            return NextResponse.json({ ok: true });
+        }
+
+        // Per-ingredient BOM allocation save
+        if (body.id && Array.isArray(body.ingredientAllocations)) {
+            const onhandByProduct = await fetchSpringOnhandByProduct();
+            let totalAllocated = 0;
+
+            for (const item of body.ingredientAllocations) {
+                const matId = Number(item.materialProductId);
+                const qty = Math.max(0, Math.round(Number(item.allocatedQty) || 0));
+                const avail = Math.max(0, Math.round(onhandByProduct.get(matId) || 0));
+                if (qty > avail) {
+                    return NextResponse.json(
+                        { error: `Material #${matId} exceeds available inventory (max ${avail.toLocaleString()}).` },
+                        { status: 400 }
+                    );
+                }
+                totalAllocated += qty;
+            }
+
+            // Best-effort persist to child table if it exists in Directus
+            try {
+                const existing = await fetchItems<DirectusMatAllocationRow>(
+                    `/items/bia_calendar_schedule_material_allocations?limit=-1&filter[schedule_run_id][_eq]=${encodeURIComponent(body.id)}`,
+                    headers
+                );
+                const existingByMat = new Map(existing.map((r) => [Number(r.material_product_id), r]));
+                await Promise.all(
+                    body.ingredientAllocations.map((item) => {
+                        const matId = Number(item.materialProductId);
+                        const qty = Math.max(0, Math.round(Number(item.allocatedQty) || 0));
+                        const match = existingByMat.get(matId);
+                        if (match?.allocation_id) {
+                            return fetch(
+                                `${DIRECTUS_URL}/items/bia_calendar_schedule_material_allocations/${match.allocation_id}`,
+                                {
+                                    method: "PATCH",
+                                    headers,
+                                    body: JSON.stringify({ allocated_quantity: qty })
+                                }
+                            );
+                        }
+                        return fetch(`${DIRECTUS_URL}/items/bia_calendar_schedule_material_allocations`, {
+                            method: "POST",
+                            headers,
+                            body: JSON.stringify({
+                                schedule_run_id: Number(body.id),
+                                material_product_id: matId,
+                                allocated_quantity: qty
+                            })
+                        });
+                    })
+                );
+            } catch {
+                // Optional child table may not exist; still update total on schedule run
+            }
+
+            const runRes = await fetch(
+                `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(body.id)}`,
+                {
+                    method: "PATCH",
+                    headers,
+                    body: JSON.stringify({ allocated_material_kg: totalAllocated })
+                }
+            );
+            if (!runRes.ok) {
+                const errText = await runRes.text();
+                return NextResponse.json(
+                    { error: `Failed to save allocations (${runRes.status}): ${errText}` },
+                    { status: runRes.status }
+                );
+            }
+            return NextResponse.json({ ok: true, totalAllocated });
+        }
 
         // Bulk Auto-Allocate (capped by live available inventory per product)
         if (body.action === "auto-allocate" && Array.isArray(body.updates)) {
@@ -619,9 +1074,12 @@ export async function PATCH(request: Request) {
 
         const patchPayload: Record<string, unknown> = {};
         if (body.date !== undefined) patchPayload.schedule_date = body.date;
+        if (body.dueDate !== undefined) patchPayload.due_date = body.dueDate;
         if (body.workCenterId !== undefined) patchPayload.work_center_id = Number(body.workCenterId);
         if (body.shift !== undefined) patchPayload.shift_option = mapShiftOption(body.shift);
+        if (body.hoursPerShift !== undefined) patchPayload.hours_per_shift = Number(body.hoursPerShift);
         if (body.productId !== undefined) patchPayload.product_id = Number(body.productId);
+        if (body.versionId !== undefined) patchPayload.version_id = Number(body.versionId);
         if (body.targetQty !== undefined) patchPayload.target_quantity = Math.max(1, Math.round(Number(body.targetQty)));
         if (body.plannedHours !== undefined) patchPayload.planned_hours = Number(body.plannedHours);
         if (body.autoSyncHours !== undefined) patchPayload.auto_sync_hours = body.autoSyncHours ? 1 : 0;
@@ -673,6 +1131,19 @@ export async function DELETE(request: Request) {
         }
 
         const headers = getDirectusHeaders();
+        const checkRes = await fetch(
+            `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(id)}?fields=schedule_run_id,status`,
+            { headers, cache: "no-store" }
+        );
+        if (checkRes.ok) {
+            const checkJson = (await checkRes.json()) as { data?: DirectusScheduleRunRow };
+            if (String(checkJson.data?.status || "").toLowerCase() === "released") {
+                return NextResponse.json(
+                    { error: "Posted schedule runs are locked and cannot be deleted." },
+                    { status: 400 }
+                );
+            }
+        }
         const res = await fetch(
             `${DIRECTUS_URL}/items/bia_calendar_schedule_runs/${encodeURIComponent(id)}`,
             { method: "DELETE", headers }

@@ -1,49 +1,32 @@
 "use client";
 
-import React from "react";
-import { Cpu } from "lucide-react";
-import type { ScheduledRun, WorkCenterOption } from "../types";
+import React, { useState } from "react";
+import type { FinishedGoodOption, ScheduledRun, WorkCenterOption } from "../types";
+import { MachineAssignmentModal } from "./MachineAssignmentModal";
 
 interface MachineAssignmentTabProps {
     runs: ScheduledRun[];
+    productMap: Map<number, FinishedGoodOption>;
     workCenters: WorkCenterOption[];
-    onReassignMachine: (runId: string, workCenterId: number) => void;
+    onSaveRouteAssignments: (
+        runId: string,
+        assignments: { routeId: number; workCenterId: number }[]
+    ) => Promise<void> | void;
 }
 
 export function MachineAssignmentTab({
     runs,
+    productMap,
     workCenters,
-    onReassignMachine
+    onSaveRouteAssignments
 }: MachineAssignmentTabProps) {
+    const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+    const workCenterMap = new Map(workCenters.map((wc) => [wc.id, wc.name]));
+    const selectedRun = selectedRunId ? runs.find((r) => r.id === selectedRunId) ?? null : null;
+
     return (
         <div className="space-y-4">
-            {/* Work-Center Load Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {workCenters.map((wc) => {
-                    const wcRuns = runs.filter((r) => r.workCenterId === wc.id);
-                    const totalHours = Number(
-                        wcRuns.reduce((sum, r) => sum + r.plannedHours, 0).toFixed(1)
-                    );
-                    return (
-                        <div key={wc.id} className="rounded-xl border bg-card p-4 shadow-xs space-y-1">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-                                <Cpu className="h-3.5 w-3.5 text-primary shrink-0" />
-                                <span className="truncate">{wc.name}</span>
-                            </div>
-                            <div className="flex items-baseline justify-between pt-1">
-                                <span className="text-lg font-extrabold text-foreground">
-                                    {totalHours} <span className="text-xs font-medium text-muted-foreground">hrs</span>
-                                </span>
-                                <span className="text-xs font-semibold text-muted-foreground">
-                                    {wcRuns.length} {wcRuns.length === 1 ? "run" : "runs"}
-                                </span>
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
-
-            {/* Run Table with Inline Machine Dropdown */}
+            {/* Scheduled Runs Table (click row to view Routes & Work Center modal) */}
             <div className="rounded-xl border bg-card overflow-x-auto">
                 <table className="w-full text-left text-xs">
                     <thead className="border-b bg-muted/20 text-[11px] uppercase text-muted-foreground">
@@ -65,7 +48,12 @@ export function MachineAssignmentTab({
                             </tr>
                         ) : (
                             runs.map((run) => (
-                                <tr key={run.id} className="hover:bg-muted/10">
+                                <tr
+                                    key={run.id}
+                                    onClick={() => setSelectedRunId(run.id)}
+                                    className="cursor-pointer hover:bg-primary/5 transition-colors"
+                                    title="Click to configure routes and work center assignments"
+                                >
                                     <td className="px-4 py-3 font-medium whitespace-nowrap">{run.date}</td>
                                     <td className="px-4 py-3">
                                         <div className="font-bold text-foreground">{run.productCode}</div>
@@ -80,18 +68,8 @@ export function MachineAssignmentTab({
                                     <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
                                         {run.shift}
                                     </td>
-                                    <td className="px-4 py-3">
-                                        <select
-                                            value={run.workCenterId}
-                                            onChange={(e) => onReassignMachine(run.id, Number(e.target.value))}
-                                            className="w-full max-w-xs rounded-lg border bg-background px-2.5 py-1.5 text-xs font-medium"
-                                        >
-                                            {workCenters.map((wc) => (
-                                                <option key={wc.id} value={wc.id}>
-                                                    {wc.name}
-                                                </option>
-                                            ))}
-                                        </select>
+                                    <td className="px-4 py-3 font-semibold text-primary whitespace-nowrap">
+                                        {workCenterMap.get(run.workCenterId) ?? `Work Center #${run.workCenterId}`}
                                     </td>
                                 </tr>
                             ))
@@ -99,6 +77,17 @@ export function MachineAssignmentTab({
                     </tbody>
                 </table>
             </div>
+
+            {selectedRun && (
+                <MachineAssignmentModal
+                    key={selectedRun.id}
+                    run={selectedRun}
+                    product={productMap.get(selectedRun.productId)}
+                    workCenters={workCenters}
+                    onClose={() => setSelectedRunId(null)}
+                    onSaveRouteAssignments={onSaveRouteAssignments}
+                />
+            )}
         </div>
     );
 }
