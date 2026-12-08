@@ -149,7 +149,7 @@ export function buildControlledFormHtml(
             <tr>
                 <td rowspan="2" style="width:44%"><span class="t">${esc(form.template_name.trim() || "Untitled template")}</span></td>
                 ${cell("Document no.", form.document_no || "Assigned on first save")}
-                ${cell("Revision", form.revision || "A")}
+                ${cell("Revision", form.revision || "1")}
             </tr>
             <tr>
                 ${cell("Effective date", form.effective_date || "-")}
@@ -208,7 +208,7 @@ export function buildControlledFormHtml(
             <span>Uncontrolled when printed. Check the revision before use.</span>
             <span>${form.retention_period.trim() ? `Retain: ${esc(form.retention_period.trim())} · ` : ""}${esc(
                 form.document_no || "Not yet numbered"
-            )} rev ${esc(form.revision || "A")} · Page 1 of 1</span>
+            )} rev ${esc(form.revision || "1")} · Page 1 of 1</span>
         </div>
     </div>`;
 }

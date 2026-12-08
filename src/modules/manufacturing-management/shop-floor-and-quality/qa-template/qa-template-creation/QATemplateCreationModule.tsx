@@ -59,7 +59,7 @@ function buildBlankForm(defaultTypes: QAInspectionTypeOption[]): QATemplateFormS
     return {
         template_id: null,
         document_no: null,
-        revision: "A",
+        revision: "1",
         current_revision_id: null,
         is_active: true,
         inspection_category: defaultType?.category_code || "production",
@@ -102,7 +102,7 @@ function formStateFromAggregate(agg: QATemplateAggregate): QATemplateFormState {
     return {
         template_id: agg.template_id,
         document_no: agg.document_no,
-        revision: agg.revision || "A",
+        revision: agg.revision || "1",
         current_revision_id: agg.current_revision_id,
         is_active: agg.is_active,
         inspection_category: agg.inspection_category,
@@ -598,6 +598,9 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         if (!form.template_name.trim()) mark("header:template_name", "qa-field-template_name");
         if (!form.effective_date.trim()) mark("header:effective_date", "qa-field-effective_date");
         if (!form.product_type_id) mark("header:product_type_id", "qa-field-product_type_id");
+        if (form.template_id !== null && !form.change_summary.trim()) {
+            mark("header:change_summary", "qa-field-change_summary");
+        }
 
         let totalParams = 0;
         for (const sec of form.sections) {
@@ -842,7 +845,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                                 {form.document_no || "Document no. assigned on save"}
                             </span>
                             <span className="text-muted-foreground">·</span>
-                            <span className="font-semibold tabular-nums">Rev {form.revision || "A"}</span>
+                            <span className="font-semibold tabular-nums">Rev {form.revision || "1"}</span>
                             <span className="text-muted-foreground">·</span>
                             <button
                                 type="button"
@@ -1036,9 +1039,9 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                     <div className="text-xs text-muted-foreground">
                         {form.template_id === null
-                            ? "Saving assigns the next sequential document number and creates Revision A."
+                            ? "Saving assigns the next sequential document number and creates Revision 1."
                             : dirty
-                              ? "Saving creates an immutable revision snapshot and increments the revision letter."
+                              ? "Saving creates an immutable revision snapshot and increments the revision number."
                               : "No unsaved changes. Saving without edits keeps the current revision."}
                     </div>
                     <button

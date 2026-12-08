@@ -10,7 +10,7 @@ import {
     Layers,
     Plus,
     ShieldCheck,
-    Sparkles,
+ 
     Trash2,
 } from "lucide-react";
 import { ClauseEvaluation, ComplianceReport } from "../../shared/compliance";
@@ -311,7 +311,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             onClick={onLoadStarterChecklist}
                             className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted transition cursor-pointer"
                         >
-                            <Sparkles className="h-3.5 w-3.5 text-primary" />
+                   
                             Load Starter Checklist
                         </button>
                     )}
@@ -399,7 +399,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                 <div>
                     <h2 className="text-sm font-bold">3. Document Control &amp; Product Scope</h2>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                        Fields marked <span className="text-destructive font-bold">*</span> are required. Document number is assigned automatically on first save, and revision increments (A, B, C...) on each saved change.
+                        Fields marked <span className="text-destructive font-bold">*</span> are required. Document number is assigned automatically on first save, and revision number increments (1, 2, 3...) on each saved change.
                     </p>
                 </div>
 
@@ -445,7 +445,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             type="text"
                             readOnly
                             tabIndex={-1}
-                            value={`Rev ${form.revision || "A"}`}
+                            value={`Rev ${form.revision || "1"}`}
                             className="w-full h-9 rounded-lg border border-dashed bg-muted/40 px-3 text-xs text-muted-foreground tabular-nums"
                         />
                     </div>
@@ -586,15 +586,18 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                     {form.template_id !== null && !readOnly && (
                         <div className="sm:col-span-2 lg:col-span-4 space-y-1">
                             <label htmlFor="qa-field-change_summary" className="text-xs font-semibold text-muted-foreground">
-                                Revision Change Summary (optional note recorded in revision history)
+                                Revision Change Summary <span className="text-destructive">*</span>
                             </label>
                             <input
                                 id="qa-field-change_summary"
                                 type="text"
                                 value={form.change_summary}
                                 onChange={(e) => onUpdateHeader("change_summary", e.target.value)}
-                                placeholder="e.g. Tightened moisture tolerance and added metal detector CCP check"
-                                className="w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
+                                placeholder="Explain what changed in this revision (e.g. Tightened moisture tolerance and added metal detector CCP check)"
+                                className={fieldClass(
+                                    "header:change_summary",
+                                    "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
+                                )}
                             />
                         </div>
                     )}

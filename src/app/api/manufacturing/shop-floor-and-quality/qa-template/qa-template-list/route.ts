@@ -153,7 +153,7 @@ export async function POST(request: Request) {
                 method: "POST",
                 body: JSON.stringify({
                     document_no: newDocNo,
-                    revision: "A",
+                    revision: "1",
                     current_revision_id: null,
                     template_name: `${sourceAgg.template_name || "Untitled template"} (copy)`,
                     description: sourceAgg.description,
@@ -301,7 +301,7 @@ export async function POST(request: Request) {
                 body: JSON.stringify({
                     template_id: createdTemplateId,
                     document_no: newDocNo,
-                    revision_code: "A",
+                    revision_code: "1",
                     effective_date: assembled.effective_date,
                     change_summary: `Duplicated from ${sourceAgg.document_no || `Template #${sourceId}`} Rev ${sourceAgg.revision}`,
                     compliance_score: duplicateCompliance.percent,

@@ -550,7 +550,7 @@ export default function QATemplateListModule() {
                                                     </div>
                                                 </td>
                                                 <td className="px-4 py-3 font-semibold tabular-nums whitespace-nowrap">
-                                                    Rev {tpl.revision || "A"}
+                                                    Rev {tpl.revision || "1"}
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap">
                                                     <div

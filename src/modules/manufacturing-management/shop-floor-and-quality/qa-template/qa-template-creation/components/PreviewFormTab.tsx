@@ -19,7 +19,7 @@ interface PreviewFormTabProps {
 function buildFileBaseName(form: QATemplateFormState): string {
     const raw = form.document_no?.trim() || form.template_name.trim() || "qa-template";
     const safe = raw.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "qa-template";
-    const rev = (form.revision || "A").replace(/[^a-zA-Z0-9]+/g, "");
+    const rev = (form.revision || "1").replace(/[^a-zA-Z0-9]+/g, "");
     return `${safe}_Rev${rev}`;
 }
 

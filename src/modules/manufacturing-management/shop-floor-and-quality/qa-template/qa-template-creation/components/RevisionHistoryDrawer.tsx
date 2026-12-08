@@ -62,7 +62,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                         <div className="flex-1 overflow-y-auto p-5">
                             {revisions.length === 0 ? (
                                 <div className="rounded-lg border border-dashed p-8 text-center text-xs text-muted-foreground">
-                                    No revisions saved yet. Revision A is created on first save.
+                                    No revisions saved yet. Revision 1 is created on first save.
                                 </div>
                             ) : (
                                 <ol className="space-y-3">
@@ -89,8 +89,14 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                     Coverage {rev.compliance_score}%
                                                 </span>
                                             </div>
-                                            <p className="text-foreground font-medium">
-                                                {rev.change_summary || "Saved revision"}
+                                            <p
+                                                className={
+                                                    rev.change_summary?.trim()
+                                                        ? "text-foreground font-medium"
+                                                        : "text-muted-foreground italic"
+                                                }
+                                            >
+                                                {rev.change_summary?.trim() || "No revision change summary"}
                                             </p>
                                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1 border-t">
                                                 <span>

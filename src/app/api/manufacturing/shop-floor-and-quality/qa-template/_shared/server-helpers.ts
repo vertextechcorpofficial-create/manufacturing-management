@@ -225,29 +225,28 @@ export function nullableNumber(value: unknown): number | null {
     return Number.isFinite(n) ? n : null;
 }
 
+function letterRevisionToNumber(letters: string): number {
+    let total = 0;
+    for (const ch of letters.toUpperCase()) {
+        total = total * 26 + (ch.charCodeAt(0) - 64);
+    }
+    return total;
+}
+
 export function nextRevisionCode(current: string | null | undefined): string {
     const raw = (current || "").trim();
-    if (!raw) return "A";
+    if (!raw) return "1";
     if (/^\d+$/.test(raw)) {
-        return String(Number(raw) + 1).padStart(raw.length, "0");
+        return String(Number(raw) + 1);
     }
     if (/^[A-Z]+$/i.test(raw)) {
-        const isUpper = raw === raw.toUpperCase();
-        const chars = raw.toUpperCase().split("");
-        let idx = chars.length - 1;
-        while (idx >= 0 && chars[idx] === "Z") {
-            chars[idx] = "A";
-            idx--;
-        }
-        if (idx < 0) {
-            chars.unshift("A");
-        } else {
-            chars[idx] = String.fromCharCode(chars[idx].charCodeAt(0) + 1);
-        }
-        const out = chars.join("");
-        return isUpper ? out : out.toLowerCase();
+        return String(letterRevisionToNumber(raw) + 1);
     }
-    return `${raw}.1`;
+    const trailingNum = /(\d+)$/.exec(raw);
+    if (trailingNum) {
+        return String(Number(trailingNum[1]) + 1);
+    }
+    return "2";
 }
 
 export function nextDocumentNumber(prefix: string, existingDocNos: Array<string | null | undefined>): string {
@@ -457,7 +456,7 @@ export function assembleTemplateAggregate(
     return {
         template_id: templateId,
         document_no: tpl.document_no ? String(tpl.document_no) : null,
-        revision: String(tpl.revision || "A"),
+        revision: String(tpl.revision || "1"),
         current_revision_id: relationId(tpl.current_revision_id, ["revision_id", "id"]),
         template_name: String(tpl.template_name || ""),
         description: tpl.description ? String(tpl.description) : null,
