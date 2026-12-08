@@ -125,8 +125,8 @@ export function MaterialAllocationTab({
                                         >
                                             <td className="px-4 py-3 font-medium whitespace-nowrap">{run.date}</td>
                                             <td className="px-4 py-3">
-                                                <div className="font-bold text-foreground">{run.productCode}</div>
-                                                <div className="text-[11px] text-muted-foreground">{run.productName}</div>
+                                                <div className="font-bold text-foreground">{run.productName}</div>
+                                                <div className="text-[11px] text-muted-foreground">{run.productCode}</div>
                                             </td>
                                             <td className="px-4 py-3 text-primary font-medium">
                                                 {prod?.materialName ?? "View BOM Ingredients"}
