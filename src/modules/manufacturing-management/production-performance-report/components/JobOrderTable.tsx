@@ -231,14 +231,16 @@ export const JobOrderTable: React.FC<JobOrderTableProps> = ({
                                         <TableCell className="font-bold text-xs py-2.5">
                                             {row.jobOrderNo}
                                         </TableCell>
-                                        <TableCell className="text-xs py-2.5 max-w-[200px]">
-                                            <div className="truncate font-medium" title={row.productName}>
+                                        <TableCell className="text-xs py-2.5 min-w-[240px] max-w-[340px] whitespace-normal">
+                                            <div
+                                                className="font-medium leading-snug break-words"
+                                                title={row.productName}
+                                            >
                                                 {row.productName}
-                                                {row.baseUnitLabel ? ` (${row.baseUnitLabel})` : ""}
                                             </div>
                                             {row.sourceUnitLabel && (
                                                 <div
-                                                    className="text-[10px] text-muted-foreground truncate"
+                                                    className="mt-0.5 text-[10px] text-muted-foreground leading-tight break-words"
                                                     title={`Converted from ${row.sourceUnitLabel}`}
                                                 >
                                                     From {row.sourceUnitLabel}
