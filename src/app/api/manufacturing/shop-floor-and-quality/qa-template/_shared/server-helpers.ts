@@ -10,6 +10,7 @@ import {
     QAParameterRecord,
     QARecordFields,
     QARevisionRecord,
+    QARevisionSnapshot,
     QASamplingConfig,
     QASectionRecord,
     QAStandardOption,
@@ -742,7 +743,36 @@ export function requireUtcNow(): string {
     return utc;
 }
 
-export function buildRevisionSnapshot(agg: QATemplateAggregate): Record<string, unknown> {
+export function parseSnapshotJson(value: unknown): QARevisionSnapshot | null {
+    if (!value) return null;
+    if (typeof value === "object" && !Array.isArray(value)) {
+        return value as QARevisionSnapshot;
+    }
+    if (typeof value === "string") {
+        try {
+            const parsed = JSON.parse(value) as unknown;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                return parsed as QARevisionSnapshot;
+            }
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+export function buildProductDescriptionMap(rows: Record<string, unknown>[]): Map<number, string> {
+    const map = new Map<number, string>();
+    for (const p of rows) {
+        const id = Number(p.product_id);
+        if (!Number.isSafeInteger(id) || id <= 0) continue;
+        const desc = typeof p.description === "string" ? p.description.trim() : "";
+        map.set(id, desc || "-");
+    }
+    return map;
+}
+
+export function buildRevisionSnapshot(agg: QATemplateAggregate): QARevisionSnapshot {
     return {
         template_id: agg.template_id,
         document_no: agg.document_no,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
     assembleTemplateAggregate,
+    buildProductDescriptionMap,
     buildRevisionSnapshot,
     directusRequest,
     fetchConfiguredTimeZone,
@@ -11,6 +12,7 @@ import {
     normalizeProductTypes,
     normalizeStandards,
     normalizeUnits,
+    parseSnapshotJson,
     QAApiError,
     relationId,
     requireUtcNow,
@@ -92,11 +94,12 @@ export async function GET(request: Request) {
                     saved_by: uid,
                     saved_by_name: uid ? userNameMap.get(uid) || null : null,
                     saved_at: String(r.saved_at || ""),
+                    snapshot_json: parseSnapshotJson(r.snapshot_json),
                 };
             });
 
             const productTypeMap = new Map(product_types.map((pt) => [pt.id, pt.name]));
-            const productMap = new Map(products.map((p) => [p.product_id, p.product_name]));
+            const productMap = new Map(products.map((p) => [p.product_id, p.description || "-"]));
 
             template = assembleTemplateAggregate(
                 tplRaw,
@@ -141,7 +144,7 @@ export async function POST(request: Request) {
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_templates?fields=template_id,document_no&limit=-1", {}, "Fetch document numbers"),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description&limit=-1", {}, "Fetch products"),
         ]);
 
         const types = normalizeInspectionTypes(Array.isArray(typesRaw) ? typesRaw : []);
@@ -272,11 +275,7 @@ export async function POST(request: Request) {
 
         const productTypes = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
         const productTypeMap = new Map(productTypes.map((pt) => [pt.id, pt.name]));
-        const productMap = new Map(
-            (Array.isArray(productsRaw) ? productsRaw : [])
-                .map((p) => [Number(p.product_id), String(p.product_name || "").trim()] as const)
-                .filter(([id, name]) => Number.isSafeInteger(id) && id > 0 && Boolean(name))
-        );
+        const productMap = buildProductDescriptionMap(Array.isArray(productsRaw) ? productsRaw : []);
 
         const preRevisionAggregate = assembleTemplateAggregate(
             createdTpl,
@@ -287,7 +286,9 @@ export async function POST(request: Request) {
             productMap
         );
 
-        // Step 5: Immutable Rev A snapshot
+        const initialSnapshot = buildRevisionSnapshot(preRevisionAggregate);
+
+        // Step 5: Immutable Rev 1 snapshot
         const createdRev = await directusRequest<Record<string, unknown>>(
             "/items/quality_inspection_template_revisions",
             {
@@ -299,12 +300,12 @@ export async function POST(request: Request) {
                     effective_date: payload.effective_date,
                     change_summary: payload.change_summary || "Initial release (Rev 1)",
                     compliance_score: payload.compliance_score,
-                    snapshot_json: buildRevisionSnapshot(preRevisionAggregate),
+                    snapshot_json: initialSnapshot,
                     saved_by: actorId,
                     saved_at: nowUtc,
                 }),
             },
-            "Create Rev A snapshot"
+            "Create Rev 1 snapshot"
         );
         const revisionId = relationId(createdRev.revision_id, ["revision_id", "id"]);
 
@@ -341,6 +342,7 @@ export async function POST(request: Request) {
             saved_by: actorId,
             saved_by_name: authorName,
             saved_at: nowUtc,
+            snapshot_json: initialSnapshot,
         };
 
         const finalAggregate = assembleTemplateAggregate(

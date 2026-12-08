@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Download, FileSpreadsheet, Printer } from "lucide-react";
+import { Download, FileSpreadsheet, Loader2, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { QAInspectionTypeOption, QAStandardOption, QATemplateFormState } from "../../shared/types";
-import { buildControlledFormHtml, buildTemplateCsv, PRINT_FORM_CSS } from "../utils/form-export";
+import { ComplianceReport } from "../../shared/compliance";
+import { QAInspectionTypeOption, QAStandardOption, QATemplateFormState, UnitOption } from "../../shared/types";
+import { buildControlledFormHtml, buildTemplateExcelBuffer, PRINT_FORM_CSS } from "../utils/form-export";
 
 interface PreviewFormTabProps {
     form: QATemplateFormState;
     inspectionType?: QAInspectionTypeOption;
     standardsCatalog: QAStandardOption[];
+    units: UnitOption[];
+    compliance: ComplianceReport;
     productTypeName: string;
     productName: string;
     previewLotSize: number;
@@ -38,20 +41,25 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
     form,
     inspectionType,
     standardsCatalog,
+    units,
+    compliance,
     productTypeName,
     productName,
     previewLotSize,
 }) => {
+    const [exportingExcel, setExportingExcel] = useState(false);
+
     const formHtml = useMemo(
         () =>
             buildControlledFormHtml(form, {
                 inspectionType,
                 standardsCatalog,
+                units,
                 productTypeName,
                 productName,
                 previewLotSize,
             }),
-        [form, inspectionType, standardsCatalog, productTypeName, productName, previewLotSize]
+        [form, inspectionType, standardsCatalog, units, productTypeName, productName, previewLotSize]
     );
 
     const handleExportWord = () => {
@@ -73,15 +81,28 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
         }
     };
 
-    const handleExportCsv = () => {
-        const filename = `${buildFileBaseName(form)}.csv`;
-        const csv = buildTemplateCsv(form, previewLotSize);
+    const handleExportExcel = async () => {
+        const filename = `${buildFileBaseName(form)}.xlsx`;
+        setExportingExcel(true);
         try {
-            const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+            const buffer = await buildTemplateExcelBuffer(form, {
+                inspectionType,
+                standardsCatalog,
+                units,
+                compliance,
+                productTypeName,
+                productName,
+                previewLotSize,
+            });
+            const blob = new Blob([buffer], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            });
             triggerFileDownload(blob, filename);
             toast.success(`Exported ${filename}`);
-        } catch {
-            toast.error("Failed to export CSV file.");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export Excel workbook.");
+        } finally {
+            setExportingExcel(false);
         }
     };
 
@@ -115,7 +136,7 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-3.5 shadow-2xs">
                 <p className="text-xs text-muted-foreground">
-                    Live controlled-document layout reflecting your active standards, record blocks, sampling plan, and checklist lines.
+                    Live controlled-document layout reflecting your active standards, units, numeric limits, sampling plan, and checklist lines.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -136,11 +157,16 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
                     </button>
                     <button
                         type="button"
-                        onClick={handleExportCsv}
-                        className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                        disabled={exportingExcel}
+                        onClick={handleExportExcel}
+                        className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
                     >
-                        <FileSpreadsheet className="h-3.5 w-3.5" />
-                        Export CSV
+                        {exportingExcel ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                        )}
+                        Export Excel (.xlsx)
                     </button>
                 </div>
             </div>

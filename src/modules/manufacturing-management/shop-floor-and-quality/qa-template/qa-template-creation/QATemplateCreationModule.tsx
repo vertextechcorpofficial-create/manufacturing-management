@@ -50,6 +50,7 @@ import {
     createCcpParameter,
     createClientId,
 } from "./utils/starter-checklists";
+import { snapshotToFormState } from "./utils/revision-diff";
 
 const LIST_ROUTE = "/mm/shop-floor-and-quality/qa-template/qa-template-list";
 const CREATION_ROUTE = "/mm/shop-floor-and-quality/qa-template/qa-template-creation";
@@ -780,10 +781,32 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         () => productTypes.find((pt) => pt.id === form.product_type_id)?.name || "",
         [productTypes, form.product_type_id]
     );
-    const selectedProductName = useMemo(
-        () => products.find((p) => p.product_id === form.product_id)?.product_name || "",
-        [products, form.product_id]
-    );
+    const selectedProductName = useMemo(() => {
+        if (!form.product_id) return "";
+        const found = products.find((p) => p.product_id === form.product_id);
+        return found ? found.description || "-" : "-";
+    }, [products, form.product_id]);
+
+    const handleRestoreRevision = (rev: QARevisionRecord) => {
+        const restored = snapshotToFormState(rev, {
+            template_id: form.template_id,
+            document_no: form.document_no,
+            revision: form.revision,
+            current_revision_id: form.current_revision_id,
+            is_active: form.is_active,
+        });
+        if (!restored) {
+            toast.error("This revision does not contain a restorable snapshot.");
+            return;
+        }
+        pushUndo(form);
+        setForm(restored);
+        setIsEditing(true);
+        setDirty(true);
+        setActiveTab("build");
+        setInvalidKeys(new Set());
+        toast.info(`Loaded Rev ${rev.revision_code} into editor. Enter a revision change summary and click Save New Revision.`);
+    };
 
     if (loading) {
         return (
@@ -1027,6 +1050,8 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                         form={form}
                         inspectionType={activeInspectionType}
                         standardsCatalog={standardsCatalog}
+                        units={units}
+                        compliance={compliance}
                         productTypeName={selectedProductTypeName}
                         productName={selectedProductName}
                         previewLotSize={previewLotSize}
@@ -1061,6 +1086,13 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                 documentNo={form.document_no}
                 revisions={revisions}
                 timeZone={timeZone}
+                inspectionTypes={inspectionTypes}
+                standardsCatalog={standardsCatalog}
+                productTypes={productTypes}
+                products={products}
+                units={units}
+                previewLotSize={previewLotSize}
+                onRestoreRevision={handleRestoreRevision}
                 onClose={() => setHistoryOpen(false)}
             />
 

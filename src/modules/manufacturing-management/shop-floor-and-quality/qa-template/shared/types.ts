@@ -103,6 +103,54 @@ export interface QASectionRecord {
     parameters: QAParameterRecord[];
 }
 
+export interface QARevisionSnapshot {
+    template_id?: number;
+    document_no?: string | null;
+    revision?: string;
+    template_name?: string;
+    description?: string | null;
+    inspection_category?: InspectionCategory;
+    inspection_type?: InspectionTypeCode;
+    effective_date?: string | null;
+    product_type_id?: number | null;
+    product_type_name?: string | null;
+    product_id?: number | null;
+    product_name?: string | null;
+    drawing_ref?: string | null;
+    control_plan_ref?: string | null;
+    retention_period?: string | null;
+    standards?: StandardCode[];
+    sampling?: Partial<QASamplingConfig>;
+    sampling_mode?: SamplingMode;
+    sampling_level?: SamplingLevel;
+    fixed_sample_size?: number;
+    aql_critical?: string;
+    aql_major?: string;
+    aql_minor?: string;
+    record_fields?: Partial<QARecordFields>;
+    sections?: Array<{
+        section_id?: number;
+        section_title?: string;
+        sequence_order?: number;
+        parameters?: Array<{
+            parameter_id?: number;
+            test_name?: string;
+            specification?: string | null;
+            measurement_method?: string | null;
+            defect_class?: DefectClass;
+            check_kind?: CheckKind;
+            special_characteristic?: SpecialCharacteristic | null;
+            control_tag?: ControlTag | null;
+            reaction_plan?: string | null;
+            min_value?: number | null;
+            max_value?: number | null;
+            uom_id?: number | null;
+            is_critical?: boolean | number;
+            sequence_order?: number;
+        }>;
+    }>;
+}
+
 export interface QARevisionRecord {
     revision_id: number;
     template_id: number;
@@ -114,6 +162,7 @@ export interface QARevisionRecord {
     saved_by: number | null;
     saved_by_name?: string | null;
     saved_at: string;
+    snapshot_json?: QARevisionSnapshot | null;
 }
 
 export interface QATemplateAggregate {

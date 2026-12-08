@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { evaluateCompliance } from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/compliance";
 import {
     assembleTemplateAggregate,
+    buildProductDescriptionMap,
     buildRevisionSnapshot,
     directusRequest,
     fetchConfiguredTimeZone,
@@ -36,7 +37,7 @@ export async function GET() {
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_sections?limit=-1", {}, "Fetch template sections"),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_parameters?limit=-1", {}, "Fetch template parameters"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name,product_code,product_type,isActive&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description,product_code,product_type,isActive&limit=-1", {}, "Fetch products"),
             fetchConfiguredTimeZone(),
         ]);
 
@@ -45,11 +46,7 @@ export async function GET() {
         const product_types = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
 
         const productTypeMap = new Map<number, string>(product_types.map((pt) => [pt.id, pt.name]));
-        const productMap = new Map<number, string>(
-            (Array.isArray(productsRaw) ? productsRaw : [])
-                .map((p) => [Number(p.product_id), String(p.product_name || "").trim()] as const)
-                .filter(([id, name]) => Number.isSafeInteger(id) && id > 0 && Boolean(name))
-        );
+        const productMap = buildProductDescriptionMap(Array.isArray(productsRaw) ? productsRaw : []);
 
         const tplStdList = Array.isArray(templateStandardsRaw) ? templateStandardsRaw : [];
         const secList = Array.isArray(sectionsRaw) ? sectionsRaw : [];
@@ -118,17 +115,13 @@ export async function POST(request: Request) {
                 "Fetch source parameters"
             ),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description&limit=-1", {}, "Fetch products"),
         ]);
 
         const types = normalizeInspectionTypes(Array.isArray(typesRaw) ? typesRaw : []);
         const productTypes = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
         const productTypeMap = new Map(productTypes.map((pt) => [pt.id, pt.name]));
-        const productMap = new Map(
-            (Array.isArray(productsRaw) ? productsRaw : [])
-                .map((p) => [Number(p.product_id), String(p.product_name || "").trim()] as const)
-                .filter(([id, name]) => Number.isSafeInteger(id) && id > 0 && Boolean(name))
-        );
+        const productMap = buildProductDescriptionMap(Array.isArray(productsRaw) ? productsRaw : []);
 
         const sourceAgg = assembleTemplateAggregate(
             sourceTpl,

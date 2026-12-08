@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
     assembleTemplateAggregate,
+    buildProductDescriptionMap,
     buildRevisionSnapshot,
     canonicalSignatureFromAggregate,
     canonicalSignatureFromPayload,
@@ -9,6 +10,7 @@ import {
     nextRevisionCode,
     normalizeInspectionTypes,
     normalizeProductTypes,
+    parseSnapshotJson,
     QAApiError,
     relationId,
     requireUtcNow,
@@ -67,7 +69,7 @@ export async function PATCH(
             ),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description&limit=-1", {}, "Fetch products"),
         ]);
 
         const types = normalizeInspectionTypes(Array.isArray(typesRaw) ? typesRaw : []);
@@ -78,11 +80,7 @@ export async function PATCH(
 
         const productTypes = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
         const productTypeMap = new Map(productTypes.map((pt) => [pt.id, pt.name]));
-        const productMap = new Map(
-            (Array.isArray(productsRaw) ? productsRaw : [])
-                .map((p) => [Number(p.product_id), String(p.product_name || "").trim()] as const)
-                .filter(([pid, name]) => Number.isSafeInteger(pid) && pid > 0 && Boolean(name))
-        );
+        const productMap = buildProductDescriptionMap(Array.isArray(productsRaw) ? productsRaw : []);
 
         const liveStandards = Array.isArray(liveStandardsRaw) ? liveStandardsRaw : [];
         const liveSections = Array.isArray(liveSectionsRaw) ? liveSectionsRaw : [];
@@ -132,6 +130,7 @@ export async function PATCH(
                 saved_by: uid,
                 saved_by_name: uid ? userNameMap.get(uid) || null : null,
                 saved_at: String(r.saved_at || ""),
+                snapshot_json: parseSnapshotJson(r.snapshot_json),
             };
         });
 
@@ -394,6 +393,8 @@ export async function PATCH(
             productMap
         );
 
+        const nextSnapshot = buildRevisionSnapshot(snapshotAggregate);
+
         const createdRev = await directusRequest<Record<string, unknown>>(
             "/items/quality_inspection_template_revisions",
             {
@@ -405,7 +406,7 @@ export async function PATCH(
                     effective_date: normalizedPayload.effective_date,
                     change_summary: normalizedPayload.change_summary || null,
                     compliance_score: normalizedPayload.compliance_score,
-                    snapshot_json: buildRevisionSnapshot(snapshotAggregate),
+                    snapshot_json: nextSnapshot,
                     saved_by: actorId,
                     saved_at: nowUtc,
                 }),
@@ -458,6 +459,7 @@ export async function PATCH(
             saved_by: actorId,
             saved_by_name: actorId ? userNameMap.get(actorId) || null : null,
             saved_at: nowUtc,
+            snapshot_json: nextSnapshot,
         };
 
         const finalAggregate = assembleTemplateAggregate(
