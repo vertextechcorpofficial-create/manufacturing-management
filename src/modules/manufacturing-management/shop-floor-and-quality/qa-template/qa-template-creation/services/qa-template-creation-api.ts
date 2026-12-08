@@ -70,3 +70,15 @@ export async function updateQATemplate(templateId: number, payload: QATemplateSa
     if (!res.ok) throw await parseError(res, "Failed to update QA template.");
     return res.json();
 }
+
+export async function restoreQATemplateFromEditor(
+    templateId: number
+): Promise<{ restored: boolean; template_id: number; is_active: boolean; updated_at: string }> {
+    const res = await fetch(`${API_BASE}/${templateId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore" }),
+    });
+    if (!res.ok) throw await parseError(res, "Failed to restore QA template.");
+    return res.json();
+}

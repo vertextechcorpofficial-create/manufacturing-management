@@ -658,6 +658,13 @@ export function validateSavePayload(raw: unknown): QATemplateSavePayload {
             throw new QAApiError(`Section #${sIdx + 1} title is required.`, 400, "VALIDATION_ERROR");
         }
         const rawParams = Array.isArray(s.parameters) ? s.parameters : [];
+        if (rawParams.length === 0) {
+            throw new QAApiError(
+                `Section "${sectionTitle}" must contain at least one inspection characteristic.`,
+                400,
+                "VALIDATION_ERROR"
+            );
+        }
         const params = rawParams.map((paramObj, pIdx) => {
             const p = (paramObj && typeof paramObj === "object" ? paramObj : {}) as Record<string, unknown>;
             const testName = typeof p.test_name === "string" ? p.test_name.trim() : "";

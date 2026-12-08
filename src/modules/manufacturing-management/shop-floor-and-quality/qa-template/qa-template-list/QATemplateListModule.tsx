@@ -11,6 +11,7 @@ import {
     ChevronRight,
     ClipboardList,
     Copy,
+    Eye,
     Loader2,
     Pencil,
     Plus,
@@ -588,41 +589,64 @@ export default function QATemplateListModule() {
                                                         className="inline-flex items-center justify-end gap-1.5"
                                                         onClick={(e) => e.stopPropagation()}
                                                     >
-                                                        <Link
-                                                            href={`${CREATION_ROUTE}?templateId=${tpl.template_id}`}
-                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition"
-                                                        >
-                                                            <Pencil className="h-3 w-3" /> Edit
-                                                        </Link>
-                                                        <button
-                                                            type="button"
-                                                            disabled={isDuping}
-                                                            onClick={() => handleDuplicate(tpl)}
-                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
-                                                        >
-                                                            {isDuping ? (
-                                                                <Loader2 className="h-3 w-3 animate-spin" />
-                                                            ) : (
-                                                                <Copy className="h-3 w-3" />
-                                                            )}
-                                                            Duplicate
-                                                        </button>
                                                         {tpl.is_active ? (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openArchiveDialog(tpl, "archive")}
-                                                                className="inline-flex items-center gap-1 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 transition cursor-pointer"
-                                                            >
-                                                                <Archive className="h-3 w-3" /> Archive
-                                                            </button>
+                                                            <>
+                                                                <Link
+                                                                    href={`${CREATION_ROUTE}?templateId=${tpl.template_id}`}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition"
+                                                                >
+                                                                    <Pencil className="h-3 w-3" /> Edit
+                                                                </Link>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isDuping}
+                                                                    onClick={() => handleDuplicate(tpl)}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    {isDuping ? (
+                                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                                    ) : (
+                                                                        <Copy className="h-3 w-3" />
+                                                                    )}
+                                                                    Duplicate
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openArchiveDialog(tpl, "archive")}
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 transition cursor-pointer"
+                                                                >
+                                                                    <Archive className="h-3 w-3" /> Archive
+                                                                </button>
+                                                            </>
                                                         ) : (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openArchiveDialog(tpl, "restore")}
-                                                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-background px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition cursor-pointer"
-                                                            >
-                                                                <RotateCcw className="h-3 w-3" /> Restore
-                                                            </button>
+                                                            <>
+                                                                <Link
+                                                                    href={`${CREATION_ROUTE}?templateId=${tpl.template_id}`}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition"
+                                                                >
+                                                                    <Eye className="h-3 w-3" /> View
+                                                                </Link>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openArchiveDialog(tpl, "restore")}
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition cursor-pointer"
+                                                                >
+                                                                    <RotateCcw className="h-3 w-3" /> Restore
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isDuping}
+                                                                    onClick={() => handleDuplicate(tpl)}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    {isDuping ? (
+                                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                                    ) : (
+                                                                        <Copy className="h-3 w-3" />
+                                                                    )}
+                                                                    Duplicate
+                                                                </button>
+                                                            </>
                                                         )}
                                                     </div>
                                                 </td>

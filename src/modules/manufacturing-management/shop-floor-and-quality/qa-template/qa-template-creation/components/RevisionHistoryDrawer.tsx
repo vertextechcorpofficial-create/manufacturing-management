@@ -2,19 +2,51 @@
 
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Eye, GitCompareArrows, History, RotateCcw, X } from "lucide-react";
+import {
+    ArrowLeft,
+    Download,
+    Eye,
+    FileSpreadsheet,
+    GitCompareArrows,
+    History,
+    Loader2,
+    Printer,
+    RotateCcw,
+    X,
+} from "lucide-react";
+import { toast } from "sonner";
 import { formatInZone } from "@/lib/datetime";
+import { evaluateCompliance } from "../../shared/compliance";
 import {
     ProductOption,
     ProductTypeOption,
     QAInspectionTypeOption,
     QARevisionRecord,
     QAStandardOption,
+    QATemplateFormState,
     UnitOption,
 } from "../../shared/types";
 import { ComboboxOption, SearchableCombobox } from "../../shared/ui/searchable-combobox";
-import { buildControlledFormHtml, PRINT_FORM_CSS } from "../utils/form-export";
+import { buildControlledFormHtml, buildTemplateExcelBuffer, PRINT_FORM_CSS } from "../utils/form-export";
 import { compareRevisionSnapshots, snapshotToFormState } from "../utils/revision-diff";
+
+function buildSnapshotFileBaseName(form: QATemplateFormState, fallbackDocNo: string | null, revCode: string): string {
+    const raw = form.document_no?.trim() || fallbackDocNo?.trim() || form.template_name.trim() || "qa-template";
+    const safe = raw.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "qa-template";
+    const rev = (revCode || form.revision || "1").replace(/[^a-zA-Z0-9]+/g, "");
+    return `${safe}_Rev${rev}`;
+}
+
+function triggerFileDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 interface RevisionHistoryDrawerProps {
     isOpen: boolean;
@@ -27,6 +59,7 @@ interface RevisionHistoryDrawerProps {
     products: ProductOption[];
     units: UnitOption[];
     previewLotSize: number;
+    canRestoreRevision?: boolean;
     onRestoreRevision: (rev: QARevisionRecord) => void;
     onClose: () => void;
 }
@@ -44,6 +77,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
     products,
     units,
     previewLotSize,
+    canRestoreRevision = true,
     onRestoreRevision,
     onClose,
 }) => {
@@ -51,6 +85,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
     const [viewingRevId, setViewingRevId] = useState<number | null>(null);
     const [baseRevId, setBaseRevId] = useState<string>("");
     const [targetRevId, setTargetRevId] = useState<string>("");
+    const [exportingExcel, setExportingExcel] = useState(false);
 
     const handleClose = () => {
         setMode("list");
@@ -94,28 +129,134 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
         setMode("compare");
     };
 
-    const snapshotPreviewHtml = useMemo(() => {
+    const viewingSnapshotContext = useMemo(() => {
         if (mode !== "view" || !viewingRev) return null;
-        const snapForm = snapshotToFormState(viewingRev);
-        if (!snapForm) return null;
-        const inspType = inspectionTypes.find((t) => t.type_code === snapForm.inspection_type);
-        const ptName =
+        const baseSnapForm = snapshotToFormState(viewingRev);
+        if (!baseSnapForm) return null;
+        const snapForm: QATemplateFormState = {
+            ...baseSnapForm,
+            document_no: baseSnapForm.document_no || documentNo || null,
+            revision: viewingRev.revision_code || baseSnapForm.revision || "1",
+        };
+        const inspectionType = inspectionTypes.find((t) => t.type_code === snapForm.inspection_type);
+        const productTypeName =
             productTypes.find((pt) => pt.id === snapForm.product_type_id)?.name ||
             viewingRev.snapshot_json?.product_type_name ||
             "";
-        const prodDesc =
+        const productName =
             products.find((p) => p.product_id === snapForm.product_id)?.description ||
             viewingRev.snapshot_json?.product_name ||
             "";
-        return buildControlledFormHtml(snapForm, {
-            inspectionType: inspType,
+        const standardNameMap: Record<string, string> = {};
+        for (const s of standardsCatalog) {
+            standardNameMap[s.standard_code] = s.standard_name;
+        }
+        const compliance = evaluateCompliance(
+            {
+                template_name: snapForm.template_name,
+                effective_date: snapForm.effective_date || null,
+                retention_period: snapForm.retention_period || null,
+                control_plan_ref: snapForm.control_plan_ref || null,
+                standards: snapForm.standards,
+                record_fields: snapForm.record_fields,
+                parameters: snapForm.sections.flatMap((s) =>
+                    s.parameters.map((p) => ({
+                        id: p.client_id,
+                        specification: p.specification,
+                        measurement_method: p.measurement_method,
+                        defect_class: p.defect_class,
+                        special_characteristic: p.special_characteristic,
+                        control_tag: p.control_tag,
+                        reaction_plan: p.reaction_plan,
+                    }))
+                ),
+            },
+            standardNameMap
+        );
+        const html = buildControlledFormHtml(snapForm, {
+            inspectionType,
             standardsCatalog,
             units,
-            productTypeName: ptName,
-            productName: prodDesc,
+            productTypeName,
+            productName,
             previewLotSize,
         });
-    }, [mode, viewingRev, inspectionTypes, productTypes, products, standardsCatalog, units, previewLotSize]);
+        return {
+            snapForm,
+            inspectionType,
+            productTypeName,
+            productName,
+            compliance,
+            html,
+        };
+    }, [mode, viewingRev, documentNo, inspectionTypes, productTypes, products, standardsCatalog, units, previewLotSize]);
+
+    const handlePrintSnapshot = () => {
+        if (!viewingRev || !viewingSnapshotContext) return;
+        const { snapForm, html } = viewingSnapshotContext;
+        const title = `${snapForm.document_no || snapForm.template_name || "QA Template"} Rev ${viewingRev.revision_code}`;
+        const printWin = window.open("", "_blank", "width=1024,height=768");
+        if (!printWin) {
+            toast.error("Pop-up blocked. Allow pop-ups to print the historical revision.");
+            return;
+        }
+        printWin.document.open();
+        printWin.document.write(
+            `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><style>body{margin:20px;background:#fff}${PRINT_FORM_CSS}@media print{body{margin:0}}</style></head><body>${html}</body></html>`
+        );
+        printWin.document.close();
+        printWin.focus();
+        setTimeout(() => printWin.print(), 250);
+    };
+
+    const handleExportSnapshotWord = () => {
+        if (!viewingRev || !viewingSnapshotContext) return;
+        const { snapForm, html } = viewingSnapshotContext;
+        const filename = `${buildSnapshotFileBaseName(snapForm, documentNo, viewingRev.revision_code)}.doc`;
+        const title = `${snapForm.document_no || snapForm.template_name || "QA Template"} Rev ${viewingRev.revision_code}`;
+        const wordHtml = [
+            "<!DOCTYPE html>",
+            '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">',
+            `<head><meta charset="utf-8"><title>${title}</title>`,
+            `<style>@page{size:A4;margin:12mm}body{margin:0;background:#fff}${PRINT_FORM_CSS}</style></head>`,
+            `<body>${html}</body></html>`,
+        ].join("");
+
+        try {
+            const blob = new Blob(["\uFEFF", wordHtml], { type: "application/msword;charset=utf-8" });
+            triggerFileDownload(blob, filename);
+            toast.success(`Exported ${filename}`);
+        } catch {
+            toast.error("Failed to export Word document.");
+        }
+    };
+
+    const handleExportSnapshotExcel = async () => {
+        if (!viewingRev || !viewingSnapshotContext) return;
+        const { snapForm, inspectionType, productTypeName, productName, compliance } = viewingSnapshotContext;
+        const filename = `${buildSnapshotFileBaseName(snapForm, documentNo, viewingRev.revision_code)}.xlsx`;
+        setExportingExcel(true);
+        try {
+            const buffer = await buildTemplateExcelBuffer(snapForm, {
+                inspectionType,
+                standardsCatalog,
+                units,
+                compliance,
+                productTypeName,
+                productName,
+                previewLotSize,
+            });
+            const blob = new Blob([buffer], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            });
+            triggerFileDownload(blob, filename);
+            toast.success(`Exported ${filename}`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export Excel workbook.");
+        } finally {
+            setExportingExcel(false);
+        }
+    };
 
     const comparePair = useMemo(() => {
         if (mode !== "compare") return null;
@@ -275,7 +416,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                                             <GitCompareArrows className="h-3 w-3" /> Compare
                                                                         </button>
                                                                     )}
-                                                                    {!isCurrent && (
+                                                                    {canRestoreRevision && !isCurrent && (
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => {
@@ -320,6 +461,37 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                 </div>
                                             </div>
                                             <div className="flex flex-wrap items-center gap-2">
+                                                {viewingSnapshotContext && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handlePrintSnapshot}
+                                                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                                                        >
+                                                            <Printer className="h-3.5 w-3.5" /> Print / Save PDF
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleExportSnapshotWord}
+                                                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                                                        >
+                                                            <Download className="h-3.5 w-3.5" /> Export Word
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={exportingExcel}
+                                                            onClick={handleExportSnapshotExcel}
+                                                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                                                        >
+                                                            {exportingExcel ? (
+                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                            ) : (
+                                                                <FileSpreadsheet className="h-3.5 w-3.5" />
+                                                            )}
+                                                            {exportingExcel ? "Exporting..." : "Export Excel (.xlsx)"}
+                                                        </button>
+                                                    </>
+                                                )}
                                                 {revisions.length > 1 && (
                                                     <button
                                                         type="button"
@@ -329,24 +501,26 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                         <GitCompareArrows className="h-3.5 w-3.5" /> Compare
                                                     </button>
                                                 )}
-                                                {currentRev && viewingRev.revision_id !== currentRev.revision_id && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            onRestoreRevision(viewingRev);
-                                                            handleClose();
-                                                        }}
-                                                        className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition cursor-pointer"
-                                                    >
-                                                        <RotateCcw className="h-3.5 w-3.5" /> Restore to Editor
-                                                    </button>
-                                                )}
+                                                {canRestoreRevision &&
+                                                    currentRev &&
+                                                    viewingRev.revision_id !== currentRev.revision_id && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                onRestoreRevision(viewingRev);
+                                                                handleClose();
+                                                            }}
+                                                            className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 transition cursor-pointer"
+                                                        >
+                                                            <RotateCcw className="h-3.5 w-3.5" /> Restore to Editor
+                                                        </button>
+                                                    )}
                                             </div>
                                         </div>
 
-                                        {snapshotPreviewHtml ? (
+                                        {viewingSnapshotContext ? (
                                             <div className="rounded-xl border bg-white text-neutral-900 p-5 overflow-x-auto shadow-xs">
-                                                <div dangerouslySetInnerHTML={{ __html: snapshotPreviewHtml }} />
+                                                <div dangerouslySetInnerHTML={{ __html: viewingSnapshotContext.html }} />
                                             </div>
                                         ) : (
                                             <div className="rounded-lg border border-dashed p-8 text-center text-xs text-muted-foreground">

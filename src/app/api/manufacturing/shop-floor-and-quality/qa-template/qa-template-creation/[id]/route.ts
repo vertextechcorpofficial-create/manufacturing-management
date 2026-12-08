@@ -31,7 +31,32 @@ export async function PATCH(
             throw new QAApiError("Invalid template ID.", 400, "VALIDATION_ERROR");
         }
 
-        const rawBody = await request.json().catch(() => null);
+        const rawBody = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+
+        // Fast path: Restore archived template before editing
+        if (rawBody && rawBody.action === "restore") {
+            const actorId = await resolveAuthenticatedActorId();
+            const nowUtc = requireUtcNow();
+            const updated = await directusRequest<Record<string, unknown>>(
+                `/items/quality_inspection_templates/${templateId}`,
+                {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        is_active: 1,
+                        updated_at: nowUtc,
+                        updated_by: actorId,
+                    }),
+                },
+                "Restore QA template"
+            );
+            return NextResponse.json({
+                restored: true,
+                template_id: Number(updated.template_id),
+                is_active: toBool(updated.is_active, true),
+                updated_at: updated.updated_at ? String(updated.updated_at) : nowUtc,
+            });
+        }
+
         const payload = validateSavePayload(rawBody);
         const actorId = await resolveAuthenticatedActorId();
         const nowUtc = requireUtcNow();
@@ -86,6 +111,14 @@ export async function PATCH(
         const liveSections = Array.isArray(liveSectionsRaw) ? liveSectionsRaw : [];
         const liveParams = Array.isArray(liveParamsRaw) ? liveParamsRaw : [];
         const liveRevs = Array.isArray(liveRevsRaw) ? liveRevsRaw : [];
+
+        if (!toBool(liveTpl.is_active, true)) {
+            throw new QAApiError(
+                "Archived templates cannot be edited. Restore this template first before saving a new revision.",
+                400,
+                "TEMPLATE_ARCHIVED"
+            );
+        }
 
         const liveRevision = String(liveTpl.revision || "1");
         const liveRevisionId = relationId(liveTpl.current_revision_id, ["revision_id", "id"]);
