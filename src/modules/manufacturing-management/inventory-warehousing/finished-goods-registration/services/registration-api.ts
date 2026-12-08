@@ -192,7 +192,9 @@ export async function fetchFinishedGoodsProducts(search?: string): Promise<Produ
                 updated_at: p.updated_at ?? null,
                 updated_by: p.updated_by ?? null,
                 has_versions: Boolean(p.has_versions),
-                has_bom: p.has_bom !== undefined && p.has_bom !== null ? Boolean(p.has_bom) : Boolean(p.has_versions)
+                has_bom: p.has_bom === undefined || p.has_bom === null
+                    ? Boolean(p.has_versions)
+                    : (p.has_bom === 1 || p.has_bom === true || String(p.has_bom).trim() === "1" || String(p.has_bom).trim().toLowerCase() === "true")
             };
         });
 }

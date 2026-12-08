@@ -72,6 +72,20 @@ interface DirectusProduct {
     price_control?: { priceTypeId: number; priceTypeName: string } | null;
 }
 
+function parseHasBomFlag(value: unknown, fallback: boolean): boolean {
+    if (value === undefined || value === null) return fallback;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value === 1;
+    if (typeof value === "string") {
+        const normalized = value.trim().toLowerCase();
+        return normalized === "1" || normalized === "true";
+    }
+    if (typeof value === "object" && "data" in value && Array.isArray((value as { data?: unknown }).data)) {
+        return (value as { data: unknown[] }).data[0] === 1;
+    }
+    return Boolean(value);
+}
+
 const DEFAULT_PRODUCT_TYPE_NAMES = new Map<number, string>([
     [388, "Finished Goods"],
     [389, "Raw Materials"],
@@ -199,7 +213,7 @@ export async function GET(request: Request) {
         const productsMap = new Map<number, DirectusProduct>();
         products.forEach((p) => {
             p.has_versions = versionProductIds.has(Number(p.product_id));
-            p.has_bom = p.has_bom !== undefined && p.has_bom !== null ? Boolean(p.has_bom) : p.has_versions;
+            p.has_bom = parseHasBomFlag(p.has_bom, Boolean(p.has_versions));
             p.currency_profile = profilesMap.get(Number(p.product_id)) || null;
             if (p.weight_unit_id && typeof p.weight_unit_id !== "object") {
                 const matched = weightUnitsMap.get(Number(p.weight_unit_id));
@@ -212,7 +226,7 @@ export async function GET(request: Request) {
         const resolvedProducts = await Promise.all(catalogProducts.map(async (p: DirectusProduct) => {
             const productCopy = { ...p };
             productCopy.has_versions = versionProductIds.has(Number(p.product_id));
-            productCopy.has_bom = p.has_bom !== undefined && p.has_bom !== null ? Boolean(p.has_bom) : productCopy.has_versions;
+            productCopy.has_bom = parseHasBomFlag(p.has_bom, Boolean(productCopy.has_versions));
             productCopy.currency_profile = profilesMap.get(Number(p.product_id)) || null;
             if (productCopy.weight_unit_id && typeof productCopy.weight_unit_id !== "object") {
                 const matched = weightUnitsMap.get(Number(productCopy.weight_unit_id));
@@ -281,9 +295,9 @@ export async function POST(request: Request) {
         const todayStr = await getTodayDateString();
         const createdAt = formatPhtDateTime();
         const body = await request.json();
-        const { productDetails, versionName, supplierIds, expectedYield, hasBom } = body || {};
+        const { productDetails, versionName, supplierIds, expectedYield, hasBom, has_bom } = body || {};
 
-        const validatedDetails = validateProductRegistration({ productDetails, versionName, expectedYield, hasBom });
+        const validatedDetails = validateProductRegistration({ productDetails, versionName, expectedYield, hasBom, has_bom });
 
         const identity = await resolveProductIdentity({
             productName: validatedDetails.productName,
@@ -481,6 +495,9 @@ export async function PATCH(request: Request) {
                 "updated_by"
             ].includes(key))
         );
+        if (Object.prototype.hasOwnProperty.call(editableFields, "has_bom")) {
+            editableFields.has_bom = parseHasBomFlag(editableFields.has_bom, true) ? 1 : 0;
+        }
         const updatePayload = {
             ...editableFields,
             ...productUpdateAuditFields(userId)
