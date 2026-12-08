@@ -1,0 +1,72 @@
+import {
+    QATemplateAggregate,
+    QATemplateCreationBootstrapResponse,
+    QATemplateSavePayload,
+} from "../../shared/types";
+
+const API_BASE = "/api/manufacturing/shop-floor-and-quality/qa-template/qa-template-creation";
+
+export class RevisionConflictError extends Error {
+    constructor(
+        message: string,
+        readonly currentRevision: string,
+        readonly currentRevisionId: number | null
+    ) {
+        super(message);
+        this.name = "RevisionConflictError";
+    }
+}
+
+export interface SaveTemplateResult {
+    unchanged: boolean;
+    template: QATemplateAggregate;
+}
+
+async function parseError(res: Response, fallback: string): Promise<Error> {
+    try {
+        const body = (await res.json()) as {
+            error?: string;
+            code?: string;
+            current_revision?: string;
+            current_revision_id?: number | null;
+        };
+        if (res.status === 409 && body?.code === "REVISION_CONFLICT") {
+            return new RevisionConflictError(
+                body.error || "Another user saved a newer revision of this template.",
+                body.current_revision || "",
+                body.current_revision_id ?? null
+            );
+        }
+        if (body?.error) return new Error(String(body.error));
+    } catch {
+        // ignore JSON parse errors
+    }
+    return new Error(fallback);
+}
+
+export async function fetchCreationBootstrap(templateId: number | null): Promise<QATemplateCreationBootstrapResponse> {
+    const query = templateId ? `?templateId=${templateId}` : "";
+    const res = await fetch(`${API_BASE}${query}`, { cache: "no-store" });
+    if (!res.ok) throw await parseError(res, "Failed to load QA template editor data.");
+    return res.json();
+}
+
+export async function createQATemplate(payload: QATemplateSavePayload): Promise<SaveTemplateResult> {
+    const res = await fetch(API_BASE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await parseError(res, "Failed to create QA template.");
+    return res.json();
+}
+
+export async function updateQATemplate(templateId: number, payload: QATemplateSavePayload): Promise<SaveTemplateResult> {
+    const res = await fetch(`${API_BASE}/${templateId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await parseError(res, "Failed to update QA template.");
+    return res.json();
+}

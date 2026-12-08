@@ -18,6 +18,8 @@ export interface PPRFilterProductOption {
     code: string;
     name: string;
     rawName?: string;
+    highestName?: string;
+    lowestName?: string;
     baseUnitLabel?: string;
     highestUnitLabel?: string;
     lowestUnitLabel?: string;

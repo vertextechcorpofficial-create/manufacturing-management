@@ -70,12 +70,15 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
                     draftFilters.unitMode === "lowest"
                         ? p.lowestUnitLabel || p.baseUnitLabel
                         : p.highestUnitLabel || p.baseUnitLabel;
-                const baseName = p.rawName || p.name;
+                const modeSpecificName =
+                    draftFilters.unitMode === "lowest" ? p.lowestName : p.highestName;
+                const baseName = modeSpecificName || p.rawName || p.name;
                 const suffix = activeUnit ? `(${activeUnit})` : "";
-                const displayLabel =
-                    suffix && !baseName.toLowerCase().endsWith(suffix.toLowerCase())
-                        ? `${baseName} ${suffix}`
-                        : baseName;
+                const displayLabel = modeSpecificName
+                    ? modeSpecificName
+                    : suffix && !baseName.toLowerCase().endsWith(suffix.toLowerCase())
+                    ? `${baseName} ${suffix}`
+                    : baseName;
                 return {
                     value: String(p.id),
                     label: displayLabel,

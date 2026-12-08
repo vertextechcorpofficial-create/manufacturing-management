@@ -113,7 +113,9 @@ export async function fetchAllProducts(search?: string, limit: number = -1): Pro
 
         products.forEach((p: DirectusProduct) => {
             p.has_versions = versionProductIds.has(Number(p.product_id));
-            p.has_bom = p.has_bom !== undefined && p.has_bom !== null ? Boolean(p.has_bom) : p.has_versions;
+            p.has_bom = p.has_bom === undefined || p.has_bom === null
+                ? p.has_versions
+                : (p.has_bom === 1 || p.has_bom === true || String(p.has_bom).trim() === "1" || String(p.has_bom).trim().toLowerCase() === "true");
             p.currency_profile = profilesMap.get(Number(p.product_id)) || null;
         });
 

@@ -222,6 +222,12 @@ export default function FinishedGoodsRegistrationModule() {
         if (editedDetails.product_image !== undefined && norm(editedDetails.product_image) !== norm(selectedProduct.product_image)) return true;
         if (editedDetails.parent_id !== undefined && norm(editedDetails.parent_id) !== norm(selectedProduct.parent_id)) return true;
         if (editedDetails.status !== undefined && norm(editedDetails.status).toLowerCase() !== norm(selectedProduct.status).toLowerCase()) return true;
+        if (editedDetails.has_bom !== undefined) {
+            const currentHasBom = selectedProduct.has_bom !== undefined
+                ? Boolean(selectedProduct.has_bom)
+                : selectedProduct.has_versions !== false;
+            if (Boolean(editedDetails.has_bom) !== currentHasBom) return true;
+        }
         return false;
     }, [editedDetails, selectedProduct]);
 
@@ -305,6 +311,12 @@ export default function FinishedGoodsRegistrationModule() {
         );
         const unitId = matchedUnit ? matchedUnit.unit_id : null;
 
+        const resolvedHasBom = editedDetails.has_bom !== undefined
+            ? Boolean(editedDetails.has_bom)
+            : (selectedProduct.has_bom !== undefined
+                ? Boolean(selectedProduct.has_bom)
+                : selectedProduct.has_versions !== false);
+
         const validationErrors = getProductEditValidationErrors({
             title: editedDetails.title ?? selectedProduct.title,
             sku: editedDetails.sku ?? selectedProduct.sku,
@@ -315,7 +327,8 @@ export default function FinishedGoodsRegistrationModule() {
             densityFactor: editedDetails.densityFactor,
             expected_yield_percentage: 100,
             productShelfLife: editedDetails.product_shelf_life,
-            maintainingQuantity: editedDetails.maintaining_quantity
+            maintainingQuantity: editedDetails.maintaining_quantity,
+            has_bom: resolvedHasBom
         });
 
         if (Object.keys(validationErrors).length > 0) {
@@ -349,6 +362,7 @@ export default function FinishedGoodsRegistrationModule() {
                     : null,
                 product_image: editedDetails.product_image ?? null,
                 parent_id: editedDetails.parent_id ?? null,
+                has_bom: resolvedHasBom ? 1 : 0,
                 status: resolvedStatus,
                 isActive: resolvedStatus === "Active" ? 1 : 0
             });
@@ -370,6 +384,7 @@ export default function FinishedGoodsRegistrationModule() {
         const matchedUnit = units.find(u => u.unit_shortcut === registerForm.baseUom || u.unit_name === registerForm.baseUom);
         const unitId = matchedUnit ? matchedUnit.unit_id : null;
 
+        const hasBom = registerForm.hasBom !== false;
         const registrationPayload = {
             productDetails: {
                 product_name: registerForm.title.trim(),
@@ -392,10 +407,10 @@ export default function FinishedGoodsRegistrationModule() {
                 parent_id: regType === "child" && registerForm.parentId ? Number(registerForm.parentId) : null,
                 product_type: 388
             },
-            expectedYield: registerForm.expectedYield || "100",
-            versionName: registerForm.versionName || "v1.0",
-            hasBom: false,
-            has_bom: false,
+            expectedYield: hasBom ? (registerForm.expectedYield || "100") : undefined,
+            versionName: hasBom ? (registerForm.versionName || "v1.0") : undefined,
+            hasBom,
+            has_bom: hasBom,
             registrationType: regType
         };
 
