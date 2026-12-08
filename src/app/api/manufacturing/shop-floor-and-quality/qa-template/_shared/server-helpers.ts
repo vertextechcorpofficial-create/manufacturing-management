@@ -155,6 +155,28 @@ export async function resolveAuthenticatedActorId(): Promise<number | null> {
     return null;
 }
 
+export async function fetchUserNameMap(
+    userIds: Array<number | null | undefined>
+): Promise<Map<number, string>> {
+    const uniqueIds = [...new Set(userIds.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0))];
+    const map = new Map<number, string>();
+    if (uniqueIds.length === 0) return map;
+
+    const users = await directusRequest<Record<string, unknown>[]>(
+        `/items/user?filter[user_id][_in]=${uniqueIds.join(",")}&fields=user_id,user_fname,user_lname&limit=-1`,
+        {},
+        "Fetch revision authors"
+    );
+    for (const u of Array.isArray(users) ? users : []) {
+        const uid = Number(u.user_id);
+        const fullName = [u.user_fname, u.user_lname].filter(Boolean).join(" ").trim();
+        if (Number.isSafeInteger(uid) && fullName) {
+            map.set(uid, fullName);
+        }
+    }
+    return map;
+}
+
 export async function fetchConfiguredTimeZone(): Promise<string | null> {
     try {
         const rows = await directusRequest<Array<{ setting_key?: string; setting_value?: string }>>(

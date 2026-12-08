@@ -5,6 +5,7 @@ import {
     canonicalSignatureFromAggregate,
     canonicalSignatureFromPayload,
     directusRequest,
+    fetchUserNameMap,
     nextRevisionCode,
     normalizeInspectionTypes,
     normalizeProductTypes,
@@ -108,18 +109,31 @@ export async function PATCH(
             );
         }
 
-        const formattedLiveRevs: QARevisionRecord[] = liveRevs.map((r) => ({
-            revision_id: Number(r.revision_id),
-            template_id: Number(r.template_id),
-            document_no: String(r.document_no || ""),
-            revision_code: String(r.revision_code || "A"),
-            effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
-            change_summary: r.change_summary ? String(r.change_summary) : null,
-            compliance_score: Number(r.compliance_score ?? 0),
-            saved_by: relationId(r.saved_by, ["user_id", "id"]),
-            saved_by_name: null,
-            saved_at: String(r.saved_at || ""),
-        }));
+        let userNameMap = new Map<number, string>();
+        try {
+            userNameMap = await fetchUserNameMap([
+                actorId,
+                ...liveRevs.map((r) => relationId(r.saved_by, ["user_id", "id"])),
+            ]);
+        } catch {
+            // Keep empty map so UI degrades cleanly if user lookup fails
+        }
+
+        const formattedLiveRevs: QARevisionRecord[] = liveRevs.map((r) => {
+            const uid = relationId(r.saved_by, ["user_id", "id"]);
+            return {
+                revision_id: Number(r.revision_id),
+                template_id: Number(r.template_id),
+                document_no: String(r.document_no || ""),
+                revision_code: String(r.revision_code || "A"),
+                effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
+                change_summary: r.change_summary ? String(r.change_summary) : null,
+                compliance_score: Number(r.compliance_score ?? 0),
+                saved_by: uid,
+                saved_by_name: uid ? userNameMap.get(uid) || null : null,
+                saved_at: String(r.saved_at || ""),
+            };
+        });
 
         const liveAggregate = assembleTemplateAggregate(
             liveTpl,
@@ -438,7 +452,7 @@ export async function PATCH(
             change_summary: normalizedPayload.change_summary || `Updated to Rev ${nextRev}`,
             compliance_score: normalizedPayload.compliance_score,
             saved_by: actorId,
-            saved_by_name: null,
+            saved_by_name: actorId ? userNameMap.get(actorId) || null : null,
             saved_at: nowUtc,
         };
 

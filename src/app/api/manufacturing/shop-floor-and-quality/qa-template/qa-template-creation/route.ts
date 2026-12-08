@@ -4,6 +4,7 @@ import {
     buildRevisionSnapshot,
     directusRequest,
     fetchConfiguredTimeZone,
+    fetchUserNameMap,
     nextDocumentNumber,
     normalizeInspectionTypes,
     normalizeProducts,
@@ -70,26 +71,12 @@ export async function GET(request: Request) {
             ]);
 
             const revList = Array.isArray(revRaw) ? revRaw : [];
-            const savedByIds = [...new Set(revList.map((r) => relationId(r.saved_by, ["user_id", "id"])).filter((id): id is number => id !== null))];
-            const userNameMap = new Map<number, string>();
-
-            if (savedByIds.length > 0) {
-                try {
-                    const users = await directusRequest<Record<string, unknown>[]>(
-                        `/items/user?filter[user_id][_in]=${savedByIds.join(",")}&fields=user_id,user_fname,user_lname&limit=-1`,
-                        {},
-                        "Fetch revision authors"
-                    );
-                    for (const u of Array.isArray(users) ? users : []) {
-                        const uid = Number(u.user_id);
-                        const fullName = [u.user_fname, u.user_lname].filter(Boolean).join(" ").trim();
-                        if (Number.isSafeInteger(uid) && fullName) {
-                            userNameMap.set(uid, fullName);
-                        }
-                    }
-                } catch {
-                    // Author display name degrades cleanly to User ID / "-" without failing bootstrap
-                }
+            const savedByIds = revList.map((r) => relationId(r.saved_by, ["user_id", "id"]));
+            let userNameMap = new Map<number, string>();
+            try {
+                userNameMap = await fetchUserNameMap(savedByIds);
+            } catch {
+                // Keep empty map so UI shows User ID / "-" if user lookup fails
             }
 
             const revisions: QARevisionRecord[] = revList.map((r) => {
@@ -333,6 +320,16 @@ export async function POST(request: Request) {
             "Commit template revision pointer"
         );
 
+        let authorName: string | null = null;
+        if (actorId) {
+            try {
+                const nameMap = await fetchUserNameMap([actorId]);
+                authorName = nameMap.get(actorId) || null;
+            } catch {
+                authorName = null;
+            }
+        }
+
         const revRecord: QARevisionRecord = {
             revision_id: Number(createdRev.revision_id),
             template_id: createdTemplateId,
@@ -342,7 +339,7 @@ export async function POST(request: Request) {
             change_summary: payload.change_summary || "Initial release (Rev A)",
             compliance_score: payload.compliance_score,
             saved_by: actorId,
-            saved_by_name: null,
+            saved_by_name: authorName,
             saved_at: nowUtc,
         };
 
