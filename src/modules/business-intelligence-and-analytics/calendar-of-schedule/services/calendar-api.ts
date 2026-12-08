@@ -34,9 +34,12 @@ export async function createScheduleRun(
 export interface UpdateScheduleRunPayload {
     id: string;
     date?: string;
+    dueDate?: string;
     workCenterId?: number;
     shift?: ShiftOption;
+    hoursPerShift?: number;
     productId?: number;
+    versionId?: number;
     targetQty?: number;
     plannedHours?: number;
     autoSyncHours?: boolean;
@@ -66,6 +69,44 @@ export async function autoAllocateScheduleRuns(
         body: JSON.stringify({ action: "auto-allocate", updates })
     });
     return handleResponse(res, "Failed to auto-allocate materials");
+}
+
+export async function saveRunIngredientAllocations(
+    endpoint: string,
+    id: string,
+    ingredientAllocations: { materialProductId: number; allocatedQty: number }[]
+): Promise<{ ok: boolean; totalAllocated: number }> {
+    const res = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ingredientAllocations })
+    });
+    return handleResponse(res, "Failed to save BOM ingredient allocations");
+}
+
+export async function saveRunRouteAssignments(
+    endpoint: string,
+    id: string,
+    routeAssignments: { routeId: number; workCenterId: number }[]
+): Promise<{ ok: boolean }> {
+    const res = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, routeAssignments })
+    });
+    return handleResponse(res, "Failed to save work center assignments");
+}
+
+export async function postScheduleRun(
+    endpoint: string,
+    id: string
+): Promise<{ ok: boolean }> {
+    const res = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "post", id })
+    });
+    return handleResponse(res, "Failed to post schedule run");
 }
 
 export async function deleteScheduleRun(

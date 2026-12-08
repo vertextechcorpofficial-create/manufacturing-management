@@ -1,8 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
-import { Loader2, Plus, RefreshCw } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import type { CalendarTab } from "./types";
 import { useCalendarOfSchedule } from "./hooks/useCalendarOfSchedule";
 import { TargetQuantityTab } from "./components/TargetQuantityTab";
@@ -80,45 +79,8 @@ export default function CalendarOfScheduleModule({
                         <RefreshCw className={`h-3.5 w-3.5 ${state.loading ? "animate-spin" : ""}`} />
                         Refresh
                     </button>
-                    <button
-                        type="button"
-                        onClick={state.openAddModal}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-                    >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add Target Qty &amp; Hours
-                    </button>
                 </div>
             </div>
-
-            {/* 5-Tab Horizontal Navigation (mirrors sidebar routes) */}
-            <nav className="flex items-center gap-1.5 overflow-x-auto border-b pb-3">
-                {TABS.map((tab) => {
-                    const isActive = tab.id === activeTab;
-                    return (
-                        <Link
-                            key={tab.id}
-                            href={tab.href}
-                            className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                                isActive
-                                    ? "bg-primary/10 text-primary border border-primary/20"
-                                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                            }`}
-                        >
-                            <span
-                                className={`inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold ${
-                                    isActive
-                                        ? "bg-primary text-primary-foreground"
-                                        : "bg-muted text-muted-foreground"
-                                }`}
-                            >
-                                {tab.step}
-                            </span>
-                            {tab.label}
-                        </Link>
-                    );
-                })}
-            </nav>
 
             {/* Error Banner */}
             {state.error && (
@@ -150,6 +112,7 @@ export default function CalendarOfScheduleModule({
                             setSelectedWorkCenterId={state.setSelectedWorkCenterId}
                             navigatePeriod={state.navigatePeriod}
                             resetToToday={state.resetToToday}
+                            onAddForDate={state.openAddModal}
                             onEditRun={state.openEditModal}
                             onDeleteRun={state.deleteRun}
                             onQuickAdjustQty={state.quickAdjustQty}
@@ -161,16 +124,19 @@ export default function CalendarOfScheduleModule({
                         <MaterialAllocationTab
                             runs={state.runs}
                             productMap={state.productMap}
+                            workCenterMap={state.workCenterMap}
                             onAutoAllocateAll={state.autoAllocateAll}
                             onUpdateAllocation={state.updateRunAllocation}
+                            onSaveIngredientAllocations={state.saveIngredientAllocations}
                         />
                     )}
 
                     {activeTab === "machine-assignment" && (
                         <MachineAssignmentTab
                             runs={state.runs}
+                            productMap={state.productMap}
                             workCenters={state.workCenters}
-                            onReassignMachine={state.reassignMachine}
+                            onSaveRouteAssignments={state.saveRouteAssignments}
                         />
                     )}
 
@@ -189,6 +155,7 @@ export default function CalendarOfScheduleModule({
                             productMap={state.productMap}
                             workCenterMap={state.workCenterMap}
                             soMap={state.soMap}
+                            onPostRun={state.postRun}
                             onExportCsv={state.exportSummaryCsv}
                         />
                     )}

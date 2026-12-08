@@ -2,17 +2,23 @@
 
 import React, { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
-import type { FinishedGoodOption, ScheduledRun } from "../types";
+import type { FinishedGoodOption, ScheduledRun, WorkCenterOption } from "../types";
 import {
     calculateAllocationReadiness,
     getRunAllocationStatus
 } from "../utils/calculations";
+import { MaterialAllocationModal } from "./MaterialAllocationModal";
 
 interface MaterialAllocationTabProps {
     runs: ScheduledRun[];
     productMap: Map<number, FinishedGoodOption>;
+    workCenterMap: Map<number, WorkCenterOption>;
     onAutoAllocateAll: () => void;
     onUpdateAllocation: (runId: string, allocatedKg: number) => void;
+    onSaveIngredientAllocations: (
+        runId: string,
+        allocations: { materialProductId: number; allocatedQty: number }[]
+    ) => Promise<void> | void;
 }
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
@@ -20,11 +26,13 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50];
 export function MaterialAllocationTab({
     runs,
     productMap,
+    workCenterMap,
     onAutoAllocateAll,
-    onUpdateAllocation
+    onSaveIngredientAllocations
 }: MaterialAllocationTabProps) {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
+    const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
     const totalAllocatedKg = runs.reduce((sum, r) => sum + Math.max(0, Math.round(r.allocatedKg || 0)), 0);
     const readinessPct = calculateAllocationReadiness(runs, productMap);
@@ -39,6 +47,8 @@ export function MaterialAllocationTab({
 
     const rangeStart = runs.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
     const rangeEnd = Math.min(safePage * pageSize, runs.length);
+
+    const selectedRun = selectedRunId ? runs.find((r) => r.id === selectedRunId) ?? null : null;
 
     return (
         <div className="space-y-4">
@@ -78,7 +88,7 @@ export function MaterialAllocationTab({
                 </div>
             </div>
 
-            {/* Allocation Table */}
+            {/* Allocation Table (click row to open BOM Ingredients Modal) */}
             <div className="rounded-xl border bg-card overflow-hidden">
                 <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -86,10 +96,10 @@ export function MaterialAllocationTab({
                             <tr>
                                 <th className="px-4 py-3 font-bold">Date</th>
                                 <th className="px-4 py-3 font-bold">Finished Good</th>
-                                <th className="px-4 py-3 font-bold">Material</th>
+                                <th className="px-4 py-3 font-bold">BOM Ingredients</th>
                                 <th className="px-4 py-3 font-bold text-right">Required (kg)</th>
-                                <th className="px-4 py-3 font-bold text-right">Available Stock (kg)</th>
-                                <th className="px-4 py-3 font-bold text-right">Allocated (kg)</th>
+                                <th className="px-4 py-3 font-bold text-right">Available Stock</th>
+                                <th className="px-4 py-3 font-bold text-right">Allocated</th>
                                 <th className="px-4 py-3 font-bold">Status</th>
                             </tr>
                         </thead>
@@ -105,20 +115,21 @@ export function MaterialAllocationTab({
                                     const prod = productMap.get(run.productId);
                                     const alloc = getRunAllocationStatus(run, prod);
                                     const availableKg = Math.max(0, Math.round(prod?.availableStockKg ?? 0));
-                                    const usedByOthers = runs
-                                        .filter((r) => r.id !== run.id && r.productId === run.productId)
-                                        .reduce((sum, r) => sum + Math.max(0, Math.round(r.allocatedKg || 0)), 0);
-                                    const maxAllocatableKg = Math.max(0, availableKg - usedByOthers);
 
                                     return (
-                                        <tr key={run.id} className="hover:bg-muted/10">
+                                        <tr
+                                            key={run.id}
+                                            onClick={() => setSelectedRunId(run.id)}
+                                            className="cursor-pointer hover:bg-primary/5 transition-colors"
+                                            title="Click to allocate BOM ingredients"
+                                        >
                                             <td className="px-4 py-3 font-medium whitespace-nowrap">{run.date}</td>
                                             <td className="px-4 py-3">
                                                 <div className="font-bold text-foreground">{run.productCode}</div>
                                                 <div className="text-[11px] text-muted-foreground">{run.productName}</div>
                                             </td>
-                                            <td className="px-4 py-3 text-muted-foreground">
-                                                {prod?.materialName ?? "Primary Raw Material"}
+                                            <td className="px-4 py-3 text-primary font-medium">
+                                                {prod?.materialName ?? "View BOM Ingredients"}
                                             </td>
                                             <td className="px-4 py-3 text-right font-semibold">
                                                 {alloc.requiredKg.toLocaleString()}
@@ -126,23 +137,8 @@ export function MaterialAllocationTab({
                                             <td className="px-4 py-3 text-right text-muted-foreground">
                                                 {availableKg.toLocaleString()}
                                             </td>
-                                            <td className="px-4 py-3 text-right">
-                                                <div className="flex flex-col items-end gap-0.5">
-                                                    <input
-                                                        type="number"
-                                                        min={0}
-                                                        max={maxAllocatableKg}
-                                                        value={alloc.allocatedKg}
-                                                        onChange={(e) => {
-                                                            const raw = Number(e.target.value) || 0;
-                                                            onUpdateAllocation(run.id, Math.min(maxAllocatableKg, Math.max(0, raw)));
-                                                        }}
-                                                        className="w-24 rounded-md border bg-background px-2 py-1 text-right text-xs font-semibold"
-                                                    />
-                                                    <span className="text-[10px] text-muted-foreground">
-                                                        Max: {maxAllocatableKg.toLocaleString()} kg
-                                                    </span>
-                                                </div>
+                                            <td className="px-4 py-3 text-right font-bold text-foreground">
+                                                {alloc.allocatedKg.toLocaleString()}
                                             </td>
                                             <td className="px-4 py-3 whitespace-nowrap">
                                                 {alloc.isFullyAllocated ? (
@@ -217,6 +213,20 @@ export function MaterialAllocationTab({
                     </div>
                 )}
             </div>
+
+            {selectedRun && (
+                <MaterialAllocationModal
+                    key={selectedRun.id}
+                    run={selectedRun}
+                    product={productMap.get(selectedRun.productId)}
+                    workCenterName={
+                        workCenterMap.get(selectedRun.workCenterId)?.name ??
+                        `Work Center #${selectedRun.workCenterId}`
+                    }
+                    onClose={() => setSelectedRunId(null)}
+                    onSave={onSaveIngredientAllocations}
+                />
+            )}
         </div>
     );
 }
