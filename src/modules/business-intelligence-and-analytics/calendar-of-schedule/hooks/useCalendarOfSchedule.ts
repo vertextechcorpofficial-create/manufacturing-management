@@ -15,6 +15,9 @@ import {
     createScheduleRun,
     deleteScheduleRun,
     fetchCalendarWorkspace,
+    postScheduleRun,
+    saveRunIngredientAllocations,
+    saveRunRouteAssignments,
     updateScheduleRun
 } from "../services/calendar-api";
 import {
@@ -111,7 +114,8 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
         setSelectedDate(formatDateYmd(now));
     }, []);
 
-    const openAddModal = useCallback(() => {
+    const openAddModal = useCallback((dateStr?: string) => {
+        if (dateStr) setSelectedDate(dateStr);
         setEditingRun(null);
         setModalOpen(true);
     }, []);
@@ -132,13 +136,13 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
                     await updateScheduleRun(apiEndpoint, {
                         id: input.id,
                         date: input.date,
-                        workCenterId: input.workCenterId,
-                        shift: input.shift,
+                        dueDate: input.dueDate,
                         productId: input.productId,
+                        versionId: input.versionId,
                         targetQty: input.targetQty,
                         plannedHours: input.plannedHours,
-                        autoSyncHours: input.autoSyncHours,
-                        linkedSoId: input.linkedSoId
+                        hoursPerShift: input.hoursPerShift,
+                        autoSyncHours: input.autoSyncHours
                     });
                     setRuns((prev) =>
                         prev.map((r) =>
@@ -146,15 +150,15 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
                                 ? {
                                       ...r,
                                       date: input.date,
-                                      workCenterId: input.workCenterId,
-                                      shift: input.shift,
+                                      dueDate: input.dueDate,
                                       productId: input.productId,
+                                      versionId: input.versionId,
                                       productCode,
                                       productName,
                                       targetQty: input.targetQty,
                                       plannedHours: input.plannedHours,
-                                      autoSyncHours: input.autoSyncHours,
-                                      linkedSoId: input.linkedSoId
+                                      hoursPerShift: input.hoursPerShift,
+                                      autoSyncHours: input.autoSyncHours
                                   }
                                 : r
                         )
@@ -163,20 +167,26 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
                 } else {
                     const res = await createScheduleRun(apiEndpoint, input);
                     const createdId = String(res.data?.schedule_run_id ?? Date.now());
+                    const selectedVer = product?.activeVersions.find((v) => v.versionId === input.versionId);
+                    const resolvedWcId =
+                        selectedVer?.defaultWorkCenterId ?? workCenters[0]?.id ?? 1;
                     const newRun: ScheduledRun = {
                         id: createdId,
                         jobOrderNo: res.data?.run_code,
                         date: input.date,
-                        workCenterId: input.workCenterId,
-                        shift: input.shift,
+                        dueDate: input.dueDate,
+                        workCenterId: resolvedWcId,
+                        shift: "Day Shift",
+                        hoursPerShift: input.hoursPerShift,
                         productId: input.productId,
+                        versionId: input.versionId,
                         productCode,
                         productName,
                         targetQty: input.targetQty,
                         plannedHours: input.plannedHours,
                         autoSyncHours: input.autoSyncHours,
                         allocatedKg: 0,
-                        linkedSoId: input.linkedSoId,
+                        linkedSoId: null,
                         status: "Active"
                     };
                     setRuns((prev) => [newRun, ...prev]);
@@ -189,7 +199,7 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
                 toast.error(err instanceof Error ? err.message : "Failed to save schedule run");
             }
         },
-        [apiEndpoint, productMap]
+        [apiEndpoint, productMap, workCenters]
     );
 
     const deleteRun = useCallback(
@@ -265,7 +275,8 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
         const remainingByProduct = new Map<number, number>();
         let shortStockCount = 0;
 
-        const updates = runs.map((r) => {
+        const editableRuns = runs.filter((r) => r.status !== "Released");
+        const updates = editableRuns.map((r) => {
             const prod = productMap.get(r.productId);
             if (!remainingByProduct.has(r.productId)) {
                 remainingByProduct.set(r.productId, Math.max(0, Math.round(prod?.availableStockKg ?? 0)));
@@ -330,6 +341,66 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
         [apiEndpoint, loadWorkspace, productMap, runs]
     );
 
+    const saveIngredientAllocations = useCallback(
+        async (
+            runId: string,
+            allocations: { materialProductId: number; allocatedQty: number }[]
+        ) => {
+            const total = allocations.reduce((sum, a) => sum + Math.max(0, Math.round(a.allocatedQty)), 0);
+            const record: Record<number, number> = {};
+            for (const a of allocations) {
+                record[a.materialProductId] = Math.max(0, Math.round(a.allocatedQty));
+            }
+            setRuns((prev) =>
+                prev.map((r) =>
+                    r.id === runId
+                        ? { ...r, allocatedKg: total, ingredientAllocations: record }
+                        : r
+                )
+            );
+            try {
+                await saveRunIngredientAllocations(apiEndpoint, runId, allocations);
+                toast.success("BOM ingredient allocations saved");
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to save BOM allocations");
+                loadWorkspace();
+            }
+        },
+        [apiEndpoint, loadWorkspace]
+    );
+
+    const saveRouteAssignments = useCallback(
+        async (
+            runId: string,
+            assignments: { routeId: number; workCenterId: number }[]
+        ) => {
+            const record: Record<number, number> = {};
+            for (const a of assignments) {
+                record[a.routeId] = a.workCenterId;
+            }
+            const firstWcId = assignments[0]?.workCenterId;
+            setRuns((prev) =>
+                prev.map((r) =>
+                    r.id === runId
+                        ? {
+                              ...r,
+                              routeWorkCenters: record,
+                              ...(firstWcId ? { workCenterId: firstWcId } : {})
+                          }
+                        : r
+                )
+            );
+            try {
+                await saveRunRouteAssignments(apiEndpoint, runId, assignments);
+                toast.success("Work center assignments saved");
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to save work center assignments");
+                loadWorkspace();
+            }
+        },
+        [apiEndpoint, loadWorkspace]
+    );
+
     const reassignMachine = useCallback(
         async (runId: string, workCenterId: number) => {
             const wcName = workCenterMap.get(workCenterId)?.name ?? `Line #${workCenterId}`;
@@ -362,6 +433,19 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
             }
         },
         [apiEndpoint, loadWorkspace, soMap]
+    );
+
+    const postRun = useCallback(
+        async (runId: string) => {
+            try {
+                await postScheduleRun(apiEndpoint, runId);
+                toast.success("Schedule run posted and locked. Planning stock updated.");
+                await loadWorkspace();
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to post schedule run");
+            }
+        },
+        [apiEndpoint, loadWorkspace]
     );
 
     const exportSummaryCsv = useCallback(() => {
@@ -410,8 +494,11 @@ export function useCalendarOfSchedule(apiEndpoint = "/api/bia/calendar-of-schedu
         quickAdjustHours,
         autoAllocateAll,
         updateRunAllocation,
+        saveIngredientAllocations,
+        saveRouteAssignments,
         reassignMachine,
         assignSalesOrder,
+        postRun,
         exportSummaryCsv
     };
 }
