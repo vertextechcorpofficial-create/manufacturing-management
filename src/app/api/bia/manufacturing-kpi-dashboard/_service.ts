@@ -411,7 +411,7 @@ async function computeManufacturingInternal(
         ),
         fetchDirectusCollection(
             "purchase_order_receiving",
-            "id,purchase_order_id,purchase_order_line_id,purchase_order_product_id,product_id,branch_id,receipt_no,receipt_date,received_date,received_quantity,is_reverted,is_unlisted",
+            "purchase_order_product_id,purchase_order_id,purchase_order_line_id,product_id,branch_id,receipt_no,receipt_date,received_date,received_quantity,is_reverted,is_unlisted",
             {},
             signal
         ),
@@ -1926,7 +1926,7 @@ async function computeManufacturingInternal(
 
             const key = matchedLine
                 ? `line:${relationId(matchedLine.purchase_order_product_id, ["purchase_order_product_id", "id"]) ?? `${poId}:${pid}`}`
-                : `unlisted:${poId}:${pid ?? r.id}`;
+                : `unlisted:${poId}:${pid ?? r.purchase_order_product_id}`;
 
             const cur = grouped.get(key);
             if (cur) {
