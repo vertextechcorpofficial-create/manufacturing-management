@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeKpiAccess } from "@/modules/shared/kpi/engine/auth-guard";
 import { loadKpiConfigBundle } from "@/modules/shared/kpi/engine/directus-client";
-import { GovernanceValidationError, createTargetVersion } from "../_service";
+import {
+    GovernanceValidationError,
+    createTargetVersion,
+    submitBatchTargetVersions,
+    type BatchTargetVersionItemInput,
+} from "../_service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,6 +35,21 @@ export async function POST(request: NextRequest) {
         const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
         if (!body || typeof body !== "object") {
             return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+        }
+        if (Array.isArray(body.items)) {
+            const result = await submitBatchTargetVersions(
+                {
+                    effectiveFrom: String(body.effectiveFrom ?? ""),
+                    changeReason: String(body.changeReason ?? ""),
+                    backdateJustification:
+                        typeof body.backdateJustification === "string"
+                            ? body.backdateJustification
+                            : null,
+                    items: body.items as BatchTargetVersionItemInput[],
+                },
+                auth.userId
+            );
+            return NextResponse.json({ data: result }, { status: 201 });
         }
         const created = await createTargetVersion(body, auth.userId);
         return NextResponse.json({ data: created }, { status: 201 });
