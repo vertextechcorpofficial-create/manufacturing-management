@@ -82,3 +82,25 @@ export async function restoreQATemplateFromEditor(
     if (!res.ok) throw await parseError(res, "Failed to restore QA template.");
     return res.json();
 }
+
+export async function archiveQATemplateFromEditor(
+    templateId: number
+): Promise<{ archived: boolean; template_id: number; is_active: boolean; updated_at: string }> {
+    const res = await fetch(`${API_BASE}/${templateId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "archive" }),
+    });
+    if (!res.ok) throw await parseError(res, "Failed to archive QA template.");
+    return res.json();
+}
+
+export async function duplicateQATemplateFromEditor(
+    templateId: number
+): Promise<{ template: QATemplateAggregate; active: boolean }> {
+    const res = await fetch(`${API_BASE}/${templateId}`, {
+        method: "POST",
+    });
+    if (!res.ok) throw await parseError(res, "Failed to duplicate QA template.");
+    return res.json();
+}

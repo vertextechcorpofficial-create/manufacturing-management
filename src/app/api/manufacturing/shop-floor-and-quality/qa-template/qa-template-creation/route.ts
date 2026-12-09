@@ -3,10 +3,12 @@ import {
     assembleTemplateAggregate,
     buildProductDescriptionMap,
     buildRevisionSnapshot,
+    computeAggregateComplianceScore,
+    createTemplateHeaderWithRetry,
     directusRequest,
     fetchConfiguredTimeZone,
     fetchUserNameMap,
-    nextDocumentNumber,
+    normalizeActiveScopes,
     normalizeInspectionTypes,
     normalizeProducts,
     normalizeProductTypes,
@@ -17,6 +19,8 @@ import {
     relationId,
     requireUtcNow,
     resolveAuthenticatedActorId,
+    runWithConcurrency,
+    validateProductBelongsToType,
     validateSavePayload,
 } from "../_shared/server-helpers";
 import { QARevisionRecord } from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/types";
@@ -31,12 +35,17 @@ export async function GET(request: Request) {
             throw new QAApiError("Invalid templateId query parameter.", 400, "VALIDATION_ERROR");
         }
 
-        const [typesRaw, standardsRaw, productTypesRaw, productsRaw, unitsRaw, timeZone] = await Promise.all([
+        const [typesRaw, standardsRaw, productTypesRaw, productsRaw, unitsRaw, activeScopesRaw, timeZone] = await Promise.all([
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/quality_standards?limit=-1", {}, "Fetch quality standards"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name,description,product_code,product_type,isActive&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name,description,product_code,product_type,parent_id,isActive&limit=-1", {}, "Fetch products"),
             directusRequest<Record<string, unknown>[]>("/items/units?limit=-1", {}, "Fetch units"),
+            directusRequest<Record<string, unknown>[]>(
+                "/items/quality_inspection_templates?filter[is_active][_eq]=1&fields=template_id,document_no,template_name,revision,inspection_type,product_type_id,product_id,is_active&limit=-1",
+                {},
+                "Fetch active template scopes"
+            ),
             fetchConfiguredTimeZone(),
         ]);
 
@@ -45,6 +54,7 @@ export async function GET(request: Request) {
         const product_types = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
         const products = normalizeProducts(Array.isArray(productsRaw) ? productsRaw : []);
         const units = normalizeUnits(Array.isArray(unitsRaw) ? unitsRaw : []);
+        const active_scopes = normalizeActiveScopes(Array.isArray(activeScopesRaw) ? activeScopesRaw : []);
 
         let template = null;
         if (templateId !== null) {
@@ -119,6 +129,7 @@ export async function GET(request: Request) {
             product_types,
             products,
             units,
+            active_scopes,
             timeZone,
         });
     } catch (error) {
@@ -144,8 +155,11 @@ export async function POST(request: Request) {
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_templates?fields=template_id,document_no&limit=-1", {}, "Fetch document numbers"),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description,product_type,parent_id&limit=-1", {}, "Fetch products"),
         ]);
+
+        const productsList = Array.isArray(productsRaw) ? productsRaw : [];
+        validateProductBelongsToType(payload.product_id, payload.product_type_id, productsList);
 
         const types = normalizeInspectionTypes(Array.isArray(typesRaw) ? typesRaw : []);
         const matchedType = types.find((t) => t.type_code === payload.inspection_type);
@@ -153,58 +167,51 @@ export async function POST(request: Request) {
             throw new QAApiError(`Unknown inspection type "${payload.inspection_type}".`, 400, "VALIDATION_ERROR");
         }
 
-        const docNo = nextDocumentNumber(
+        // Step 1: Create header with current_revision_id = null (set last) and concurrent document_no retry
+        const { createdTpl, docNo } = await createTemplateHeaderWithRetry(
             matchedType.doc_prefix,
-            (Array.isArray(allTemplates) ? allTemplates : []).map((r) => (r.document_no ? String(r.document_no) : null))
-        );
-
-        // Step 1: Create header with current_revision_id = null (set last)
-        const createdTpl = await directusRequest<Record<string, unknown>>(
-            "/items/quality_inspection_templates",
-            {
-                method: "POST",
-                body: JSON.stringify({
-                    document_no: docNo,
-                    revision: "1",
-                    current_revision_id: null,
-                    template_name: payload.template_name,
-                    description: payload.description,
-                    inspection_category: matchedType.category_code,
-                    inspection_type: matchedType.type_code,
-                    effective_date: payload.effective_date,
-                    product_type_id: payload.product_type_id,
-                    product_id: payload.product_id,
-                    drawing_ref: payload.drawing_ref,
-                    control_plan_ref: payload.control_plan_ref,
-                    retention_period: payload.retention_period,
-                    sampling_mode: payload.sampling.sampling_mode,
-                    sampling_level: payload.sampling.sampling_level,
-                    fixed_sample_size: payload.sampling.fixed_sample_size,
-                    aql_critical: payload.sampling.aql_critical,
-                    aql_major: payload.sampling.aql_major,
-                    aql_minor: payload.sampling.aql_minor,
-                    ...payload.record_fields,
-                    is_active: 1,
-                    created_at: nowUtc,
-                    created_by: actorId,
-                    updated_at: nowUtc,
-                    updated_by: actorId,
-                }),
-            },
+            Array.isArray(allTemplates) ? allTemplates : [],
+            (candidateDocNo) => ({
+                document_no: candidateDocNo,
+                revision: "1",
+                current_revision_id: null,
+                template_name: payload.template_name,
+                description: payload.description,
+                inspection_category: matchedType.category_code,
+                inspection_type: matchedType.type_code,
+                effective_date: payload.effective_date,
+                product_type_id: payload.product_type_id,
+                product_id: payload.product_id,
+                drawing_ref: payload.drawing_ref,
+                control_plan_ref: payload.control_plan_ref,
+                retention_period: payload.retention_period,
+                sampling_mode: payload.sampling.sampling_mode,
+                sampling_level: payload.sampling.sampling_level,
+                fixed_sample_size: payload.sampling.fixed_sample_size,
+                aql_critical: payload.sampling.aql_critical,
+                aql_major: payload.sampling.aql_major,
+                aql_minor: payload.sampling.aql_minor,
+                ...payload.record_fields,
+                is_active: 1,
+                created_at: nowUtc,
+                created_by: actorId,
+                updated_at: nowUtc,
+                updated_by: actorId,
+            }),
             "Create QA template"
         );
 
         createdTemplateId = Number(createdTpl.template_id);
+        const newTemplateId = createdTemplateId;
 
-        // Step 2: Standards
-        const createdStandards: Record<string, unknown>[] = [];
-        for (const stdCode of payload.standards) {
-            const row = await directusRequest<Record<string, unknown>>(
+        // Step 2: Standards (bounded parallel)
+        const createdStandards = await runWithConcurrency(payload.standards, 5, (stdCode) =>
+            directusRequest<Record<string, unknown>>(
                 "/items/quality_inspection_template_standards",
                 {
                     method: "POST",
                     body: JSON.stringify({
-                        template_id: createdTemplateId,
+                        template_id: newTemplateId,
                         standard_code: stdCode,
                         is_active: 1,
                         created_at: nowUtc,
@@ -212,20 +219,17 @@ export async function POST(request: Request) {
                     }),
                 },
                 "Save template standard"
-            );
-            createdStandards.push(row);
-        }
+            )
+        );
 
-        // Step 3 & 4: Sections & Parameters
-        const createdSections: Record<string, unknown>[] = [];
-        const createdParams: Record<string, unknown>[] = [];
-        for (const sec of payload.sections) {
-            const secRow = await directusRequest<Record<string, unknown>>(
+        // Step 3: Sections (bounded parallel)
+        const createdSections = await runWithConcurrency(payload.sections, 5, (sec) =>
+            directusRequest<Record<string, unknown>>(
                 "/items/quality_inspection_sections",
                 {
                     method: "POST",
                     body: JSON.stringify({
-                        template_id: createdTemplateId,
+                        template_id: newTemplateId,
                         section_title: sec.section_title,
                         sequence_order: sec.sequence_order,
                         is_active: 1,
@@ -234,48 +238,50 @@ export async function POST(request: Request) {
                     }),
                 },
                 "Save template section"
-            );
-            createdSections.push(secRow);
-            const sectionId = Number(secRow.section_id);
+            )
+        );
 
-            for (const p of sec.parameters) {
-                const paramRow = await directusRequest<Record<string, unknown>>(
-                    "/items/quality_inspection_parameters",
-                    {
-                        method: "POST",
-                        body: JSON.stringify({
-                            template_id: createdTemplateId,
-                            section_id: sectionId,
-                            sequence_order: p.sequence_order,
-                            test_name: p.test_name,
-                            specification: p.specification,
-                            measurement_method: p.measurement_method,
-                            defect_class: p.defect_class,
-                            check_kind: p.check_kind,
-                            special_characteristic: p.special_characteristic,
-                            control_tag: p.control_tag,
-                            reaction_plan: p.reaction_plan,
-                            test_type: p.check_kind === "Measured" ? "Numeric" : "Pass/Fail",
-                            min_value: p.min_value,
-                            max_value: p.max_value,
-                            target_value: p.check_kind === "Attribute" ? p.specification.slice(0, 255) : null,
-                            uom_id: p.uom_id,
-                            is_critical: p.defect_class === "Critical" ? 1 : 0,
-                            is_active: 1,
-                            created_at: nowUtc,
-                            updated_at: nowUtc,
-                            updated_by: actorId,
-                        }),
-                    },
-                    "Save template parameter"
-                );
-                createdParams.push(paramRow);
-            }
-        }
+        // Step 4: Parameters (bounded parallel across all sections)
+        const paramTasks = payload.sections.flatMap((sec, sIdx) => {
+            const sectionId = Number(createdSections[sIdx].section_id);
+            return sec.parameters.map((p) => ({ sectionId, p }));
+        });
+        const createdParams = await runWithConcurrency(paramTasks, 5, ({ sectionId, p }) =>
+            directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_parameters",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        template_id: newTemplateId,
+                        section_id: sectionId,
+                        sequence_order: p.sequence_order,
+                        test_name: p.test_name,
+                        specification: p.specification,
+                        measurement_method: p.measurement_method,
+                        defect_class: p.defect_class,
+                        check_kind: p.check_kind,
+                        special_characteristic: p.special_characteristic,
+                        control_tag: p.control_tag,
+                        reaction_plan: p.reaction_plan,
+                        test_type: p.check_kind === "Measured" ? "Numeric" : "Pass/Fail",
+                        min_value: p.min_value,
+                        max_value: p.max_value,
+                        target_value: p.check_kind === "Attribute" ? p.specification.slice(0, 255) : null,
+                        uom_id: p.uom_id,
+                        is_critical: p.defect_class === "Critical" ? 1 : 0,
+                        is_active: 1,
+                        created_at: nowUtc,
+                        updated_at: nowUtc,
+                        updated_by: actorId,
+                    }),
+                },
+                "Save template parameter"
+            )
+        );
 
         const productTypes = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
         const productTypeMap = new Map(productTypes.map((pt) => [pt.id, pt.name]));
-        const productMap = buildProductDescriptionMap(Array.isArray(productsRaw) ? productsRaw : []);
+        const productMap = buildProductDescriptionMap(productsList);
 
         const preRevisionAggregate = assembleTemplateAggregate(
             createdTpl,
@@ -286,6 +292,7 @@ export async function POST(request: Request) {
             productMap
         );
 
+        const computedComplianceScore = computeAggregateComplianceScore(preRevisionAggregate);
         const initialSnapshot = buildRevisionSnapshot(preRevisionAggregate);
 
         // Step 5: Immutable Rev 1 snapshot
@@ -294,12 +301,12 @@ export async function POST(request: Request) {
             {
                 method: "POST",
                 body: JSON.stringify({
-                    template_id: createdTemplateId,
+                    template_id: newTemplateId,
                     document_no: docNo,
                     revision_code: "1",
                     effective_date: payload.effective_date,
                     change_summary: payload.change_summary || "Initial release (Rev 1)",
-                    compliance_score: payload.compliance_score,
+                    compliance_score: computedComplianceScore,
                     snapshot_json: initialSnapshot,
                     saved_by: actorId,
                     saved_at: nowUtc,
@@ -311,7 +318,7 @@ export async function POST(request: Request) {
 
         // Step 6: Commit pointer last
         const finalizedTpl = await directusRequest<Record<string, unknown>>(
-            `/items/quality_inspection_templates/${createdTemplateId}`,
+            `/items/quality_inspection_templates/${newTemplateId}`,
             {
                 method: "PATCH",
                 body: JSON.stringify({
@@ -333,12 +340,12 @@ export async function POST(request: Request) {
 
         const revRecord: QARevisionRecord = {
             revision_id: Number(createdRev.revision_id),
-            template_id: createdTemplateId,
+            template_id: newTemplateId,
             document_no: docNo,
             revision_code: "1",
             effective_date: payload.effective_date,
             change_summary: payload.change_summary || "Initial release (Rev 1)",
-            compliance_score: payload.compliance_score,
+            compliance_score: computedComplianceScore,
             saved_by: actorId,
             saved_by_name: authorName,
             saved_at: nowUtc,

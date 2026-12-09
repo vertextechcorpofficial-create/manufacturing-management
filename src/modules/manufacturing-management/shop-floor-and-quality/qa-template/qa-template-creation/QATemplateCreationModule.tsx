@@ -2,11 +2,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
     AlertCircle,
     AlertTriangle,
+    Archive,
     ArrowLeft,
+    ArrowUp,
+    CalendarClock,
+    Copy,
     Eye,
     FilePlus2,
     History,
@@ -21,9 +25,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ClauseEvaluation, evaluateCompliance } from "../shared/compliance";
+import { getCoverageBadgeClass, isFutureEffectiveDate } from "../shared/template-helpers";
 import {
     ProductOption,
     ProductTypeOption,
+    QAActiveScopeSummary,
     QAInspectionTypeOption,
     QAParameterDraft,
     QARecordFields,
@@ -37,11 +43,15 @@ import {
     UnitOption,
 } from "../shared/types";
 import { BuilderTab } from "./components/BuilderTab";
+import { EditorArchiveModal } from "./components/EditorArchiveModal";
 import { PreviewFormTab } from "./components/PreviewFormTab";
 import { RevisionHistoryDrawer } from "./components/RevisionHistoryDrawer";
+import { StarterChecklistModal } from "./components/StarterChecklistModal";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import {
+    archiveQATemplateFromEditor,
     createQATemplate,
+    duplicateQATemplateFromEditor,
     fetchCreationBootstrap,
     restoreQATemplateFromEditor,
     RevisionConflictError,
@@ -147,9 +157,13 @@ function formStateFromAggregate(agg: QATemplateAggregate): QATemplateFormState {
 
 interface QATemplateCreationModuleProps {
     initialTemplateId: number | null;
+    initialEditMode?: boolean;
 }
 
-export default function QATemplateCreationModule({ initialTemplateId }: QATemplateCreationModuleProps) {
+export default function QATemplateCreationModule({
+    initialTemplateId,
+    initialEditMode = false,
+}: QATemplateCreationModuleProps) {
     const router = useRouter();
 
     const [activeTemplateId, setActiveTemplateId] = useState<number | null>(initialTemplateId);
@@ -161,6 +175,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
     const [productTypes, setProductTypes] = useState<ProductTypeOption[]>([]);
     const [products, setProducts] = useState<ProductOption[]>([]);
     const [units, setUnits] = useState<UnitOption[]>([]);
+    const [activeScopes, setActiveScopes] = useState<QAActiveScopeSummary[]>([]);
     const [revisions, setRevisions] = useState<QARevisionRecord[]>([]);
     const [timeZone, setTimeZone] = useState<string | null>(null);
 
@@ -170,9 +185,20 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
     const [undoStack, setUndoStack] = useState<QATemplateFormState[]>([]);
     const [saving, setSaving] = useState(false);
     const [restoring, setRestoring] = useState(false);
+    const [archiving, setArchiving] = useState(false);
+    const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+    const [duplicating, setDuplicating] = useState(false);
 
+    const topAnchorRef = useRef<HTMLDivElement | null>(null);
+    const formRef = useRef<QATemplateFormState>(form);
     const savedFormRef = useRef<QATemplateFormState | null>(null);
     const skipNextBootstrapRef = useRef<number | null>(null);
+    const loadSeqRef = useRef<number>(0);
+    const prevInitialIdRef = useRef<number | null>(initialTemplateId);
+    const autoEditTargetRef = useRef<{ templateId: number | null; mode: boolean }>({
+        templateId: initialTemplateId,
+        mode: Boolean(initialEditMode && initialTemplateId !== null),
+    });
 
     const [activeTab, setActiveTab] = useState<"build" | "preview">("build");
     const [previewLotSize, setPreviewLotSize] = useState(500);
@@ -180,31 +206,39 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
     const [highlightedKeys, setHighlightedKeys] = useState<Set<string>>(new Set());
     const [conflictMessage, setConflictMessage] = useState<string | null>(null);
     const [historyOpen, setHistoryOpen] = useState(false);
+    const [starterModalOpen, setStarterModalOpen] = useState(false);
+    const [showBackToTop, setShowBackToTop] = useState(false);
 
     const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
-    const loadBootstrap = useCallback(async (tplId: number | null) => {
+    const loadBootstrap = useCallback(async (tplId: number | null, autoEdit = false) => {
+        const seq = ++loadSeqRef.current;
         setLoading(true);
         setLoadError(null);
         setConflictMessage(null);
         try {
             const data = await fetchCreationBootstrap(tplId);
+            if (seq !== loadSeqRef.current) return;
             setInspectionTypes(data.inspection_types || []);
             setStandardsCatalog(data.standards || []);
             setProductTypes(data.product_types || []);
             setProducts(data.products || []);
             setUnits(data.units || []);
+            setActiveScopes(data.active_scopes || []);
             setTimeZone(data.timeZone || null);
 
             if (data.template) {
                 const loadedForm = formStateFromAggregate(data.template);
                 savedFormRef.current = structuredClone(loadedForm);
+                formRef.current = loadedForm;
                 setForm(loadedForm);
                 setRevisions(data.template.revisions || []);
-                setIsEditing(false);
+                setIsEditing(Boolean(autoEdit && loadedForm.is_active));
             } else {
+                const blank = buildBlankForm(data.inspection_types || []);
                 savedFormRef.current = null;
-                setForm(buildBlankForm(data.inspection_types || []));
+                formRef.current = blank;
+                setForm(blank);
                 setRevisions([]);
                 setIsEditing(true);
             }
@@ -213,20 +247,38 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
             setInvalidKeys(new Set());
             setHighlightedKeys(new Set());
         } catch (err) {
+            if (seq !== loadSeqRef.current) return;
             const msg = err instanceof Error ? err.message : "Failed to load QA template editor.";
             setLoadError(msg);
             toast.error(msg);
         } finally {
-            setLoading(false);
+            if (seq === loadSeqRef.current) {
+                setLoading(false);
+            }
         }
     }, []);
+
+    useEffect(() => {
+        if (prevInitialIdRef.current !== initialTemplateId) {
+            prevInitialIdRef.current = initialTemplateId;
+            autoEditTargetRef.current = {
+                templateId: initialTemplateId,
+                mode: Boolean(initialEditMode && initialTemplateId !== null),
+            };
+            setActiveTemplateId(initialTemplateId);
+        }
+    }, [initialTemplateId, initialEditMode]);
 
     useEffect(() => {
         if (skipNextBootstrapRef.current !== null && skipNextBootstrapRef.current === activeTemplateId) {
             skipNextBootstrapRef.current = null;
             return;
         }
-        loadBootstrap(activeTemplateId);
+        const shouldAutoEdit =
+            autoEditTargetRef.current.mode &&
+            activeTemplateId !== null &&
+            autoEditTargetRef.current.templateId === activeTemplateId;
+        loadBootstrap(activeTemplateId, shouldAutoEdit);
     }, [activeTemplateId, loadBootstrap]);
 
     useEffect(() => {
@@ -239,6 +291,31 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         window.addEventListener("beforeunload", handler);
         return () => window.removeEventListener("beforeunload", handler);
     }, [dirty]);
+
+    useEffect(() => {
+        if (loading) return;
+        const scrollParent = topAnchorRef.current?.closest("main") as HTMLElement | null;
+        const handleScroll = () => {
+            const top = scrollParent ? scrollParent.scrollTop : window.scrollY;
+            setShowBackToTop(top > 280);
+        };
+        handleScroll();
+        if (scrollParent) {
+            scrollParent.addEventListener("scroll", handleScroll, { passive: true });
+            return () => scrollParent.removeEventListener("scroll", handleScroll);
+        }
+        window.addEventListener("scroll", handleScroll, { passive: true });
+        return () => window.removeEventListener("scroll", handleScroll);
+    }, [loading]);
+
+    const scrollToTop = useCallback(() => {
+        const scrollParent = topAnchorRef.current?.closest("main") as HTMLElement | null;
+        if (scrollParent) {
+            scrollParent.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+    }, []);
 
     const standardNameMap = useMemo(() => {
         const map: Record<string, string> = {};
@@ -280,9 +357,13 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
 
     const mutateForm = useCallback(
         (updater: (prev: QATemplateFormState) => QATemplateFormState, recordUndo = false) => {
+            if (recordUndo) {
+                pushUndo(formRef.current);
+            }
             setForm((prev) => {
-                if (recordUndo) pushUndo(prev);
-                return updater(prev);
+                const next = updater(prev);
+                formRef.current = next;
+                return next;
             });
             setDirty(true);
         },
@@ -290,15 +371,18 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
     );
 
     const handleUndo = useCallback(() => {
-        setUndoStack((prev) => {
-            if (prev.length === 0) return prev;
-            const last = prev[prev.length - 1];
-            setForm(last);
-            setDirty(true);
-            toast.info("Undid last change.");
-            return prev.slice(0, -1);
-        });
-    }, []);
+        if (undoStack.length === 0) return;
+        const last = undoStack[undoStack.length - 1];
+        const nextStack = undoStack.slice(0, -1);
+        formRef.current = last;
+        setForm(last);
+        setUndoStack(nextStack);
+        const matchesSaved =
+            savedFormRef.current !== null &&
+            JSON.stringify(last) === JSON.stringify(savedFormRef.current);
+        setDirty(!matchesSaved);
+        toast.info("Undid last change.");
+    }, [undoStack]);
 
     const clearFieldFlag = (key: string) => {
         setInvalidKeys((prev) => {
@@ -357,11 +441,31 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         );
     };
 
-    const handleLoadStarterChecklist = () => {
+    const applyStarterChecklist = (mode: "replace" | "append") => {
         if (!isEditing) return;
         const starter = buildStarterChecklist(form.inspection_type);
-        mutateForm((prev) => ({ ...prev, sections: starter }), true);
-        toast.success("Starter checklist loaded. You can undo or edit any line.");
+        mutateForm(
+            (prev) => ({
+                ...prev,
+                sections: mode === "append" ? [...prev.sections, ...starter] : starter,
+            }),
+            true
+        );
+        setStarterModalOpen(false);
+        toast.success(
+            mode === "append"
+                ? "Starter checklist appended. You can undo or edit any line."
+                : "Starter checklist loaded. You can undo or edit any line."
+        );
+    };
+
+    const handleLoadStarterChecklist = () => {
+        if (!isEditing) return;
+        if (form.sections.length > 0) {
+            setStarterModalOpen(true);
+            return;
+        }
+        applyStarterChecklist("replace");
     };
 
     const handleUpdateHeader = <K extends keyof QATemplateFormState>(field: K, value: QATemplateFormState[K]) => {
@@ -468,6 +572,30 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         );
     };
 
+    const handleDuplicateParameter = (sectionClientId: string, paramIndex: number) => {
+        if (!isEditing) return;
+        mutateForm(
+            (prev) => ({
+                ...prev,
+                sections: prev.sections.map((s) => {
+                    if (s.client_id !== sectionClientId) return s;
+                    const source = s.parameters[paramIndex];
+                    if (!source) return s;
+                    const clone: QAParameterDraft = {
+                        ...source,
+                        client_id: createClientId(),
+                        parameter_id: undefined,
+                    };
+                    const nextParams = [...s.parameters];
+                    nextParams.splice(paramIndex + 1, 0, clone);
+                    return { ...s, parameters: nextParams };
+                }),
+            }),
+            true
+        );
+        toast.info("Characteristic duplicated.");
+    };
+
     const handleUpdateParameter = <K extends keyof QAParameterDraft>(
         sectionClientId: string,
         paramClientId: string,
@@ -488,6 +616,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                               if (field === "check_kind" && value === "Attribute") {
                                   next.min_value = "";
                                   next.max_value = "";
+                                  next.uom_id = null;
                               }
                               return next;
                           }),
@@ -721,9 +850,11 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         if (!isEditing) return true;
 
         if (form.template_id !== null && !dirty) {
+            autoEditTargetRef.current = { templateId: form.template_id, mode: false };
             setIsEditing(false);
             setInvalidKeys(new Set());
             setHighlightedKeys(new Set());
+            router.replace(`${CREATION_ROUTE}?templateId=${form.template_id}`);
             toast.info(`No changes detected — stayed on Rev ${form.revision}.`);
             return true;
         }
@@ -742,21 +873,40 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
 
             const savedState = formStateFromAggregate(result.template);
             savedFormRef.current = structuredClone(savedState);
+            formRef.current = savedState;
+            autoEditTargetRef.current = { templateId: result.template.template_id, mode: false };
             setForm(savedState);
             setRevisions(result.template.revisions || []);
+            setActiveScopes((prev) => {
+                const entry: QAActiveScopeSummary = {
+                    template_id: result.template.template_id,
+                    document_no: result.template.document_no,
+                    template_name: result.template.template_name,
+                    revision: result.template.revision,
+                    inspection_type: result.template.inspection_type,
+                    product_type_id: result.template.product_type_id,
+                    product_id: result.template.product_id,
+                };
+                const filtered = prev.filter((s) => s.template_id !== entry.template_id);
+                return result.template.is_active ? [...filtered, entry] : filtered;
+            });
             setDirty(false);
             setUndoStack([]);
             setIsEditing(false);
 
             if (form.template_id === null) {
+                prevInitialIdRef.current = result.template.template_id;
                 skipNextBootstrapRef.current = result.template.template_id;
                 setActiveTemplateId(result.template.template_id);
                 router.replace(`${CREATION_ROUTE}?templateId=${result.template.template_id}`);
                 toast.success(`Saved as ${result.template.document_no} Rev ${result.template.revision}.`);
-            } else if (result.unchanged) {
-                toast.info(`No changes detected — stayed on Rev ${result.template.revision}.`);
             } else {
-                toast.success(`Saved as ${result.template.document_no} Rev ${result.template.revision}.`);
+                router.replace(`${CREATION_ROUTE}?templateId=${result.template.template_id}`);
+                if (result.unchanged) {
+                    toast.info(`No changes detected — stayed on Rev ${result.template.revision}.`);
+                } else {
+                    toast.success(`Saved as ${result.template.document_no} Rev ${result.template.revision}.`);
+                }
             }
             return true;
         } catch (err) {
@@ -803,9 +953,13 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
 
     const handleCancelEditing = () => {
         if (form.template_id === null) return;
+        const tplId = form.template_id;
         guardNavigation(() => {
+            autoEditTargetRef.current = { templateId: tplId, mode: false };
             if (savedFormRef.current) {
-                setForm(structuredClone(savedFormRef.current));
+                const restored = structuredClone(savedFormRef.current);
+                formRef.current = restored;
+                setForm(restored);
             }
             setIsEditing(false);
             setDirty(false);
@@ -813,6 +967,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
             setInvalidKeys(new Set());
             setHighlightedKeys(new Set());
             setConflictMessage(null);
+            router.replace(`${CREATION_ROUTE}?templateId=${tplId}`);
         });
     };
 
@@ -824,7 +979,21 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
             setForm((prev) => {
                 const updated = { ...prev, is_active: true };
                 savedFormRef.current = structuredClone(updated);
+                formRef.current = updated;
                 return updated;
+            });
+            setActiveScopes((prev) => {
+                if (form.template_id === null) return prev;
+                const entry: QAActiveScopeSummary = {
+                    template_id: form.template_id,
+                    document_no: form.document_no,
+                    template_name: form.template_name,
+                    revision: form.revision,
+                    inspection_type: form.inspection_type,
+                    product_type_id: form.product_type_id,
+                    product_id: form.product_id,
+                };
+                return [...prev.filter((s) => s.template_id !== entry.template_id), entry];
             });
             toast.success(`Restored ${form.document_no || "template"} to Active. You can now edit it.`);
         } catch (err) {
@@ -834,12 +1003,81 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         }
     };
 
+    const handleArchiveTemplate = async () => {
+        if (form.template_id === null || archiving) return;
+        const targetId = form.template_id;
+        setArchiving(true);
+        try {
+            await archiveQATemplateFromEditor(targetId);
+            setForm((prev) => {
+                const updated = { ...prev, is_active: false };
+                savedFormRef.current = structuredClone(updated);
+                formRef.current = updated;
+                return updated;
+            });
+            setActiveScopes((prev) => prev.filter((s) => s.template_id !== targetId));
+            setArchiveModalOpen(false);
+            setIsEditing(false);
+            toast.success(`Archived ${form.document_no || "template"}.`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to archive QA template.");
+        } finally {
+            setArchiving(false);
+        }
+    };
+
+    const handleDuplicateTemplate = async () => {
+        if (form.template_id === null || duplicating) return;
+        setDuplicating(true);
+        try {
+            const { template: dup } = await duplicateQATemplateFromEditor(form.template_id);
+            const dupState = formStateFromAggregate(dup);
+            savedFormRef.current = structuredClone(dupState);
+            formRef.current = dupState;
+            prevInitialIdRef.current = dup.template_id;
+            skipNextBootstrapRef.current = dup.template_id;
+            autoEditTargetRef.current = { templateId: dup.template_id, mode: true };
+            setActiveTemplateId(dup.template_id);
+            setForm(dupState);
+            setRevisions(dup.revisions || []);
+            setActiveScopes((prev) => [
+                ...prev.filter((s) => s.template_id !== dup.template_id),
+                {
+                    template_id: dup.template_id,
+                    document_no: dup.document_no,
+                    template_name: dup.template_name,
+                    revision: dup.revision,
+                    inspection_type: dup.inspection_type,
+                    product_type_id: dup.product_type_id,
+                    product_id: dup.product_id,
+                },
+            ]);
+            setIsEditing(true);
+            setDirty(false);
+            setUndoStack([]);
+            setActiveTab("build");
+            setInvalidKeys(new Set());
+            setHighlightedKeys(new Set());
+            setConflictMessage(null);
+            router.replace(`${CREATION_ROUTE}?templateId=${dup.template_id}&mode=edit`);
+            toast.success(`Duplicated as ${dup.document_no || "new template"} Rev ${dup.revision}. Ready to edit.`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to duplicate QA template.");
+        } finally {
+            setDuplicating(false);
+        }
+    };
+
     const handleStartNewTemplate = () => {
         guardNavigation(() => {
+            const blank = buildBlankForm(inspectionTypes);
+            prevInitialIdRef.current = null;
+            autoEditTargetRef.current = { templateId: null, mode: false };
             savedFormRef.current = null;
             skipNextBootstrapRef.current = null;
+            formRef.current = blank;
             setActiveTemplateId(null);
-            setForm(buildBlankForm(inspectionTypes));
+            setForm(blank);
             setRevisions([]);
             setDirty(false);
             setUndoStack([]);
@@ -866,6 +1104,22 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
         return found ? found.description || "-" : "-";
     }, [products, form.product_id]);
 
+    const conflictingTemplates = useMemo(() => {
+        if (form.product_type_id === null) return [];
+        return activeScopes.filter(
+            (s) =>
+                s.template_id !== form.template_id &&
+                s.inspection_type === form.inspection_type &&
+                s.product_type_id === form.product_type_id &&
+                s.product_id === form.product_id
+        );
+    }, [activeScopes, form.template_id, form.inspection_type, form.product_type_id, form.product_id]);
+
+    const totalExistingChecks = useMemo(
+        () => form.sections.reduce((acc, s) => acc + s.parameters.length, 0),
+        [form.sections]
+    );
+
     const handleRestoreRevision = (rev: QARevisionRecord) => {
         if (!form.is_active) {
             toast.error("Restore this archived template first before loading a past revision into the editor.");
@@ -882,7 +1136,8 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
             toast.error("This revision does not contain a restorable snapshot.");
             return;
         }
-        pushUndo(form);
+        pushUndo(formRef.current);
+        formRef.current = restored;
         setForm(restored);
         setIsEditing(true);
         setDirty(true);
@@ -927,7 +1182,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
     }
 
     return (
-        <div className="space-y-4">
+        <div ref={topAnchorRef} className="space-y-4 pb-16">
             {/* Top Sticky-style Controlled Header */}
             <div className="rounded-xl border bg-card p-4 shadow-2xs space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -959,14 +1214,21 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                                     setActiveTab("build");
                                     scrollToElement("qa-section-compliance");
                                 }}
-                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums cursor-pointer transition ${
-                                    compliance.percent < 100
-                                        ? "border-destructive/40 bg-destructive/10 text-destructive"
-                                        : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                }`}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums cursor-pointer transition ${getCoverageBadgeClass(
+                                    compliance.percent
+                                )}`}
                             >
                                 Coverage {compliance.percent}%
                             </button>
+                            {form.is_active && isFutureEffectiveDate(form.effective_date, timeZone) && (
+                                <span
+                                    title={`Scheduled to take effect on ${form.effective_date}; will not auto-match live inspections until that date.`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums"
+                                >
+                                    <CalendarClock className="h-3 w-3" />
+                                    Scheduled {form.effective_date}
+                                </span>
+                            )}
                             {!form.is_active && (
                                 <span className="rounded-full border bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
                                     Archived
@@ -987,6 +1249,33 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                             >
                                 <History className="h-3.5 w-3.5" />
                                 Revisions ({revisions.length})
+                            </button>
+                        )}
+
+                        {!isEditing && form.template_id !== null && (
+                            <button
+                                type="button"
+                                disabled={duplicating}
+                                onClick={handleDuplicateTemplate}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {duplicating ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                )}
+                                Duplicate
+                            </button>
+                        )}
+
+                        {!isEditing && form.template_id !== null && form.is_active && (
+                            <button
+                                type="button"
+                                onClick={() => setArchiveModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-background px-3 py-2 text-xs font-medium text-destructive hover:bg-destructive/10 transition cursor-pointer"
+                            >
+                                <Archive className="h-3.5 w-3.5" />
+                                Archive
                             </button>
                         )}
 
@@ -1103,9 +1392,11 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
             {/* Build / Preview Tab Bar */}
             <div className="flex items-center gap-1 border-b" role="tablist">
                 <button
+                    id="qa-tab-build"
                     type="button"
                     role="tab"
                     aria-selected={activeTab === "build"}
+                    aria-controls="qa-tabpanel-content"
                     onClick={() => setActiveTab("build")}
                     className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-semibold transition cursor-pointer ${
                         activeTab === "build"
@@ -1116,9 +1407,11 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                     <Wrench className="h-3.5 w-3.5" /> Build
                 </button>
                 <button
+                    id="qa-tab-preview"
                     type="button"
                     role="tab"
                     aria-selected={activeTab === "preview"}
+                    aria-controls="qa-tabpanel-content"
                     onClick={() => setActiveTab("preview")}
                     className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-semibold transition cursor-pointer ${
                         activeTab === "preview"
@@ -1131,6 +1424,11 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
             </div>
 
             {/* Tab Content */}
+            <div
+                id="qa-tabpanel-content"
+                role="tabpanel"
+                aria-labelledby={activeTab === "build" ? "qa-tab-build" : "qa-tab-preview"}
+            >
             <AnimatePresence mode="wait">
                 {activeTab === "build" ? (
                     <BuilderTab
@@ -1141,6 +1439,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                         productTypes={productTypes}
                         products={products}
                         units={units}
+                        conflictingTemplates={conflictingTemplates}
                         compliance={compliance}
                         previewLotSize={previewLotSize}
                         onPreviewLotSizeChange={setPreviewLotSize}
@@ -1156,6 +1455,7 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                         onMoveSection={handleMoveSection}
                         onRemoveSection={handleRemoveSection}
                         onAddParameter={handleAddParameter}
+                        onDuplicateParameter={handleDuplicateParameter}
                         onUpdateParameter={handleUpdateParameter}
                         onMoveParameter={handleMoveParameter}
                         onRemoveParameter={handleRemoveParameter}
@@ -1172,12 +1472,14 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                         productTypeName={selectedProductTypeName}
                         productName={selectedProductName}
                         previewLotSize={previewLotSize}
+                        onPreviewLotSizeChange={setPreviewLotSize}
                     />
                 )}
             </AnimatePresence>
+            </div>
 
-            {/* Bottom Save Bar */}
-            {activeTab === "build" && isEditing && (
+            {/* Bottom Action Bar */}
+            {activeTab === "build" && isEditing ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                     <div className="text-xs text-muted-foreground">
                         {form.template_id === null
@@ -1199,6 +1501,14 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                         )}
                         <button
                             type="button"
+                            disabled={undoStack.length === 0 || saving}
+                            onClick={handleUndo}
+                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-40 transition cursor-pointer"
+                        >
+                            <Undo2 className="h-3.5 w-3.5" /> Undo
+                        </button>
+                        <button
+                            type="button"
                             disabled={saving}
                             onClick={handleSave}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
@@ -1208,7 +1518,77 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                         </button>
                     </div>
                 </div>
-            )}
+            ) : !isEditing && form.template_id !== null ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
+                    <div className="text-xs text-muted-foreground">
+                        {form.is_active
+                            ? `Viewing controlled revision Rev ${form.revision}.`
+                            : "This template is archived. Restore it to edit or create a new revision."}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setActiveTab(activeTab === "build" ? "preview" : "build");
+                                scrollToTop();
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                        >
+                            {activeTab === "build" ? (
+                                <>
+                                    <Eye className="h-3.5 w-3.5" /> Preview Form
+                                </>
+                            ) : (
+                                <>
+                                    <Wrench className="h-3.5 w-3.5" /> Back to Build
+                                </>
+                            )}
+                        </button>
+                        {form.is_active ? (
+                            <button
+                                type="button"
+                                onClick={() => setIsEditing(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 transition cursor-pointer"
+                            >
+                                <Pencil className="h-3.5 w-3.5" /> Edit Template
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                disabled={restoring}
+                                onClick={handleRestoreTemplate}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {restoring ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                )}
+                                Restore Template
+                            </button>
+                        )}
+                    </div>
+                </div>
+            ) : null}
+
+            {/* Floating Back to Top Button */}
+            <AnimatePresence>
+                {showBackToTop && (
+                    <motion.button
+                        type="button"
+                        initial={{ opacity: 0, y: 12, scale: 0.92 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 12, scale: 0.92 }}
+                        transition={{ duration: 0.16 }}
+                        onClick={scrollToTop}
+                        aria-label="Back to top"
+                        className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-1.5 rounded-full border bg-card/95 px-3.5 py-2 text-xs font-semibold text-foreground shadow-lg backdrop-blur-xs hover:bg-muted transition cursor-pointer"
+                    >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                        Back to Top
+                    </motion.button>
+                )}
+            </AnimatePresence>
 
             <RevisionHistoryDrawer
                 isOpen={historyOpen}
@@ -1224,6 +1604,30 @@ export default function QATemplateCreationModule({ initialTemplateId }: QATempla
                 canRestoreRevision={form.is_active}
                 onRestoreRevision={handleRestoreRevision}
                 onClose={() => setHistoryOpen(false)}
+            />
+
+            <StarterChecklistModal
+                isOpen={starterModalOpen}
+                inspectionTypeLabel={
+                    activeInspectionType
+                        ? `${activeInspectionType.category_label} · ${activeInspectionType.type_name}`
+                        : form.inspection_type.toUpperCase()
+                }
+                existingSectionCount={form.sections.length}
+                existingCheckCount={totalExistingChecks}
+                onCancel={() => setStarterModalOpen(false)}
+                onAppend={() => applyStarterChecklist("append")}
+                onReplace={() => applyStarterChecklist("replace")}
+            />
+
+            <EditorArchiveModal
+                isOpen={archiveModalOpen}
+                documentNo={form.document_no}
+                templateName={form.template_name}
+                revision={form.revision || "1"}
+                busy={archiving}
+                onCancel={() => !archiving && setArchiveModalOpen(false)}
+                onConfirm={handleArchiveTemplate}
             />
 
             <UnsavedChangesModal

@@ -1,11 +1,13 @@
 import { cookies } from "next/headers";
 import { isValidTimeZone, nowUtcSql } from "@/lib/datetime";
+import { evaluateCompliance } from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/compliance";
 import {
     CheckKind,
     ControlTag,
     DefectClass,
     ProductOption,
     ProductTypeOption,
+    QAActiveScopeSummary,
     QAInspectionTypeOption,
     QAParameterRecord,
     QARecordFields,
@@ -267,6 +269,328 @@ export function nextDocumentNumber(prefix: string, existingDocNos: Array<string 
     return `${prefix}-${String(maxNum + 1).padStart(3, "0")}`;
 }
 
+function isDuplicateDocumentNoError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    return /duplicate|unique|uq_qit_document_no|already exists/i.test(msg);
+}
+
+export async function createTemplateHeaderWithRetry(
+    docPrefix: string,
+    initialTemplates: Record<string, unknown>[],
+    buildBody: (docNo: string) => Record<string, unknown>,
+    operation = "Create QA template",
+    maxAttempts = 3
+): Promise<{ createdTpl: Record<string, unknown>; docNo: string }> {
+    let existingList = initialTemplates;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (attempt > 0) {
+            const fresh = await directusRequest<Record<string, unknown>[]>(
+                "/items/quality_inspection_templates?fields=template_id,document_no&limit=-1",
+                {},
+                "Re-fetch document numbers"
+            );
+            existingList = Array.isArray(fresh) ? fresh : [];
+        }
+        const docNo = nextDocumentNumber(
+            docPrefix,
+            existingList.map((r) => (r.document_no ? String(r.document_no) : null))
+        );
+        try {
+            const createdTpl = await directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_templates",
+                {
+                    method: "POST",
+                    body: JSON.stringify(buildBody(docNo)),
+                },
+                operation
+            );
+            return { createdTpl, docNo };
+        } catch (err) {
+            if (attempt < maxAttempts - 1 && isDuplicateDocumentNoError(err)) {
+                continue;
+            }
+            throw err;
+        }
+    }
+    throw new QAApiError("Could not assign a unique document number after multiple retries.", 409, "DOCUMENT_NO_CONFLICT");
+}
+
+export async function duplicateTemplateRecord(sourceId: number): Promise<{
+    template: QATemplateAggregate;
+    active: boolean;
+}> {
+    let createdTemplateId: number | null = null;
+    try {
+        const actorId = await resolveAuthenticatedActorId();
+        const nowUtc = requireUtcNow();
+
+        const [
+            sourceTpl,
+            allTemplates,
+            typesRaw,
+            sourceStandards,
+            sourceSections,
+            sourceParams,
+            productTypesRaw,
+            productsRaw,
+        ] = await Promise.all([
+            directusRequest<Record<string, unknown>>(`/items/quality_inspection_templates/${sourceId}`, {}, "Fetch source template"),
+            directusRequest<Record<string, unknown>[]>("/items/quality_inspection_templates?fields=template_id,document_no&limit=-1", {}, "Fetch document numbers"),
+            directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
+            directusRequest<Record<string, unknown>[]>(
+                `/items/quality_inspection_template_standards?filter[template_id][_eq]=${sourceId}&limit=-1`,
+                {},
+                "Fetch source standards"
+            ),
+            directusRequest<Record<string, unknown>[]>(
+                `/items/quality_inspection_sections?filter[template_id][_eq]=${sourceId}&limit=-1`,
+                {},
+                "Fetch source sections"
+            ),
+            directusRequest<Record<string, unknown>[]>(
+                `/items/quality_inspection_parameters?filter[template_id][_eq]=${sourceId}&limit=-1`,
+                {},
+                "Fetch source parameters"
+            ),
+            directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description&limit=-1", {}, "Fetch products"),
+        ]);
+
+        const types = normalizeInspectionTypes(Array.isArray(typesRaw) ? typesRaw : []);
+        const productTypes = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
+        const productTypeMap = new Map(productTypes.map((pt) => [pt.id, pt.name]));
+        const productMap = buildProductDescriptionMap(Array.isArray(productsRaw) ? productsRaw : []);
+
+        const sourceAgg = assembleTemplateAggregate(
+            sourceTpl,
+            Array.isArray(sourceStandards) ? sourceStandards : [],
+            Array.isArray(sourceSections) ? sourceSections : [],
+            Array.isArray(sourceParams) ? sourceParams : [],
+            productTypeMap,
+            productMap
+        );
+
+        const matchedType = types.find((t) => t.type_code === sourceAgg.inspection_type);
+        const docPrefix = matchedType?.doc_prefix || "QF";
+
+        // Step 1: Create cloned header with concurrent document_no retry
+        const { createdTpl, docNo: newDocNo } = await createTemplateHeaderWithRetry(
+            docPrefix,
+            Array.isArray(allTemplates) ? allTemplates : [],
+            (candidateDocNo) => ({
+                document_no: candidateDocNo,
+                revision: "1",
+                current_revision_id: null,
+                template_name: `${sourceAgg.template_name || "Untitled template"} (copy)`,
+                description: sourceAgg.description,
+                inspection_category: sourceAgg.inspection_category,
+                inspection_type: sourceAgg.inspection_type,
+                effective_date: sourceAgg.effective_date,
+                product_type_id: sourceAgg.product_type_id,
+                product_id: sourceAgg.product_id,
+                drawing_ref: sourceAgg.drawing_ref,
+                control_plan_ref: sourceAgg.control_plan_ref,
+                retention_period: sourceAgg.retention_period,
+                sampling_mode: sourceAgg.sampling.sampling_mode,
+                sampling_level: sourceAgg.sampling.sampling_level,
+                fixed_sample_size: sourceAgg.sampling.fixed_sample_size,
+                aql_critical: sourceAgg.sampling.aql_critical,
+                aql_major: sourceAgg.sampling.aql_major,
+                aql_minor: sourceAgg.sampling.aql_minor,
+                ...sourceAgg.record_fields,
+                is_active: 1,
+                created_at: nowUtc,
+                created_by: actorId,
+                updated_at: nowUtc,
+                updated_by: actorId,
+            }),
+            "Create duplicated QA template"
+        );
+
+        createdTemplateId = Number(createdTpl.template_id);
+        const dupTemplateId = createdTemplateId;
+
+        // Step 2: Standards (bounded parallel; default legacy empty standards to ISO 9001)
+        const standardsToClone = sourceAgg.standards.length > 0 ? sourceAgg.standards : ["9001"];
+        const createdStdRows = await runWithConcurrency(standardsToClone, 5, (stdCode) =>
+            directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_template_standards",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        template_id: dupTemplateId,
+                        standard_code: stdCode,
+                        is_active: 1,
+                        created_at: nowUtc,
+                        updated_at: nowUtc,
+                    }),
+                },
+                "Clone template standard"
+            )
+        );
+
+        // Step 3: Sections (bounded parallel)
+        const createdSecRows = await runWithConcurrency(sourceAgg.sections, 5, (sec, sIdx) =>
+            directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_sections",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        template_id: dupTemplateId,
+                        section_title: sec.section_title,
+                        sequence_order: sIdx + 1,
+                        is_active: 1,
+                        created_at: nowUtc,
+                        updated_at: nowUtc,
+                    }),
+                },
+                "Clone template section"
+            )
+        );
+
+        // Step 4: Parameters (bounded parallel)
+        const cloneParamTasks = sourceAgg.sections.flatMap((sec, sIdx) => {
+            const newSectionId = Number(createdSecRows[sIdx].section_id);
+            return sec.parameters.map((p, pIdx) => ({ newSectionId, p, pIdx }));
+        });
+        const createdParamRows = await runWithConcurrency(cloneParamTasks, 5, ({ newSectionId, p, pIdx }) =>
+            directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_parameters",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        template_id: dupTemplateId,
+                        section_id: newSectionId,
+                        sequence_order: pIdx + 1,
+                        test_name: p.test_name,
+                        specification: p.specification,
+                        measurement_method: p.measurement_method || null,
+                        defect_class: p.defect_class,
+                        check_kind: p.check_kind,
+                        special_characteristic: p.special_characteristic || null,
+                        control_tag: p.control_tag || null,
+                        reaction_plan: p.reaction_plan || null,
+                        test_type: p.check_kind === "Measured" ? "Numeric" : "Pass/Fail",
+                        min_value: p.check_kind === "Attribute" ? null : p.min_value,
+                        max_value: p.check_kind === "Attribute" ? null : p.max_value,
+                        target_value: p.check_kind === "Attribute" ? p.specification.slice(0, 255) : p.target_value,
+                        uom_id: p.check_kind === "Attribute" ? null : p.uom_id,
+                        is_critical: p.defect_class === "Critical" ? 1 : 0,
+                        is_active: 1,
+                        created_at: nowUtc,
+                        updated_at: nowUtc,
+                        updated_by: actorId,
+                    }),
+                },
+                "Clone template parameter"
+            )
+        );
+
+        const assembled = assembleTemplateAggregate(
+            createdTpl,
+            createdStdRows,
+            createdSecRows,
+            createdParamRows,
+            productTypeMap,
+            productMap
+        );
+
+        const duplicateCompliancePercent = computeAggregateComplianceScore(assembled);
+        const dupSnapshot = buildRevisionSnapshot(assembled);
+
+        // Step 5: Immutable Rev 1 snapshot
+        const createdRev = await directusRequest<Record<string, unknown>>(
+            "/items/quality_inspection_template_revisions",
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    template_id: dupTemplateId,
+                    document_no: newDocNo,
+                    revision_code: "1",
+                    effective_date: assembled.effective_date,
+                    change_summary: `Duplicated from ${sourceAgg.document_no || `Template #${sourceId}`} Rev ${sourceAgg.revision}`,
+                    compliance_score: duplicateCompliancePercent,
+                    snapshot_json: dupSnapshot,
+                    saved_by: actorId,
+                    saved_at: nowUtc,
+                }),
+            },
+            "Create initial revision for duplicate"
+        );
+        const newRevisionId = relationId(createdRev.revision_id, ["revision_id", "id"]);
+
+        // Step 6: Commit pointer last
+        const finalizedTpl = await directusRequest<Record<string, unknown>>(
+            `/items/quality_inspection_templates/${dupTemplateId}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({
+                    current_revision_id: newRevisionId,
+                }),
+            },
+            "Finalize duplicated template revision pointer"
+        );
+
+        let authorName: string | null = null;
+        if (actorId) {
+            try {
+                const nameMap = await fetchUserNameMap([actorId]);
+                authorName = nameMap.get(actorId) || null;
+            } catch {
+                authorName = null;
+            }
+        }
+
+        const revRecord: QARevisionRecord = {
+            revision_id: Number(createdRev.revision_id),
+            template_id: dupTemplateId,
+            document_no: newDocNo,
+            revision_code: "1",
+            effective_date: assembled.effective_date,
+            change_summary: `Duplicated from ${sourceAgg.document_no || `Template #${sourceId}`} Rev ${sourceAgg.revision}`,
+            compliance_score: duplicateCompliancePercent,
+            saved_by: actorId,
+            saved_by_name: authorName,
+            saved_at: nowUtc,
+            snapshot_json: dupSnapshot,
+        };
+
+        const result = assembleTemplateAggregate(
+            finalizedTpl,
+            createdStdRows,
+            createdSecRows,
+            createdParamRows,
+            productTypeMap,
+            productMap,
+            [revRecord]
+        );
+
+        return {
+            template: result,
+            active: toBool(finalizedTpl.is_active, true),
+        };
+    } catch (error) {
+        if (createdTemplateId !== null) {
+            try {
+                await directusRequest(
+                    `/items/quality_inspection_templates/${createdTemplateId}`,
+                    {
+                        method: "PATCH",
+                        body: JSON.stringify({
+                            is_active: 0,
+                            updated_at: requireUtcNow(),
+                        }),
+                    },
+                    "Compensating archive for partial duplicate"
+                );
+            } catch {
+                // Best-effort compensation
+            }
+        }
+        throw error;
+    }
+}
+
 export function normalizeInspectionTypes(rows: Record<string, unknown>[]): QAInspectionTypeOption[] {
     return rows
         .map((r) => ({
@@ -308,18 +632,131 @@ export function normalizeProductTypes(rows: Record<string, unknown>[]): ProductT
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export function resolveEffectiveProductTypeMap(rows: Record<string, unknown>[]): Map<number, number | null> {
+    const rawTypeById = new Map<number, number | null>();
+    const parentById = new Map<number, number | null>();
+
+    for (const r of rows) {
+        const id = Number(r.product_id);
+        if (!Number.isSafeInteger(id) || id <= 0) continue;
+        rawTypeById.set(id, relationId(r.product_type, ["id"]));
+        parentById.set(id, relationId(r.parent_id, ["product_id", "id"]));
+    }
+
+    const effective = new Map<number, number | null>();
+    for (const [id, ownType] of rawTypeById.entries()) {
+        if (ownType !== null) {
+            effective.set(id, ownType);
+        } else {
+            const parentId = parentById.get(id) ?? null;
+            effective.set(id, parentId !== null ? rawTypeById.get(parentId) ?? null : null);
+        }
+    }
+    return effective;
+}
+
 export function normalizeProducts(rows: Record<string, unknown>[]): ProductOption[] {
+    const effectiveTypes = resolveEffectiveProductTypeMap(rows);
     return rows
         .filter((r) => toBool(r.isActive, true))
-        .map((r) => ({
-            product_id: Number(r.product_id),
-            product_name: String(r.product_name || "").trim(),
-            description: r.description ? String(r.description).trim() : null,
-            product_code: r.product_code ? String(r.product_code) : null,
-            product_type: relationId(r.product_type, ["id"]),
-        }))
+        .map((r) => {
+            const productId = Number(r.product_id);
+            return {
+                product_id: productId,
+                product_name: String(r.product_name || "").trim(),
+                description: r.description ? String(r.description).trim() : null,
+                product_code: r.product_code ? String(r.product_code) : null,
+                product_type: effectiveTypes.get(productId) ?? relationId(r.product_type, ["id"]),
+            };
+        })
         .filter((r) => Number.isSafeInteger(r.product_id) && r.product_id > 0 && Boolean(r.description || r.product_name))
         .sort((a, b) => (a.description || "-").localeCompare(b.description || "-"));
+}
+
+export function validateProductBelongsToType(
+    productId: number | null,
+    productTypeId: number,
+    productsRaw: Record<string, unknown>[]
+): void {
+    if (productId === null) return;
+    const effectiveTypes = resolveEffectiveProductTypeMap(productsRaw);
+    if (!effectiveTypes.has(productId)) {
+        throw new QAApiError("Selected product was not found.", 400, "VALIDATION_ERROR");
+    }
+    const resolvedType = effectiveTypes.get(productId) ?? null;
+    if (resolvedType !== null && resolvedType !== productTypeId) {
+        throw new QAApiError(
+            "Selected product does not belong to the chosen product type. Choose a matching product or product type.",
+            400,
+            "VALIDATION_ERROR"
+        );
+    }
+}
+
+export function normalizeActiveScopes(rows: Record<string, unknown>[]): QAActiveScopeSummary[] {
+    return rows
+        .filter((r) => toBool(r.is_active, true))
+        .map((r) => {
+            const inspectionType =
+                typeof r.inspection_type === "object" && r.inspection_type !== null
+                    ? String((r.inspection_type as Record<string, unknown>).type_code || "fqc")
+                    : String(r.inspection_type || "fqc");
+            return {
+                template_id: Number(r.template_id),
+                document_no: r.document_no ? String(r.document_no) : null,
+                template_name: String(r.template_name || ""),
+                revision: String(r.revision || "1"),
+                inspection_type: inspectionType,
+                product_type_id: relationId(r.product_type_id, ["id"]),
+                product_id: relationId(r.product_id, ["product_id", "id"]),
+            };
+        })
+        .filter((r) => Number.isSafeInteger(r.template_id) && r.template_id > 0);
+}
+
+export function computeAggregateComplianceScore(agg: QATemplateAggregate): number {
+    const report = evaluateCompliance({
+        template_name: agg.template_name,
+        effective_date: agg.effective_date,
+        retention_period: agg.retention_period,
+        control_plan_ref: agg.control_plan_ref,
+        standards: agg.standards.length > 0 ? agg.standards : ["9001"],
+        record_fields: agg.record_fields,
+        parameters: agg.sections.flatMap((s) =>
+            s.parameters.map((p) => ({
+                id: String(p.parameter_id),
+                specification: p.specification,
+                measurement_method: p.measurement_method,
+                defect_class: p.defect_class,
+                special_characteristic: p.special_characteristic,
+                control_tag: p.control_tag,
+                reaction_plan: p.reaction_plan,
+            }))
+        ),
+    });
+    return report.percent;
+}
+
+export async function runWithConcurrency<T, R>(
+    items: T[],
+    concurrency: number,
+    worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+    if (items.length === 0) return [];
+    const limit = Math.max(1, Math.min(concurrency, items.length));
+    const results = new Array<R>(items.length);
+    let nextIndex = 0;
+
+    async function runWorker(): Promise<void> {
+        while (true) {
+            const idx = nextIndex++;
+            if (idx >= items.length) return;
+            results[idx] = await worker(items[idx], idx);
+        }
+    }
+
+    await Promise.all(Array.from({ length: limit }, () => runWorker()));
+    return results;
 }
 
 export function normalizeUnits(rows: Record<string, unknown>[]): UnitOption[] {
@@ -681,8 +1118,8 @@ export function validateSavePayload(raw: unknown): QATemplateSavePayload {
             const checkKind: CheckKind = p.check_kind === "Attribute" ? "Attribute" : "Measured";
             const scRaw = typeof p.special_characteristic === "string" ? p.special_characteristic.trim() : "";
             const tagRaw = typeof p.control_tag === "string" ? p.control_tag.trim() : "";
-            const minVal = nullableNumber(p.min_value);
-            const maxVal = nullableNumber(p.max_value);
+            const minVal = checkKind === "Attribute" ? null : nullableNumber(p.min_value);
+            const maxVal = checkKind === "Attribute" ? null : nullableNumber(p.max_value);
             if (minVal !== null && maxVal !== null && minVal > maxVal) {
                 throw new QAApiError(`Min value cannot exceed Max value for "${testName}".`, 400, "VALIDATION_ERROR");
             }
@@ -700,7 +1137,7 @@ export function validateSavePayload(raw: unknown): QATemplateSavePayload {
                 reaction_plan: typeof p.reaction_plan === "string" && p.reaction_plan.trim() ? p.reaction_plan.trim() : null,
                 min_value: minVal,
                 max_value: maxVal,
-                uom_id: relationId(p.uom_id, ["unit_id", "id"]),
+                uom_id: checkKind === "Attribute" ? null : relationId(p.uom_id, ["unit_id", "id"]),
                 sequence_order: pIdx + 1,
             };
         });

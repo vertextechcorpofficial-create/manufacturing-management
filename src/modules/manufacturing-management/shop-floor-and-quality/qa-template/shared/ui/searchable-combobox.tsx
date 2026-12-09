@@ -20,6 +20,8 @@ interface SearchableComboboxProps {
     placeholder?: string;
     searchPlaceholder?: string;
     emptyText?: string;
+    clearable?: boolean;
+    clearLabel?: string;
     disabled?: boolean;
     invalid?: boolean;
     highlighted?: boolean;
@@ -36,6 +38,8 @@ export const SearchableCombobox: React.FC<SearchableComboboxProps> = ({
     placeholder = "Select option...",
     searchPlaceholder = "Search...",
     emptyText = "No matching option found.",
+    clearable = false,
+    clearLabel = "None (clear selection)",
     disabled = false,
     invalid = false,
     highlighted = false,
@@ -59,7 +63,7 @@ export const SearchableCombobox: React.FC<SearchableComboboxProps> = ({
                     aria-expanded={open}
                     disabled={disabled}
                     className={cn(
-                        "inline-flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-background px-3 text-left text-xs font-medium transition hover:bg-muted/40 focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer",
+                        "inline-flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-background px-3 text-left text-xs font-medium transition hover:bg-muted/40 focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-85 disabled:bg-muted/35 cursor-pointer",
                         invalid && "border-destructive ring-1 ring-destructive",
                         highlighted && "border-destructive ring-2 ring-destructive bg-destructive/5",
                         className
@@ -76,6 +80,19 @@ export const SearchableCombobox: React.FC<SearchableComboboxProps> = ({
                     <CommandInput placeholder={searchPlaceholder} />
                     <CommandList id={listId}>
                         <CommandEmpty>{emptyText}</CommandEmpty>
+                        {clearable && value !== "" && (
+                            <CommandItem
+                                key="__clear__"
+                                value={`__clear__ ${clearLabel} none all reset`}
+                                onSelect={() => {
+                                    onChange("");
+                                    setOpen(false);
+                                }}
+                                className="flex items-center justify-between gap-2 text-muted-foreground border-b mb-1 rounded-b-none"
+                            >
+                                <span className="truncate italic">{clearLabel}</span>
+                            </CommandItem>
+                        )}
                         {options.map((opt) => {
                             const isSelected = opt.value === value;
                             return (

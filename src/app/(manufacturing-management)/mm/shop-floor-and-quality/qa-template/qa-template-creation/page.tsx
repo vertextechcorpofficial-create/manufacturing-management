@@ -55,7 +55,7 @@ function buildHeaderUserFromToken(token: string | null | undefined) {
 export default async function QATemplateCreationPage({
     searchParams,
 }: {
-    searchParams: Promise<{ templateId?: string }>;
+    searchParams: Promise<{ templateId?: string; mode?: string }>;
 }) {
     const [cookieStore, resolvedSearch] = await Promise.all([cookies(), searchParams]);
     const token = cookieStore.get(COOKIE_NAME)?.value ?? null;
@@ -63,6 +63,7 @@ export default async function QATemplateCreationPage({
 
     const parsedId = resolvedSearch?.templateId ? Number(resolvedSearch.templateId) : null;
     const initialTemplateId = parsedId !== null && Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : null;
+    const initialEditMode = resolvedSearch?.mode === "edit";
 
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -102,7 +103,7 @@ export default async function QATemplateCreationPage({
             </header>
 
             <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 bg-background">
-                <QATemplateCreationModule initialTemplateId={initialTemplateId} />
+                <QATemplateCreationModule initialTemplateId={initialTemplateId} initialEditMode={initialEditMode} />
             </main>
         </div>
     );

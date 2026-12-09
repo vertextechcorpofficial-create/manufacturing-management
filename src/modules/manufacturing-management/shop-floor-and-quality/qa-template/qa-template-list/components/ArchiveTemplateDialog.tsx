@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Archive, Loader2, RotateCcw, X } from "lucide-react";
 import { QATemplateAggregate } from "../../shared/types";
@@ -21,6 +21,18 @@ export const ArchiveTemplateDialog: React.FC<ArchiveTemplateDialogProps> = ({
     onConfirm,
 }) => {
     const isArchive = mode === "archive";
+
+    useEffect(() => {
+        if (!target) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !e.defaultPrevented && !busy) {
+                e.preventDefault();
+                onCancel();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [target, busy, onCancel]);
 
     return (
         <AnimatePresence>

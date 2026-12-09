@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, Loader2, Save, X } from "lucide-react";
 
@@ -21,6 +21,17 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
     onDiscard,
     onSaveAndContinue,
 }) => {
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !e.defaultPrevented && !saving) {
+                e.preventDefault();
+                onCancel();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isOpen, saving, onCancel]);
     return (
         <AnimatePresence>
             {isOpen && (

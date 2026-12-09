@@ -213,8 +213,8 @@ function flattenSnapshotParams(snap: QARevisionSnapshot, unitMap: Map<number, st
             }
             usedKeys.add(key);
 
-            const unit = typeof p.uom_id === "number" ? unitMap.get(p.uom_id) || "" : "";
             const checkKind = p.check_kind === "Attribute" ? "Attribute" : "Measured";
+            const unit = checkKind === "Measured" && typeof p.uom_id === "number" ? unitMap.get(p.uom_id) || "" : "";
             const numericRange =
                 checkKind === "Measured" ? formatNumericRange(p.min_value, p.max_value, unit) : "";
 
@@ -301,13 +301,51 @@ export function compareRevisionSnapshots(
 
     const bSamp = normalizeSamplingFromSnapshot(base);
     const tSamp = normalizeSamplingFromSnapshot(target);
+    const eitherFixed = bSamp.sampling_mode === "fixed" || tSamp.sampling_mode === "fixed";
+    const eitherIso = bSamp.sampling_mode !== "fixed" || tSamp.sampling_mode !== "fixed";
     const samplingPairs: Array<[string, string, string]> = [
         ["Sampling Mode", bSamp.sampling_mode === "fixed" ? "Fixed" : "ISO 2859-1", tSamp.sampling_mode === "fixed" ? "Fixed" : "ISO 2859-1"],
-        ["Inspection Level", bSamp.sampling_level, tSamp.sampling_level],
-        ["Fixed Pieces per Check", String(bSamp.fixed_sample_size), String(tSamp.fixed_sample_size)],
-        ["Critical AQL", bSamp.aql_critical === "100" ? "100%" : `${bSamp.aql_critical}%`, tSamp.aql_critical === "100" ? "100%" : `${tSamp.aql_critical}%`],
-        ["Major AQL", `${bSamp.aql_major}%`, `${tSamp.aql_major}%`],
-        ["Minor AQL", `${bSamp.aql_minor}%`, `${tSamp.aql_minor}%`],
+        ...(eitherFixed
+            ? [
+                  [
+                      "Fixed Pieces per Check",
+                      bSamp.sampling_mode === "fixed" ? String(bSamp.fixed_sample_size) : "-",
+                      tSamp.sampling_mode === "fixed" ? String(tSamp.fixed_sample_size) : "-",
+                  ] as [string, string, string],
+              ]
+            : []),
+        ...(eitherIso
+            ? [
+                  [
+                      "Inspection Level",
+                      bSamp.sampling_mode !== "fixed" ? bSamp.sampling_level : "-",
+                      tSamp.sampling_mode !== "fixed" ? tSamp.sampling_level : "-",
+                  ] as [string, string, string],
+                  [
+                      "Critical AQL",
+                      bSamp.sampling_mode !== "fixed"
+                          ? bSamp.aql_critical === "100"
+                              ? "100%"
+                              : `${bSamp.aql_critical}%`
+                          : "-",
+                      tSamp.sampling_mode !== "fixed"
+                          ? tSamp.aql_critical === "100"
+                              ? "100%"
+                              : `${tSamp.aql_critical}%`
+                          : "-",
+                  ] as [string, string, string],
+                  [
+                      "Major AQL",
+                      bSamp.sampling_mode !== "fixed" ? `${bSamp.aql_major}%` : "-",
+                      tSamp.sampling_mode !== "fixed" ? `${tSamp.aql_major}%` : "-",
+                  ] as [string, string, string],
+                  [
+                      "Minor AQL",
+                      bSamp.sampling_mode !== "fixed" ? `${bSamp.aql_minor}%` : "-",
+                      tSamp.sampling_mode !== "fixed" ? `${tSamp.aql_minor}%` : "-",
+                  ] as [string, string, string],
+              ]
+            : []),
     ];
     const samplingChanges: FieldChange[] = samplingPairs
         .filter(([, b, a]) => b !== a)

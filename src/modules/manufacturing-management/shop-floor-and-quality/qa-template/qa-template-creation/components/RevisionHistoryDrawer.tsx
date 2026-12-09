@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
     ArrowLeft,
+    ArrowLeftRight,
     Download,
     Eye,
     FileSpreadsheet,
@@ -29,6 +30,17 @@ import {
 import { ComboboxOption, SearchableCombobox } from "../../shared/ui/searchable-combobox";
 import { buildControlledFormHtml, buildTemplateExcelBuffer, PRINT_FORM_CSS } from "../utils/form-export";
 import { compareRevisionSnapshots, snapshotToFormState } from "../utils/revision-diff";
+import { buildRevisionDiffExcelBuffer, buildRevisionDiffPrintHtml } from "../utils/revision-diff-export";
+
+function escTitle(value: string): string {
+    return value.replace(/[&<>"']/g, (ch) => {
+        if (ch === "&") return "&amp;";
+        if (ch === "<") return "&lt;";
+        if (ch === ">") return "&gt;";
+        if (ch === '"') return "&quot;";
+        return "&#39;";
+    });
+}
 
 function buildSnapshotFileBaseName(form: QATemplateFormState, fallbackDocNo: string | null, revCode: string): string {
     const raw = form.document_no?.trim() || fallbackDocNo?.trim() || form.template_name.trim() || "qa-template";
@@ -86,12 +98,25 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
     const [baseRevId, setBaseRevId] = useState<string>("");
     const [targetRevId, setTargetRevId] = useState<string>("");
     const [exportingExcel, setExportingExcel] = useState(false);
+    const [exportingDiffExcel, setExportingDiffExcel] = useState(false);
 
-    const handleClose = () => {
+    const handleClose = useCallback(() => {
         setMode("list");
         setViewingRevId(null);
         onClose();
-    };
+    }, [onClose]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !e.defaultPrevented) {
+                e.preventDefault();
+                handleClose();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isOpen, handleClose]);
 
     const currentRev = revisions[0] || null;
 
@@ -194,7 +219,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
     const handlePrintSnapshot = () => {
         if (!viewingRev || !viewingSnapshotContext) return;
         const { snapForm, html } = viewingSnapshotContext;
-        const title = `${snapForm.document_no || snapForm.template_name || "QA Template"} Rev ${viewingRev.revision_code}`;
+        const title = escTitle(`${snapForm.document_no || snapForm.template_name || "QA Template"} Rev ${viewingRev.revision_code}`);
         const printWin = window.open("", "_blank", "width=1024,height=768");
         if (!printWin) {
             toast.error("Pop-up blocked. Allow pop-ups to print the historical revision.");
@@ -213,7 +238,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
         if (!viewingRev || !viewingSnapshotContext) return;
         const { snapForm, html } = viewingSnapshotContext;
         const filename = `${buildSnapshotFileBaseName(snapForm, documentNo, viewingRev.revision_code)}.doc`;
-        const title = `${snapForm.document_no || snapForm.template_name || "QA Template"} Rev ${viewingRev.revision_code}`;
+        const title = escTitle(`${snapForm.document_no || snapForm.template_name || "QA Template"} Rev ${viewingRev.revision_code}`);
         const wordHtml = [
             "<!DOCTYPE html>",
             '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">',
@@ -273,6 +298,53 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
         return { base, target, diff };
     }, [mode, revisions, baseRevId, targetRevId, inspectionTypes, standardsCatalog, productTypes, products, units]);
 
+    const handlePrintDiff = () => {
+        if (!comparePair) return;
+        const html = buildRevisionDiffPrintHtml({
+            documentNo,
+            base: comparePair.base,
+            target: comparePair.target,
+            diff: comparePair.diff,
+            timeZone,
+        });
+        const printWin = window.open("", "_blank", "width=1024,height=768");
+        if (!printWin) {
+            toast.error("Pop-up blocked. Allow pop-ups to print the revision comparison.");
+            return;
+        }
+        printWin.document.open();
+        printWin.document.write(html);
+        printWin.document.close();
+        printWin.focus();
+        setTimeout(() => printWin.print(), 250);
+    };
+
+    const handleExportDiffExcel = async () => {
+        if (!comparePair) return;
+        const rawDoc = documentNo || comparePair.target.document_no || comparePair.base.document_no || "qa-template";
+        const safeDoc = rawDoc.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "qa-template";
+        const filename = `${safeDoc}_Diff_Rev${comparePair.base.revision_code}_to_Rev${comparePair.target.revision_code}.xlsx`;
+        setExportingDiffExcel(true);
+        try {
+            const buffer = await buildRevisionDiffExcelBuffer({
+                documentNo,
+                base: comparePair.base,
+                target: comparePair.target,
+                diff: comparePair.diff,
+                timeZone,
+            });
+            const blob = new Blob([buffer], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            });
+            triggerFileDownload(blob, filename);
+            toast.success(`Exported ${filename}`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export revision diff.");
+        } finally {
+            setExportingDiffExcel(false);
+        }
+    };
+
     const isWide = mode === "view" || mode === "compare";
 
     return (
@@ -291,6 +363,9 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                         exit={{ x: "100%" }}
                         transition={{ type: "spring", damping: 28, stiffness: 300 }}
                         onClick={(e) => e.stopPropagation()}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Revision History"
                         className={`flex h-full w-full flex-col border-l bg-card shadow-2xl transition-[max-width] duration-200 ${
                             isWide ? "max-w-4xl" : "max-w-md"
                         }`}
@@ -539,7 +614,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                         transition={{ duration: 0.14 }}
                                         className="space-y-4"
                                     >
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border bg-muted/25 p-3.5">
+                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-end gap-3 rounded-xl border bg-muted/25 p-3.5">
                                             <div className="space-y-1">
                                                 <label className="text-[11px] font-semibold text-muted-foreground">
                                                     Base Revision (Before)
@@ -553,6 +628,20 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                     onChange={setBaseRevId}
                                                 />
                                             </div>
+                                            <button
+                                                type="button"
+                                                disabled={!baseRevId && !targetRevId}
+                                                onClick={() => {
+                                                    const prevBase = baseRevId;
+                                                    setBaseRevId(targetRevId);
+                                                    setTargetRevId(prevBase);
+                                                }}
+                                                title="Swap Base and Target revisions"
+                                                aria-label="Swap revisions"
+                                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border bg-background text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 transition cursor-pointer justify-self-center"
+                                            >
+                                                <ArrowLeftRight className="h-3.5 w-3.5" />
+                                            </button>
                                             <div className="space-y-1">
                                                 <label className="text-[11px] font-semibold text-muted-foreground">
                                                     Compare Against (After)
@@ -579,15 +668,39 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                             </div>
                                         ) : (
                                             <div className="space-y-4 text-xs">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="rounded-full border bg-muted px-2.5 py-0.5 font-semibold tabular-nums">
-                                                        {comparePair.diff.totalChanges} total change
-                                                        {comparePair.diff.totalChanges === 1 ? "" : "s"}
-                                                    </span>
-                                                    <span className="text-muted-foreground">
-                                                        Comparing Rev {comparePair.base.revision_code} -&gt; Rev{" "}
-                                                        {comparePair.target.revision_code}
-                                                    </span>
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="rounded-full border bg-muted px-2.5 py-0.5 font-semibold tabular-nums">
+                                                            {comparePair.diff.totalChanges} total change
+                                                            {comparePair.diff.totalChanges === 1 ? "" : "s"}
+                                                        </span>
+                                                        <span className="text-muted-foreground">
+                                                            Comparing Rev {comparePair.base.revision_code} -&gt; Rev{" "}
+                                                            {comparePair.target.revision_code}
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={handlePrintDiff}
+                                                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                                                        >
+                                                            <Printer className="h-3.5 w-3.5" /> Print Diff
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={exportingDiffExcel}
+                                                            onClick={handleExportDiffExcel}
+                                                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                                                        >
+                                                            {exportingDiffExcel ? (
+                                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                            ) : (
+                                                                <FileSpreadsheet className="h-3.5 w-3.5" />
+                                                            )}
+                                                            {exportingDiffExcel ? "Exporting..." : "Export Diff (.xlsx)"}
+                                                        </button>
+                                                    </div>
                                                 </div>
 
                                                 {comparePair.diff.headerChanges.length > 0 && (

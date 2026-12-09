@@ -8,6 +8,7 @@ export type CheckKind = "Measured" | "Attribute";
 export type SpecialCharacteristic = "SC" | "CC" | "";
 export type ControlTag = "CCP" | "OPRP" | "";
 export type TemplateStatusFilter = "active" | "archived" | "all";
+export type TemplateCoverageFilter = "all" | "compliant" | "attention";
 export type TemplateSortOption = "updated" | "doc_no" | "coverage";
 
 export interface QAInspectionTypeOption {
@@ -202,6 +203,16 @@ export interface QATemplateListResponse {
     timeZone: string | null;
 }
 
+export interface QAActiveScopeSummary {
+    template_id: number;
+    document_no: string | null;
+    template_name: string;
+    revision: string;
+    inspection_type: InspectionTypeCode;
+    product_type_id: number | null;
+    product_id: number | null;
+}
+
 export interface QATemplateCreationBootstrapResponse {
     template: QATemplateAggregate | null;
     inspection_types: QAInspectionTypeOption[];
@@ -209,6 +220,7 @@ export interface QATemplateCreationBootstrapResponse {
     product_types: ProductTypeOption[];
     products: ProductOption[];
     units: UnitOption[];
+    active_scopes: QAActiveScopeSummary[];
     timeZone: string | null;
 }
 
