@@ -73,6 +73,20 @@ function formatPct(ratio: number, decimals = 1): string {
     return roundHalfUp(ratio * 100, decimals).toFixed(decimals);
 }
 
+function cleanExactDecimal(value: number): number {
+    const cleaned = Number(value.toFixed(6));
+    return Object.is(cleaned, -0) ? 0 : cleaned;
+}
+
+function formatExactDecimal(value: number): string {
+    return cleanExactDecimal(value).toLocaleString(undefined, { maximumFractionDigits: 6 });
+}
+
+function formatUnitQty(value: number): string {
+    const unit = Math.abs(value) === 1 ? "unit" : "units";
+    return `${value.toLocaleString()} ${unit}`;
+}
+
 function extractRelationId(val: unknown, keys: string[]): number | null {
     if (typeof val === "number" && Number.isFinite(val)) return val;
     if (typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) return Number(val);
@@ -390,8 +404,8 @@ export async function GET(request: Request) {
                 id: String(jo.job_order_id),
                 col1: String(jo.job_order_no || `JO-${jo.job_order_id}`),
                 col2: pName,
-                col3: `${tQty.toLocaleString()} units`,
-                col4: `${yData.good.toLocaleString()} units`,
+                col3: formatUnitQty(tQty),
+                col4: formatUnitQty(yData.good),
                 status: String(jo.status || "In Production"),
                 notes: jo.production_completed_at ? `Completed ${String(jo.production_completed_at).slice(0, 10)}` : undefined
             });
@@ -683,7 +697,7 @@ export async function GET(request: Request) {
                 col1: jo.col1,
                 col2: jo.col2,
                 col3: `Target: ${jo.col3}`,
-                col4: `Actual: ${jo.col4}`,
+                col4: jo.col4,
                 status: jo.status,
                 notes: "Job Order Line Contribution"
             });
@@ -727,10 +741,10 @@ export async function GET(request: Request) {
 
             const pObj = (typeof m.product_id === "object" && m.product_id !== null) ? (m.product_id as Record<string, unknown>) : null;
             const pName = String(pObj?.product_name || `Raw Material Item #${m.product_id || m.jo_material_id || "Unassigned"}`);
-            const diff = consumed - alloc;
-            const diffPct = alloc > 0 ? ((diff / alloc) * 100).toFixed(1) : "0.0";
-            const roundedDiff = Number(diff.toFixed(2));
-            const diffLabel = `${roundedDiff > 0 ? "+" : ""}${roundedDiff.toLocaleString()} (${diff > 0 ? "+" : ""}${diffPct}%)`;
+            const diff = Number((consumed - alloc).toFixed(6));
+            const normalizedDiff = Object.is(diff, -0) ? 0 : diff;
+            const diffPct = alloc > 0 ? ((normalizedDiff / alloc) * 100).toFixed(1) : "0.0";
+            const diffLabel = `${normalizedDiff > 0 ? "+" : ""}${formatExactDecimal(normalizedDiff)} (${normalizedDiff > 0 ? "+" : ""}${diffPct}%)`;
 
             const jId = Number(m.job_order_id);
             const joNo = joNumberMap.get(jId) || `JO #${jId || "Unassigned"}`;
@@ -738,11 +752,11 @@ export async function GET(request: Request) {
                 id: String(m.jo_material_id),
                 col1: joNo,
                 col2: pName,
-                col3: `${alloc.toLocaleString()} standard`,
-                col4: `${consumed.toLocaleString()} actual`,
+                col3: `${formatExactDecimal(alloc)} standard`,
+                col4: `${formatExactDecimal(consumed)} actual`,
                 col5: diffLabel,
-                status: diff <= 0 ? "Favorable" : "Excess",
-                notes: alloc === 0 ? "Unscheduled direct consumption" : `${diff > 0 ? "+" : ""}${diffPct}% variance`
+                status: normalizedDiff <= 0 ? "Favorable" : "Excess",
+                notes: alloc === 0 ? "Unscheduled direct consumption" : `${normalizedDiff > 0 ? "+" : ""}${diffPct}% variance`
             });
         });
 
@@ -903,9 +917,9 @@ export async function GET(request: Request) {
                 explanation: {
                     formula: "(Actual Material Consumed - BOM Allocated Quantity) / BOM Allocated Quantity * 100",
                     numeratorLabel: "Consumption Variance (Units)",
-                    numeratorValue: Number(materialCostVarianceUnits.toFixed(2)),
+                    numeratorValue: cleanExactDecimal(materialCostVarianceUnits),
                     denominatorLabel: "Standard BOM Allocation (Units)",
-                    denominatorValue: Number(totalAllocatedMaterial.toFixed(2)),
+                    denominatorValue: cleanExactDecimal(totalAllocatedMaterial),
                     dataSource: "Bill of Materials & Material Staging Records",
                     description: "Raw material usage excess or savings compared to approved recipe standard."
                 }
@@ -1059,12 +1073,12 @@ export async function GET(request: Request) {
                 calculationDetails: {
                     formula: "(Actual Consumed Quantity - BOM Allocated Quantity) / BOM Allocated Quantity * 100",
                     numeratorLabel: "Net Consumption Variance Units",
-                    numeratorValue: Number(materialCostVarianceUnits.toFixed(2)),
+                    numeratorValue: cleanExactDecimal(materialCostVarianceUnits),
                     denominatorLabel: "Standard Allocated Quantity",
-                    denominatorValue: Number(totalAllocatedMaterial.toFixed(2)),
+                    denominatorValue: cleanExactDecimal(totalAllocatedMaterial),
                     extraSummaryMetric: {
                         label: "Total Actual Consumed",
-                        value: Number(totalConsumedMaterial.toFixed(2))
+                        value: cleanExactDecimal(totalConsumedMaterial)
                     },
                     sourceRecordsCount: jomRows.length,
                     notes: "Reflects direct raw material excess over approved recipe versions."

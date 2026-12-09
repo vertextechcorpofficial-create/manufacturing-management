@@ -5,16 +5,6 @@
 
 import type { GlobalAiTierSlug } from "@/lib/ai";
 
-export type ReportStatus =
-    | "Queued"
-    | "Generating"
-    | "Draft"
-    | "In Review"
-    | "Published"
-    | "Needs Data"
-    | "Failed"
-    | "Superseded";
-
 export type RiskSeverity = "Low" | "Medium" | "High" | "Critical";
 
 export type PredictionHorizonOption = "7d" | "14d" | "30d" | "60d" | "90d";
@@ -26,7 +16,6 @@ export interface PredictiveMaintenanceFilters {
     assetId: string; // "all" or numeric asset ID
     workCenterId: string; // "all" or numeric work_center_id
     branchId: string; // "all" or numeric branch_id
-    status: string; // "all" | ReportStatus
 }
 
 export interface FilterCatalogOption {
@@ -143,16 +132,11 @@ export interface MaintenanceActionItem {
 
 export interface ReportMeta {
     reportId: string;
-    version: number;
-    status: ReportStatus;
     generatedAt: string;
     generatedBy: string;
-    reviewedBy?: string | null;
-    publishedAt?: string | null;
     cutoffDate: string;
     horizonDays: number;
     dateLabel: string;
-    notes?: string;
 }
 
 export interface PredictiveMaintenanceReportPayload {
@@ -176,4 +160,4 @@ export interface PredictiveAiCommentaryPayload {
     aiTier: AiTierInfo;
 }
 
-export type PredictiveReportTabKey = "ranked-risk" | "degradation" | "findings" | "review";
+export type PredictiveReportTabKey = "ranked-risk" | "degradation";

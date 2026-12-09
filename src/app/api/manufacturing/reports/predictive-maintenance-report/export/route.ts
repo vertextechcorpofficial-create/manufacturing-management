@@ -40,8 +40,7 @@ export async function POST(request: Request) {
     // Default CSV
     const rows: string[][] = [
         ["Predictive Maintenance Report - Vertex Technologies Corporation"],
-        [`Report ID: ${reportPayload.meta.reportId}`, `Version: ${reportPayload.meta.version}`, `Status: ${reportPayload.meta.status}`],
-        [`Cutoff Date: ${reportPayload.meta.cutoffDate}`, `Horizon: ${reportPayload.meta.horizonDays} days`],
+        [`Report ID: ${reportPayload.meta.reportId}`, `Cutoff Date: ${reportPayload.meta.cutoffDate}`, `Horizon: ${reportPayload.meta.horizonDays} days`],
         [],
         ["Asset ID", "Asset Name", "Serial", "Work Center", "Condition", "Criticality", "Run Hours", "Breakdowns", "Downtime (hrs)", "MTBF (hrs)", "Risk (%)", "Risk Level", "Primary Failure Mode", "Suggested Action"],
         ...reportPayload.assetRiskRows.map((r) => [
