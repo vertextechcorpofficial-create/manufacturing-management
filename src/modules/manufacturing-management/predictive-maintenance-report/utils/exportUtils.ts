@@ -7,8 +7,7 @@ import type { PredictiveMaintenanceReportPayload } from "../types";
 export function exportToCsv(payload: PredictiveMaintenanceReportPayload) {
     const rows: string[][] = [
         ["Predictive Maintenance Report - Vertex Technologies Corporation"],
-        [`Report ID: ${payload.meta.reportId}`, `Version: ${payload.meta.version}`, `Status: ${payload.meta.status}`],
-        [`Cutoff Date: ${payload.meta.cutoffDate}`, `Horizon: ${payload.meta.horizonDays} days`, `Generated: ${payload.meta.generatedAt}`],
+        [`Report ID: ${payload.meta.reportId}`, `Cutoff Date: ${payload.meta.cutoffDate}`, `Horizon: ${payload.meta.horizonDays} days`, `Generated: ${payload.meta.generatedAt}`],
         [],
         ["--- FLEET SUMMARY KPIS ---"],
         ["Fleet Risk Score", `${payload.kpis.fleetRiskScore}% (${payload.kpis.fleetRiskLevel})`],
@@ -69,7 +68,7 @@ export function exportToCsv(payload: PredictiveMaintenanceReportPayload) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `Predictive_Maintenance_Report_${payload.meta.reportId}_v${payload.meta.version}.csv`);
+    link.setAttribute("download", `Predictive_Maintenance_Report_${payload.meta.reportId}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

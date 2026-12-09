@@ -375,8 +375,6 @@ export async function buildPredictiveMaintenanceReport(params: {
         actions,
         meta: {
             reportId: `PMR-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-001`,
-            version: 1,
-            status: "Draft",
             generatedAt: new Date().toISOString(),
             generatedBy: "System Planner Engine",
             cutoffDate: filters.dateTo || new Date().toISOString().slice(0, 10),

@@ -20,8 +20,7 @@ export async function GET(request: Request) {
         horizon: (searchParams.get("horizon") || "30d") as PredictionHorizonOption,
         assetId: searchParams.get("assetId") || "all",
         workCenterId: searchParams.get("workCenterId") || "all",
-        branchId: searchParams.get("branchId") || "all",
-        status: searchParams.get("status") || "all"
+        branchId: searchParams.get("branchId") || "all"
     };
 
     try {
