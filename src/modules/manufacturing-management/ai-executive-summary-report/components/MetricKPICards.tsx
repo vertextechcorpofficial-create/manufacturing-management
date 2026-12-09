@@ -117,11 +117,11 @@ const Stat: React.FC<StatProps> = ({
                                 <div className="space-y-1 text-[10px] text-muted-foreground pt-1">
                                     <div className="flex justify-between">
                                         <span>{explanation.numeratorLabel}:</span>
-                                        <span className="font-bold text-foreground">{explanation.numeratorValue.toLocaleString()}</span>
+                                        <span className="font-bold text-foreground">{explanation.numeratorValue.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span>{explanation.denominatorLabel}:</span>
-                                        <span className="font-bold text-foreground">{explanation.denominatorValue.toLocaleString()}</span>
+                                        <span className="font-bold text-foreground">{explanation.denominatorValue.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span>
                                     </div>
                                     <div className="flex justify-between pt-1 border-t">
                                         <span>Business Source:</span>

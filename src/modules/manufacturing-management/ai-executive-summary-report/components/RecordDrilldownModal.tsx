@@ -123,7 +123,7 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                             {calculationDetails.numeratorLabel}
                         </span>
                         <p className="text-sm sm:text-base font-black text-foreground mt-0.5">
-                            {calculationDetails.numeratorValue.toLocaleString()}
+                            {calculationDetails.numeratorValue.toLocaleString(undefined, { maximumFractionDigits: 6 })}
                         </p>
                     </div>
                     <div>
@@ -131,7 +131,7 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                             {calculationDetails.denominatorLabel}
                         </span>
                         <p className="text-sm sm:text-base font-black text-foreground mt-0.5">
-                            {calculationDetails.denominatorValue.toLocaleString()}
+                            {calculationDetails.denominatorValue.toLocaleString(undefined, { maximumFractionDigits: 6 })}
                         </p>
                     </div>
                     {calculationDetails.extraSummaryMetric && (
@@ -140,7 +140,7 @@ export const RecordDrilldownModal: React.FC<Props> = ({ row, open, onClose }) =>
                                 {calculationDetails.extraSummaryMetric.label}
                             </span>
                             <p className="text-sm sm:text-base font-black text-foreground mt-0.5">
-                                {calculationDetails.extraSummaryMetric.value.toLocaleString()}
+                                {calculationDetails.extraSummaryMetric.value.toLocaleString(undefined, { maximumFractionDigits: 6 })}
                             </p>
                         </div>
                     )}

@@ -1,11 +1,96 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import React, { useMemo, useState } from "react";
+import { Check, ChevronsUpDown, RotateCcw, Download, Sparkles, Lock, Filter } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { RotateCcw, Download, Sparkles, Lock, Filter } from "lucide-react";
+import {
+    Command,
+    CommandEmpty,
+    CommandGroup,
+    CommandInput,
+    CommandItem,
+    CommandList
+} from "@/components/ui/command";
+import {
+    Popover,
+    PopoverContent,
+    PopoverTrigger
+} from "@/components/ui/popover";
 import type { PlantOption, AIExecutiveReportFilters, AiTierInfo } from "../types";
+
+interface FilterComboboxProps {
+    options: { value: string; label: string }[];
+    value: string;
+    onValueChange: (value: string) => void;
+    placeholder: string;
+    className?: string;
+}
+
+const FilterCombobox: React.FC<FilterComboboxProps> = ({
+    options,
+    value,
+    onValueChange,
+    placeholder,
+    className
+}) => {
+    const [open, setOpen] = useState(false);
+
+    const selectedLabel = useMemo(
+        () => options.find((opt) => opt.value === value)?.label,
+        [options, value]
+    );
+
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <Button
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={open}
+                    title={selectedLabel || placeholder}
+                    className={cn(
+                        "w-full min-w-0 justify-between gap-1.5 overflow-hidden",
+                        !value && "text-muted-foreground",
+                        className
+                    )}
+                >
+                    <span className="truncate text-left">{selectedLabel || placeholder}</span>
+                    <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-50" />
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[var(--radix-popover-trigger-width)] min-w-[220px] p-0" align="start">
+                <Command>
+                    <CommandInput placeholder={`Search ${placeholder.toLowerCase()}...`} />
+                    <CommandList>
+                        <CommandEmpty>No results found.</CommandEmpty>
+                        <CommandGroup>
+                            {options.map((opt) => (
+                                <CommandItem
+                                    key={opt.value}
+                                    value={opt.label}
+                                    onSelect={() => {
+                                        onValueChange(opt.value);
+                                        setOpen(false);
+                                    }}
+                                >
+                                    <Check
+                                        className={cn(
+                                            "mr-2 h-4 w-4 shrink-0",
+                                            value === opt.value ? "opacity-100" : "opacity-0"
+                                        )}
+                                    />
+                                    <span className="truncate">{opt.label}</span>
+                                </CommandItem>
+                            ))}
+                        </CommandGroup>
+                    </CommandList>
+                </Command>
+            </PopoverContent>
+        </Popover>
+    );
+};
 
 interface Props {
     draftFilters: AIExecutiveReportFilters;
@@ -89,14 +174,14 @@ export const ReportFilters: React.FC<Props> = ({
 
     return (
         <div className="flex flex-wrap items-center justify-between gap-2.5 w-full min-w-0 p-3 rounded-xl border border-border/50 bg-card/60 backdrop-blur-md shadow-sm">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground/70 mr-1">
                     Filters
                 </span>
 
                 {/* Searchable Select for Plant */}
-                <div className="w-[220px]">
-                    <SearchableSelect
+                <div className="w-full sm:w-[240px] min-w-0">
+                    <FilterCombobox
                         value={draftFilters.plantId}
                         onValueChange={(val) => onDraftChange({ plantId: val })}
                         options={branchOptions}
@@ -106,8 +191,8 @@ export const ReportFilters: React.FC<Props> = ({
                 </div>
 
                 {/* Searchable Select for Date Period */}
-                <div className="w-[145px]">
-                    <SearchableSelect
+                <div className="w-full sm:w-[150px] min-w-0">
+                    <FilterCombobox
                         value={draftFilters.period}
                         onValueChange={(val) =>
                             onDraftChange({ period: val as AIExecutiveReportFilters["period"] })
