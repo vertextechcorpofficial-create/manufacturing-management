@@ -7,10 +7,13 @@ import { motion } from "framer-motion";
 import {
     AlertCircle,
     Archive,
+    CalendarClock,
     ChevronLeft,
     ChevronRight,
     ClipboardList,
     Copy,
+    Eye,
+    FileSpreadsheet,
     Loader2,
     Pencil,
     Plus,
@@ -22,16 +25,23 @@ import { toast } from "sonner";
 import { formatInZone } from "@/lib/datetime";
 import { evaluateCompliance } from "../shared/compliance";
 import {
+    getCoverageBarClass,
+    getCoverageTextClass,
+    isFutureEffectiveDate,
+} from "../shared/template-helpers";
+import {
     ProductTypeOption,
     QAInspectionTypeOption,
     QAStandardOption,
     QATemplateAggregate,
+    TemplateCoverageFilter,
     TemplateSortOption,
     TemplateStatusFilter,
 } from "../shared/types";
 import { ComboboxOption, SearchableCombobox } from "../shared/ui/searchable-combobox";
 import { ArchiveTemplateDialog } from "./components/ArchiveTemplateDialog";
 import { duplicateQATemplate, fetchQATemplateList, toggleQATemplateActive } from "./services/qa-template-list-api";
+import { buildQATemplateRegisterExcel } from "./utils/register-export";
 
 const PAGE_SIZE = 10;
 const CREATION_ROUTE = "/mm/shop-floor-and-quality/qa-template/qa-template-creation";
@@ -40,6 +50,12 @@ const STATUS_OPTIONS: ComboboxOption[] = [
     { value: "active", label: "Active Templates" },
     { value: "archived", label: "Archived Templates" },
     { value: "all", label: "All Statuses" },
+];
+
+const COVERAGE_OPTIONS: ComboboxOption[] = [
+    { value: "all", label: "All Coverage" },
+    { value: "compliant", label: "100% Compliant" },
+    { value: "attention", label: "Needs Attention (< 100%)" },
 ];
 
 const SORT_OPTIONS: ComboboxOption[] = [
@@ -78,7 +94,7 @@ function computeTemplateCoverage(
             effective_date: tpl.effective_date,
             retention_period: tpl.retention_period,
             control_plan_ref: tpl.control_plan_ref,
-            standards: tpl.standards,
+            standards: tpl.standards.length > 0 ? tpl.standards : ["9001"],
             record_fields: tpl.record_fields,
             parameters: params,
         },
@@ -102,11 +118,14 @@ export default function QATemplateListModule() {
     const [typeFilter, setTypeFilter] = useState<string>("");
     const [statusFilter, setStatusFilter] = useState<TemplateStatusFilter>("active");
     const [productTypeFilter, setProductTypeFilter] = useState<string>("");
+    const [standardFilter, setStandardFilter] = useState<string>("");
+    const [coverageFilter, setCoverageFilter] = useState<TemplateCoverageFilter>("all");
     const [sortBy, setSortBy] = useState<TemplateSortOption>("updated");
     const [searchQuery, setSearchQuery] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
 
     const [duplicatingId, setDuplicatingId] = useState<number | null>(null);
+    const [exportingRegister, setExportingRegister] = useState(false);
     const [dialogTarget, setDialogTarget] = useState<QATemplateAggregate | null>(null);
     const [dialogMode, setDialogMode] = useState<"archive" | "restore">("archive");
     const [togglingStatus, setTogglingStatus] = useState(false);
@@ -169,6 +188,11 @@ export default function QATemplateListModule() {
         });
     }, [templates, statusFilter]);
 
+    const unscopedActiveCount = useMemo(
+        () => templates.filter((t) => t.is_active && t.product_type_id === null).length,
+        [templates]
+    );
+
     const productTypeOptions = useMemo<ComboboxOption[]>(() => {
         return [
             { value: "", label: "All Product Types" },
@@ -180,6 +204,17 @@ export default function QATemplateListModule() {
         ];
     }, [productTypes]);
 
+    const standardOptions = useMemo<ComboboxOption[]>(() => {
+        return [
+            { value: "", label: "All Standards" },
+            ...standards.map((s) => ({
+                value: s.standard_code,
+                label: s.standard_name,
+                description: s.description || undefined,
+            })),
+        ];
+    }, [standards]);
+
     const enrichedRows = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
 
@@ -188,13 +223,19 @@ export default function QATemplateListModule() {
                 tpl,
                 coverage: computeTemplateCoverage(tpl, standardNameMap),
             }))
-            .filter(({ tpl }) => {
+            .filter(({ tpl, coverage }) => {
                 if (typeFilter && tpl.inspection_type !== typeFilter) return false;
                 if (productTypeFilter === "__unscoped__") {
                     if (tpl.product_type_id !== null) return false;
                 } else if (productTypeFilter) {
                     if (String(tpl.product_type_id ?? "") !== productTypeFilter) return false;
                 }
+                if (standardFilter) {
+                    const effectiveStds = tpl.standards.length > 0 ? tpl.standards : ["9001"];
+                    if (!effectiveStds.includes(standardFilter)) return false;
+                }
+                if (coverageFilter === "compliant" && coverage < 100) return false;
+                if (coverageFilter === "attention" && coverage >= 100) return false;
                 if (!q) return true;
                 const haystack = [
                     tpl.document_no || "",
@@ -225,7 +266,16 @@ export default function QATemplateListModule() {
         });
 
         return filtered;
-    }, [statusScopedTemplates, standardNameMap, typeFilter, productTypeFilter, searchQuery, sortBy]);
+    }, [
+        statusScopedTemplates,
+        standardNameMap,
+        typeFilter,
+        productTypeFilter,
+        standardFilter,
+        coverageFilter,
+        searchQuery,
+        sortBy,
+    ]);
 
     const totalPages = Math.max(1, Math.ceil(enrichedRows.length / PAGE_SIZE));
     const safePage = Math.min(currentPage, totalPages);
@@ -234,15 +284,80 @@ export default function QATemplateListModule() {
         return enrichedRows.slice(start, start + PAGE_SIZE);
     }, [enrichedRows, safePage]);
 
-    const hasActiveFilters = Boolean(typeFilter || productTypeFilter || searchQuery.trim() || statusFilter !== "active");
+    const hasActiveFilters = Boolean(
+        typeFilter ||
+            productTypeFilter ||
+            standardFilter ||
+            coverageFilter !== "all" ||
+            searchQuery.trim() ||
+            statusFilter !== "active"
+    );
 
     const clearFilters = () => {
         setTypeFilter("");
         setStatusFilter("active");
         setProductTypeFilter("");
+        setStandardFilter("");
+        setCoverageFilter("all");
         setSearchQuery("");
         setSortBy("updated");
         setCurrentPage(1);
+    };
+
+    const handleExportRegister = async () => {
+        if (enrichedRows.length === 0) {
+            toast.error("No templates to export under the current filters.");
+            return;
+        }
+        setExportingRegister(true);
+        try {
+            const filterParts: string[] = [
+                STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label || statusFilter,
+            ];
+            if (typeFilter) {
+                filterParts.push(typeLabelMap[typeFilter]?.short_label || typeFilter.toUpperCase());
+            }
+            if (productTypeFilter) {
+                filterParts.push(
+                    productTypeOptions.find((o) => o.value === productTypeFilter)?.label || productTypeFilter
+                );
+            }
+            if (standardFilter) {
+                filterParts.push(standardNameMap[standardFilter] || standardFilter);
+            }
+            if (coverageFilter !== "all") {
+                filterParts.push(COVERAGE_OPTIONS.find((o) => o.value === coverageFilter)?.label || coverageFilter);
+            }
+            if (searchQuery.trim()) {
+                filterParts.push(`Search "${searchQuery.trim()}"`);
+            }
+
+            const buffer = await buildQATemplateRegisterExcel({
+                rows: enrichedRows,
+                typeLabelMap,
+                standardNameMap,
+                timeZone,
+                filterSummary: filterParts.join(" · "),
+            });
+            const blob = new Blob([buffer], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            });
+            const dateTag = new Date().toISOString().slice(0, 10);
+            const filename = `QA_Template_Register_${dateTag}.xlsx`;
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast.success(`Exported ${filename}`);
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export QA template register.");
+        } finally {
+            setExportingRegister(false);
+        }
     };
 
     const handleDuplicate = async (tpl: QATemplateAggregate) => {
@@ -250,7 +365,22 @@ export default function QATemplateListModule() {
         try {
             const duplicated = await duplicateQATemplate(tpl.template_id);
             setTemplates((prev) => [duplicated, ...prev]);
-            toast.success(`Duplicated as ${duplicated.document_no || "new template"} Rev ${duplicated.revision}.`);
+            const switchedFromArchived = statusFilter === "archived";
+            if (switchedFromArchived) {
+                setStatusFilter("active");
+                setCurrentPage(1);
+            }
+            toast.success(
+                `Duplicated as ${duplicated.document_no || "new template"} Rev ${duplicated.revision}.${
+                    switchedFromArchived ? " Switched to Active Templates." : ""
+                }`,
+                {
+                    action: {
+                        label: "Open",
+                        onClick: () => router.push(`${CREATION_ROUTE}?templateId=${duplicated.template_id}&mode=edit`),
+                    },
+                }
+            );
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to duplicate template.");
         } finally {
@@ -303,13 +433,28 @@ export default function QATemplateListModule() {
                         with revision tracking and ISO 9001 / IATF 16949 / ISO 22000 compliance coverage.
                     </p>
                 </div>
-                <Link
-                    href={CREATION_ROUTE}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 transition"
-                >
-                    <Plus className="h-4 w-4" />
-                    New Template
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        disabled={loading || exportingRegister || enrichedRows.length === 0}
+                        onClick={handleExportRegister}
+                        className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                    >
+                        {exportingRegister ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                        )}
+                        {exportingRegister ? "Exporting..." : "Export Register (.xlsx)"}
+                    </button>
+                    <Link
+                        href={CREATION_ROUTE}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 transition"
+                    >
+                        <Plus className="h-4 w-4" />
+                        New Template
+                    </Link>
+                </div>
             </div>
 
             {loadError && (
@@ -362,6 +507,35 @@ export default function QATemplateListModule() {
                 })}
             </div>
 
+            {/* Legacy Unscoped Cleanup Banner */}
+            {!loading &&
+                statusFilter !== "archived" &&
+                unscopedActiveCount > 0 &&
+                productTypeFilter !== "__unscoped__" && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <ShieldAlert className="h-4 w-4 shrink-0" />
+                            <span>
+                                <strong>
+                                    {unscopedActiveCount} active template{unscopedActiveCount === 1 ? "" : "s"}
+                                </strong>{" "}
+                                {unscopedActiveCount === 1 ? "has" : "have"} no Product Type assigned and will not auto-match
+                                Purchase Order or Job Order inspections until updated.
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setProductTypeFilter("__unscoped__");
+                                setCurrentPage(1);
+                            }}
+                            className="shrink-0 rounded-lg border border-amber-500/40 bg-background px-3 py-1 text-xs font-semibold text-foreground hover:bg-muted transition cursor-pointer"
+                        >
+                            Filter Unscoped ({unscopedActiveCount})
+                        </button>
+                    </div>
+                )}
+
             {/* Filter Bar + Register Table */}
             <div className="rounded-xl border bg-card shadow-2xs overflow-hidden">
                 <div className="p-3.5 border-b flex flex-wrap items-center justify-between gap-2.5">
@@ -394,7 +568,7 @@ export default function QATemplateListModule() {
                             />
                         </div>
 
-                        <div className="w-52">
+                        <div className="w-48">
                             <SearchableCombobox
                                 value={productTypeFilter}
                                 options={productTypeOptions}
@@ -410,6 +584,34 @@ export default function QATemplateListModule() {
 
                         <div className="w-44">
                             <SearchableCombobox
+                                value={standardFilter}
+                                options={standardOptions}
+                                placeholder="All Standards"
+                                searchPlaceholder="Filter standard..."
+                                contentClassName="w-56"
+                                onChange={(val) => {
+                                    setStandardFilter(val);
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
+
+                        <div className="w-48">
+                            <SearchableCombobox
+                                value={coverageFilter}
+                                options={COVERAGE_OPTIONS}
+                                placeholder="All Coverage"
+                                searchPlaceholder="Filter coverage..."
+                                contentClassName="w-52"
+                                onChange={(val) => {
+                                    setCoverageFilter((val as TemplateCoverageFilter) || "all");
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
+
+                        <div className="w-40">
+                            <SearchableCombobox
                                 value={sortBy}
                                 options={SORT_OPTIONS}
                                 placeholder="Sort by"
@@ -419,7 +621,7 @@ export default function QATemplateListModule() {
                             />
                         </div>
 
-                        {hasActiveFilters && (
+                        {hasActiveFilters && enrichedRows.length > 0 && (
                             <button
                                 type="button"
                                 onClick={clearFilters}
@@ -456,7 +658,7 @@ export default function QATemplateListModule() {
                             <p className="text-xs text-muted-foreground max-w-md">
                                 {templates.length === 0
                                     ? "Create your first controlled inspection template to start building standardized Receiving and Production checklists."
-                                    : "Try adjusting your search query, status filter, inspection type, or product type."}
+                                    : "Try adjusting your search query, status, inspection type, product type, quality standard, or coverage filter."}
                             </p>
                             {templates.length === 0 ? (
                                 <Link
@@ -494,7 +696,7 @@ export default function QATemplateListModule() {
                                         const typeMeta = typeLabelMap[tpl.inspection_type];
                                         const isReceiving = tpl.inspection_category === "receiving";
                                         const isUnscoped = tpl.product_type_id === null;
-                                        const isLowCoverage = coverage < 100;
+                                        const isScheduled = tpl.is_active && isFutureEffectiveDate(tpl.effective_date, timeZone);
                                         const updatedDisplay = formatInZone(tpl.updated_at || tpl.created_at, timeZone);
                                         const isDuping = duplicatingId === tpl.template_id;
 
@@ -520,6 +722,15 @@ export default function QATemplateListModule() {
                                                             >
                                                                 <ShieldAlert className="h-3 w-3" />
                                                                 Unscoped
+                                                            </span>
+                                                        )}
+                                                        {isScheduled && (
+                                                            <span
+                                                                title={`Scheduled to take effect on ${tpl.effective_date}; will not auto-match live inspections until that date.`}
+                                                                className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums"
+                                                            >
+                                                                <CalendarClock className="h-3 w-3" />
+                                                                Scheduled {tpl.effective_date}
                                                             </span>
                                                         )}
                                                     </div>
@@ -554,15 +765,13 @@ export default function QATemplateListModule() {
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap">
                                                     <div
-                                                        className={`flex items-center gap-2 tabular-nums font-semibold ${
-                                                            isLowCoverage ? "text-destructive" : "text-foreground"
-                                                        }`}
+                                                        className={`flex items-center gap-2 tabular-nums font-semibold ${getCoverageTextClass(
+                                                            coverage
+                                                        )}`}
                                                     >
                                                         <div className="h-1.5 w-14 overflow-hidden rounded-full border bg-muted">
                                                             <div
-                                                                className={`h-full transition-all ${
-                                                                    isLowCoverage ? "bg-destructive" : "bg-foreground"
-                                                                }`}
+                                                                className={`h-full transition-all ${getCoverageBarClass(coverage)}`}
                                                                 style={{ width: `${coverage}%` }}
                                                             />
                                                         </div>
@@ -588,41 +797,64 @@ export default function QATemplateListModule() {
                                                         className="inline-flex items-center justify-end gap-1.5"
                                                         onClick={(e) => e.stopPropagation()}
                                                     >
-                                                        <Link
-                                                            href={`${CREATION_ROUTE}?templateId=${tpl.template_id}`}
-                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition"
-                                                        >
-                                                            <Pencil className="h-3 w-3" /> Edit
-                                                        </Link>
-                                                        <button
-                                                            type="button"
-                                                            disabled={isDuping}
-                                                            onClick={() => handleDuplicate(tpl)}
-                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
-                                                        >
-                                                            {isDuping ? (
-                                                                <Loader2 className="h-3 w-3 animate-spin" />
-                                                            ) : (
-                                                                <Copy className="h-3 w-3" />
-                                                            )}
-                                                            Duplicate
-                                                        </button>
                                                         {tpl.is_active ? (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openArchiveDialog(tpl, "archive")}
-                                                                className="inline-flex items-center gap-1 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 transition cursor-pointer"
-                                                            >
-                                                                <Archive className="h-3 w-3" /> Archive
-                                                            </button>
+                                                            <>
+                                                                <Link
+                                                                    href={`${CREATION_ROUTE}?templateId=${tpl.template_id}&mode=edit`}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition"
+                                                                >
+                                                                    <Pencil className="h-3 w-3" /> Edit
+                                                                </Link>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isDuping}
+                                                                    onClick={() => handleDuplicate(tpl)}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    {isDuping ? (
+                                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                                    ) : (
+                                                                        <Copy className="h-3 w-3" />
+                                                                    )}
+                                                                    Duplicate
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openArchiveDialog(tpl, "archive")}
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 transition cursor-pointer"
+                                                                >
+                                                                    <Archive className="h-3 w-3" /> Archive
+                                                                </button>
+                                                            </>
                                                         ) : (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openArchiveDialog(tpl, "restore")}
-                                                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-background px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition cursor-pointer"
-                                                            >
-                                                                <RotateCcw className="h-3 w-3" /> Restore
-                                                            </button>
+                                                            <>
+                                                                <Link
+                                                                    href={`${CREATION_ROUTE}?templateId=${tpl.template_id}`}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition"
+                                                                >
+                                                                    <Eye className="h-3 w-3" /> View
+                                                                </Link>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openArchiveDialog(tpl, "restore")}
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition cursor-pointer"
+                                                                >
+                                                                    <RotateCcw className="h-3 w-3" /> Restore
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isDuping}
+                                                                    onClick={() => handleDuplicate(tpl)}
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    {isDuping ? (
+                                                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                                                    ) : (
+                                                                        <Copy className="h-3 w-3" />
+                                                                    )}
+                                                                    Duplicate
+                                                                </button>
+                                                            </>
                                                         )}
                                                     </div>
                                                 </td>

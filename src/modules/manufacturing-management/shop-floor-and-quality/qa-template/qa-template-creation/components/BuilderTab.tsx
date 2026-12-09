@@ -1,16 +1,22 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
     AlertCircle,
+    AlertTriangle,
     ArrowDown,
     ArrowUp,
     Check,
+    ChevronDown,
+    ChevronRight,
+    Copy,
     Layers,
     Plus,
+    Search,
+    ShieldAlert,
     ShieldCheck,
- 
     Trash2,
 } from "lucide-react";
 import { ClauseEvaluation, ComplianceReport } from "../../shared/compliance";
@@ -28,6 +34,7 @@ import {
     DefectClass,
     ProductOption,
     ProductTypeOption,
+    QAActiveScopeSummary,
     QAInspectionTypeOption,
     QAParameterDraft,
     QARecordFields,
@@ -41,6 +48,8 @@ import {
 import { ComboboxOption, SearchableCombobox } from "../../shared/ui/searchable-combobox";
 import { REACTION_PLAN_PRESETS } from "../utils/starter-checklists";
 
+const CREATION_ROUTE = "/mm/shop-floor-and-quality/qa-template/qa-template-creation";
+
 interface BuilderTabProps {
     form: QATemplateFormState;
     readOnly: boolean;
@@ -49,6 +58,7 @@ interface BuilderTabProps {
     productTypes: ProductTypeOption[];
     products: ProductOption[];
     units: UnitOption[];
+    conflictingTemplates: QAActiveScopeSummary[];
     compliance: ComplianceReport;
     previewLotSize: number;
     onPreviewLotSizeChange: (lot: number) => void;
@@ -64,6 +74,7 @@ interface BuilderTabProps {
     onMoveSection: (sectionIndex: number, direction: -1 | 1) => void;
     onRemoveSection: (sectionClientId: string) => void;
     onAddParameter: (sectionClientId: string) => void;
+    onDuplicateParameter: (sectionClientId: string, paramIndex: number) => void;
     onUpdateParameter: <K extends keyof QAParameterDraft>(
         sectionClientId: string,
         paramClientId: string,
@@ -136,6 +147,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
     productTypes,
     products,
     units,
+    conflictingTemplates,
     compliance,
     previewLotSize,
     onPreviewLotSizeChange,
@@ -151,6 +163,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
     onMoveSection,
     onRemoveSection,
     onAddParameter,
+    onDuplicateParameter,
     onUpdateParameter,
     onMoveParameter,
     onRemoveParameter,
@@ -159,6 +172,104 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
 }) => {
     const [fixedPiecesInput, setFixedPiecesInput] = useState<string | null>(null);
     const [lotPreviewInput, setLotPreviewInput] = useState<string | null>(null);
+    const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+    const [checkSearch, setCheckSearch] = useState("");
+    const [criticalOnly, setCriticalOnly] = useState(false);
+
+    const checkSummary = useMemo(() => {
+        let totalChecks = 0;
+        let criticalCount = 0;
+        let ccpCount = 0;
+        for (const sec of form.sections) {
+            for (const p of sec.parameters) {
+                totalChecks++;
+                if (p.defect_class === "Critical") criticalCount++;
+                if (p.control_tag === "CCP" || p.control_tag === "OPRP") ccpCount++;
+            }
+        }
+        return {
+            totalSections: form.sections.length,
+            totalChecks,
+            criticalCount,
+            ccpCount,
+        };
+    }, [form.sections]);
+
+    const isCheckFilterActive = Boolean(checkSearch.trim() || criticalOnly);
+
+    const paramNeedsAttention = (paramClientId: string): boolean => {
+        const prefix = `param:${paramClientId}:`;
+        if (highlightedKeys.has(`param-row:${paramClientId}`)) return true;
+        for (const k of invalidKeys) {
+            if (k.startsWith(prefix)) return true;
+        }
+        for (const k of highlightedKeys) {
+            if (k.startsWith(prefix)) return true;
+        }
+        return false;
+    };
+
+    const paramMatchesFilter = (sectionTitle: string, param: QAParameterDraft): boolean => {
+        if (!isCheckFilterActive) return true;
+        if (paramNeedsAttention(param.client_id)) return true;
+        if (criticalOnly && param.defect_class !== "Critical" && param.control_tag !== "CCP" && param.control_tag !== "OPRP") {
+            return false;
+        }
+        const q = checkSearch.trim().toLowerCase();
+        if (!q) return true;
+        const haystack = [
+            sectionTitle,
+            param.test_name,
+            param.specification,
+            param.measurement_method,
+            param.defect_class,
+            param.check_kind,
+            param.special_characteristic,
+            param.control_tag,
+            param.reaction_plan,
+        ]
+            .join(" ")
+            .toLowerCase();
+        return haystack.includes(q);
+    };
+
+    const toggleSectionCollapse = (sectionClientId: string) => {
+        setCollapsedSections((prev) => {
+            const next = new Set(prev);
+            if (next.has(sectionClientId)) next.delete(sectionClientId);
+            else next.add(sectionClientId);
+            return next;
+        });
+    };
+
+    const sectionNeedsAttention = (section: QATemplateFormState["sections"][number]): boolean => {
+        if (invalidKeys.has(`sec:${section.client_id}`) || highlightedKeys.has(`sec:${section.client_id}`)) {
+            return true;
+        }
+        for (const p of section.parameters) {
+            const prefix = `param:${p.client_id}:`;
+            const rowKey = `param-row:${p.client_id}`;
+            if (highlightedKeys.has(rowKey)) return true;
+            for (const k of invalidKeys) {
+                if (k.startsWith(prefix)) return true;
+            }
+            for (const k of highlightedKeys) {
+                if (k.startsWith(prefix)) return true;
+            }
+        }
+        return false;
+    };
+
+    const allCollapsed =
+        form.sections.length > 0 && form.sections.every((s) => collapsedSections.has(s.client_id));
+
+    const handleToggleAllSections = () => {
+        if (allCollapsed) {
+            setCollapsedSections(new Set());
+        } else {
+            setCollapsedSections(new Set(form.sections.map((s) => s.client_id)));
+        }
+    };
 
     const has16949 = form.standards.includes("16949");
     const showScColumn = form.record_fields.rec_special_char && has16949;
@@ -244,7 +355,15 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
         ...ISO_AQL_VALUES.map((v) => ({ value: v, label: `${v} %` })),
     ];
 
-    let globalLineNo = 0;
+    const sectionStartOffsets = useMemo(() => {
+        const offsets: number[] = [];
+        let count = 0;
+        for (const sec of form.sections) {
+            offsets.push(count);
+            count += sec.parameters.length;
+        }
+        return offsets;
+    }, [form.sections]);
 
     return (
         <motion.div
@@ -342,7 +461,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                         disabled={readOnly}
                                         aria-pressed={selected}
                                         onClick={() => onSelectInspectionType(t)}
-                                        className={`w-full rounded-lg border px-3 py-2 text-left text-xs font-medium transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                                        className={`w-full rounded-lg border px-3 py-2 text-left text-xs font-medium transition cursor-pointer disabled:opacity-85 disabled:cursor-not-allowed ${
                                             selected
                                                 ? "border-primary bg-primary text-primary-foreground font-semibold"
                                                 : "bg-background hover:bg-muted/50"
@@ -379,7 +498,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                         disabled={readOnly}
                                         aria-pressed={selected}
                                         onClick={() => onSelectInspectionType(t)}
-                                        className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                                        className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition cursor-pointer disabled:opacity-85 disabled:cursor-not-allowed ${
                                             selected
                                                 ? "border-primary bg-primary text-primary-foreground font-semibold"
                                                 : "bg-background hover:bg-muted/50"
@@ -417,7 +536,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             placeholder="e.g. Incoming Raw Material Inspection — Packaging Film"
                             className={fieldClass(
                                 "header:template_name",
-                                "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                                "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                             )}
                         />
                     </div>
@@ -462,7 +581,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             onChange={(e) => onUpdateHeader("effective_date", e.target.value)}
                             className={fieldClass(
                                 "header:effective_date",
-                                "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                                "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                             )}
                         />
                     </div>
@@ -511,7 +630,16 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             searchPlaceholder="Search product name or SKU..."
                             disabled={readOnly}
                             contentClassName="w-80"
-                            onChange={(val) => onUpdateHeader("product_id", val ? Number(val) : null)}
+                            onChange={(val) => {
+                                const nextProdId = val ? Number(val) : null;
+                                onUpdateHeader("product_id", nextProdId);
+                                if (nextProdId) {
+                                    const chosen = products.find((p) => p.product_id === nextProdId);
+                                    if (chosen?.product_type && chosen.product_type !== form.product_type_id) {
+                                        onUpdateHeader("product_type_id", chosen.product_type);
+                                    }
+                                }
+                            }}
                         />
                     </div>
 
@@ -526,7 +654,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             value={form.drawing_ref}
                             onChange={(e) => onUpdateHeader("drawing_ref", e.target.value)}
                             placeholder="e.g. DWG-4410-220 Rev C"
-                            className="w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                            className="w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                         />
                     </div>
 
@@ -543,7 +671,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             placeholder="e.g. 5 years after lot release"
                             className={fieldClass(
                                 "header:retention_period",
-                                "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                                "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                             )}
                         />
                     </div>
@@ -562,7 +690,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                 placeholder="e.g. CP-2026-014 Rev B"
                                 className={fieldClass(
                                     "header:control_plan_ref",
-                                    "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                                    "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                                 )}
                             />
                         </div>
@@ -579,7 +707,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             value={form.description}
                             onChange={(e) => onUpdateHeader("description", e.target.value)}
                             placeholder="Summarize what this checklist verifies..."
-                            className="w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                            className="w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                         />
                     </div>
 
@@ -602,6 +730,36 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                         </div>
                     )}
                 </div>
+
+                {conflictingTemplates.length > 0 && (
+                    <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                        <div className="space-y-1 min-w-0">
+                            <p className="font-semibold">
+                                Duplicate scope notice: {conflictingTemplates.length} other active template
+                                {conflictingTemplates.length === 1 ? "" : "s"} already cover
+                                {conflictingTemplates.length === 1 ? "s" : ""} this exact Inspection Type and Product Scope.
+                            </p>
+                            <p className="text-[11px] opacity-90">
+                                You can still save this template (operators will choose among matching templates), or review existing active template
+                                {conflictingTemplates.length === 1 ? "" : "s"}:{" "}
+                                {conflictingTemplates.map((t, idx) => (
+                                    <React.Fragment key={t.template_id}>
+                                        {idx > 0 && ", "}
+                                        <Link
+                                            href={`${CREATION_ROUTE}?templateId=${t.template_id}`}
+                                            target="_blank"
+                                            className="font-semibold underline hover:opacity-80"
+                                        >
+                                            {t.document_no || `Template #${t.template_id}`} ({t.template_name || "Untitled"}, Rev {t.revision})
+                                        </Link>
+                                    </React.Fragment>
+                                ))}
+                                .
+                            </p>
+                        </div>
+                    </div>
+                )}
             </section>
 
             {/* 4. Record Fields */}
@@ -656,16 +814,103 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             Defect class determines each line&apos;s sampling plan. Characteristic and specification are required (<span className="text-destructive font-bold">*</span>).
                         </p>
                     </div>
-                    {!readOnly && (
-                        <button
-                            type="button"
-                            onClick={onAddSection}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted transition cursor-pointer"
-                        >
-                            <Plus className="h-3.5 w-3.5" /> Add Section
-                        </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {form.sections.length > 1 && (
+                            <button
+                                type="button"
+                                onClick={handleToggleAllSections}
+                                className="inline-flex items-center gap-1 rounded-lg border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+                            >
+                                {allCollapsed ? (
+                                    <>
+                                        <ChevronDown className="h-3.5 w-3.5" /> Expand All
+                                    </>
+                                ) : (
+                                    <>
+                                        <ChevronRight className="h-3.5 w-3.5" /> Collapse All
+                                    </>
+                                )}
+                            </button>
+                        )}
+                        {!readOnly && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (isCheckFilterActive) {
+                                        setCheckSearch("");
+                                        setCriticalOnly(false);
+                                    }
+                                    onAddSection();
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted transition cursor-pointer"
+                            >
+                                <Plus className="h-3.5 w-3.5" /> Add Section
+                            </button>
+                        )}
+                    </div>
                 </div>
+
+                {/* Characteristics Summary Strip & Quick Filter */}
+                {checkSummary.totalChecks > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                            <span className="rounded-md border bg-background px-2 py-0.5 font-semibold text-foreground">
+                                {checkSummary.totalSections} section{checkSummary.totalSections === 1 ? "" : "s"}
+                            </span>
+                            <span className="rounded-md border bg-background px-2 py-0.5 font-semibold text-foreground">
+                                {checkSummary.totalChecks} check{checkSummary.totalChecks === 1 ? "" : "s"}
+                            </span>
+                            {checkSummary.criticalCount > 0 && (
+                                <span className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-semibold text-red-700 dark:text-red-300">
+                                    {checkSummary.criticalCount} Critical
+                                </span>
+                            )}
+                            {checkSummary.ccpCount > 0 && (
+                                <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                                    {checkSummary.ccpCount} CCP / OPRP
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative w-52">
+                                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="search"
+                                    value={checkSearch}
+                                    onChange={(e) => setCheckSearch(e.target.value)}
+                                    placeholder="Filter characteristics..."
+                                    className="w-full h-7 rounded-md border bg-background pl-8 pr-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                                />
+                            </div>
+                            <button
+                                type="button"
+                                aria-pressed={criticalOnly}
+                                onClick={() => setCriticalOnly((prev) => !prev)}
+                                className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition cursor-pointer ${
+                                    criticalOnly
+                                        ? "border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300"
+                                        : "bg-background text-muted-foreground hover:text-foreground hover:bg-muted"
+                                }`}
+                            >
+                                <ShieldAlert className="h-3 w-3" />
+                                Critical / CCP only
+                            </button>
+                            {isCheckFilterActive && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setCheckSearch("");
+                                        setCriticalOnly(false);
+                                    }}
+                                    className="h-7 rounded-md border bg-background px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+                                >
+                                    Clear
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {form.sections.length === 0 ? (
                     <motion.div
@@ -679,13 +924,55 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             Click &ldquo;Add Section&rdquo; above or use &ldquo;Load Starter Checklist&rdquo; to populate standard checks for this inspection type.
                         </p>
                     </motion.div>
-                ) : (
+                ) : (() => {
+                    const visibleSectionEntries = form.sections
+                        .map((section, sIdx) => ({
+                            section,
+                            sIdx,
+                            matchedParams: section.parameters
+                                .map((param, pIdx) => ({ param, pIdx }))
+                                .filter(({ param }) => paramMatchesFilter(section.section_title, param)),
+                        }))
+                        .filter(
+                            ({ section, matchedParams }) =>
+                                !isCheckFilterActive || matchedParams.length > 0 || sectionNeedsAttention(section)
+                        );
+
+                    if (isCheckFilterActive && visibleSectionEntries.length === 0) {
+                        return (
+                            <motion.div
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                className="rounded-xl border border-dashed bg-muted/15 py-8 px-4 text-center space-y-2"
+                            >
+                                <p className="text-xs font-medium text-foreground">
+                                    No characteristics match your current filter.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setCheckSearch("");
+                                        setCriticalOnly(false);
+                                    }}
+                                    className="rounded-md border bg-background px-3 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                                >
+                                    Clear check filter
+                                </button>
+                            </motion.div>
+                        );
+                    }
+
+                    return (
                     <div className="space-y-3.5">
                         <AnimatePresence initial={false}>
-                            {form.sections.map((section, sIdx) => (
+                            {visibleSectionEntries.map(({ section, sIdx, matchedParams }) => {
+                                const forceOpen = sectionNeedsAttention(section) || isCheckFilterActive;
+                                const isCollapsed = !forceOpen && collapsedSections.has(section.client_id);
+                                const sectionStartLine = sectionStartOffsets[sIdx] ?? 0;
+
+                                return (
                                 <motion.div
                                     key={section.client_id}
-                                    layout
                                     initial={{ opacity: 0, y: -8 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -8 }}
@@ -693,19 +980,51 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                     className="rounded-xl border bg-muted/20 overflow-hidden"
                                 >
                                     {/* Section Header */}
-                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3.5 py-2.5">
-                                        <input
-                                            id={`qa-sec-${section.client_id}`}
-                                            type="text"
-                                            disabled={readOnly}
-                                            value={section.section_title}
-                                            onChange={(e) => onRenameSection(section.client_id, e.target.value)}
-                                            placeholder="Section title (e.g. Dimensional, Visual, Packaging)"
-                                            className={fieldClass(
-                                                `sec:${section.client_id}`,
-                                                "flex-1 min-w-[200px] h-8 rounded-md border bg-background px-2.5 text-xs font-bold focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-70"
-                                            )}
-                                        />
+                                    <div
+                                        className={`flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-3.5 py-2.5 ${
+                                            isCollapsed ? "" : "border-b"
+                                        }`}
+                                    >
+                                        <div className="flex flex-1 min-w-[200px] items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleSectionCollapse(section.client_id)}
+                                                title={isCollapsed ? "Expand section" : "Collapse section"}
+                                                aria-expanded={!isCollapsed}
+                                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground hover:text-foreground hover:bg-muted transition cursor-pointer"
+                                            >
+                                                {isCollapsed ? (
+                                                    <ChevronRight className="h-3.5 w-3.5" />
+                                                ) : (
+                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                )}
+                                            </button>
+                                            <input
+                                                id={`qa-sec-${section.client_id}`}
+                                                type="text"
+                                                disabled={readOnly}
+                                                value={section.section_title}
+                                                onChange={(e) => onRenameSection(section.client_id, e.target.value)}
+                                                placeholder="Section title (e.g. Dimensional, Visual, Packaging)"
+                                                className={fieldClass(
+                                                    `sec:${section.client_id}`,
+                                                    "flex-1 min-w-[160px] h-8 rounded-md border bg-background px-2.5 text-xs font-bold focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-85 disabled:bg-muted/35"
+                                                )}
+                                            />
+                                            <span
+                                                className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                                    section.parameters.length === 0
+                                                        ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                                        : "bg-background text-muted-foreground"
+                                                }`}
+                                            >
+                                                {section.parameters.length === 0
+                                                    ? "Empty"
+                                                    : isCheckFilterActive && matchedParams.length !== section.parameters.length
+                                                      ? `${matchedParams.length} of ${section.parameters.length} shown`
+                                                      : `${section.parameters.length} check${section.parameters.length === 1 ? "" : "s"}`}
+                                            </span>
+                                        </div>
                                         {!readOnly && (
                                             <div className="flex items-center gap-1">
                                                 <button
@@ -739,17 +1058,25 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                     </div>
 
                                     {/* Parameter Rows */}
+                                    <AnimatePresence initial={false}>
+                                    {!isCollapsed && (
+                                    <motion.div
+                                        key="section-body"
+                                        initial={{ height: 0, opacity: 0 }}
+                                        animate={{ height: "auto", opacity: 1 }}
+                                        exit={{ height: 0, opacity: 0 }}
+                                        transition={{ duration: 0.18, ease: "easeInOut" }}
+                                        className="overflow-hidden"
+                                    >
                                     <div className="divide-y">
                                         <AnimatePresence initial={false}>
-                                            {section.parameters.map((param, pIdx) => {
-                                                globalLineNo++;
-                                                const lineNumber = globalLineNo;
+                                            {matchedParams.map(({ param, pIdx }) => {
+                                                const lineNumber = sectionStartLine + pIdx + 1;
                                                 const rowHighlighted = highlightedKeys.has(`param-row:${param.client_id}`);
 
                                                 return (
                                                     <motion.div
                                                         key={param.client_id}
-                                                        layout
                                                         initial={{ opacity: 0, y: -6 }}
                                                         animate={{ opacity: 1, y: 0 }}
                                                         exit={{ opacity: 0, y: -6 }}
@@ -760,8 +1087,8 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                         }`}
                                                     >
                                                         {/* Row 1: Primary fields */}
-                                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
-                                                            <div className="md:col-span-3 space-y-1">
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2.5 items-end">
+                                                            <div className="xl:col-span-3 space-y-1">
                                                                 <label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
                                                                     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-muted px-1 text-[10px] font-bold tabular-nums">
                                                                         {lineNumber}
@@ -779,12 +1106,12 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                     placeholder="e.g. Moisture content, Seal integrity"
                                                                     className={fieldClass(
                                                                         `param:${param.client_id}:test_name`,
-                                                                        "w-full h-9 rounded-lg border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+                                                                        "w-full h-9 rounded-lg border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-85 disabled:bg-muted/35"
                                                                     )}
                                                                 />
                                                             </div>
 
-                                                            <div className="md:col-span-3 space-y-1">
+                                                            <div className="xl:col-span-3 space-y-1">
                                                                 <label className="text-[11px] font-semibold text-muted-foreground">
                                                                     Specification / Tolerance <span className="text-destructive">*</span>
                                                                 </label>
@@ -799,12 +1126,12 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                     placeholder="e.g. 12.0 +/- 0.5 % or None permitted"
                                                                     className={fieldClass(
                                                                         `param:${param.client_id}:specification`,
-                                                                        "w-full h-9 rounded-lg border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+                                                                        "w-full h-9 rounded-lg border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-85 disabled:bg-muted/35"
                                                                     )}
                                                                 />
                                                             </div>
 
-                                                            <div className="md:col-span-2 space-y-1">
+                                                            <div className="sm:col-span-2 xl:col-span-2 space-y-1">
                                                                 <label className="text-[11px] font-semibold text-muted-foreground">
                                                                     Method / Gauge
                                                                 </label>
@@ -819,12 +1146,12 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                     placeholder="e.g. Caliper, Visual"
                                                                     className={fieldClass(
                                                                         `param:${param.client_id}:measurement_method`,
-                                                                        "w-full h-9 rounded-lg border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+                                                                        "w-full h-9 rounded-lg border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-85 disabled:bg-muted/35"
                                                                     )}
                                                                 />
                                                             </div>
 
-                                                            <div className="md:col-span-2 space-y-1">
+                                                            <div className="xl:col-span-2 space-y-1">
                                                                 <label className="text-[11px] font-semibold text-muted-foreground">
                                                                     Class
                                                                 </label>
@@ -839,7 +1166,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                 />
                                                             </div>
 
-                                                            <div className="md:col-span-2 space-y-1">
+                                                            <div className="xl:col-span-2 space-y-1">
                                                                 <label className="text-[11px] font-semibold text-muted-foreground">
                                                                     Type
                                                                 </label>
@@ -856,11 +1183,11 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                         </div>
 
                                                         {/* Row 2: Optional numeric limits/UOM, SC/CC, CCP/OPRP, Reaction Plan & actions */}
-                                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-12 gap-2.5 items-end">
                                                             {param.check_kind === "Measured" && (
                                                                 <>
-                                                                    <div className="md:col-span-2 space-y-1">
-                                                                        <label className="text-[11px] font-medium text-muted-foreground">
+                                                                    <div className="xl:col-span-3 space-y-1">
+                                                                        <label className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
                                                                             Min / Max (optional)
                                                                         </label>
                                                                         <div className="flex items-center gap-1">
@@ -875,7 +1202,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                                     onUpdateParameter(section.client_id, param.client_id, "min_value", e.target.value)
                                                                                 }
                                                                                 placeholder="Min"
-                                                                                className="w-full h-8 rounded-md border bg-background px-2 text-xs text-center tabular-nums disabled:opacity-60"
+                                                                                className="w-full min-w-[60px] h-8 rounded-md border bg-background px-2 text-xs text-center tabular-nums disabled:opacity-85 disabled:bg-muted/35"
                                                                             />
                                                                             <span className="text-muted-foreground text-xs">-</span>
                                                                             <input
@@ -889,12 +1216,12 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                                     onUpdateParameter(section.client_id, param.client_id, "max_value", e.target.value)
                                                                                 }
                                                                                 placeholder="Max"
-                                                                                className="w-full h-8 rounded-md border bg-background px-2 text-xs text-center tabular-nums disabled:opacity-60"
+                                                                                className="w-full min-w-[60px] h-8 rounded-md border bg-background px-2 text-xs text-center tabular-nums disabled:opacity-85 disabled:bg-muted/35"
                                                                             />
                                                                         </div>
                                                                     </div>
-                                                                    <div className="md:col-span-2 space-y-1">
-                                                                        <label className="text-[11px] font-medium text-muted-foreground">
+                                                                    <div className="xl:col-span-2 space-y-1">
+                                                                        <label className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
                                                                             Unit (UOM)
                                                                         </label>
                                                                         <SearchableCombobox
@@ -919,8 +1246,8 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                             )}
 
                                                             {showScColumn && (
-                                                                <div className="md:col-span-1 space-y-1">
-                                                                    <label className="text-[11px] font-medium text-muted-foreground">
+                                                                <div className="xl:col-span-1 space-y-1">
+                                                                    <label className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
                                                                         SC / CC
                                                                     </label>
                                                                     <SearchableCombobox
@@ -945,8 +1272,8 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                 </div>
                                                             )}
 
-                                                            <div className="md:col-span-1 space-y-1">
-                                                                <label className="text-[11px] font-medium text-muted-foreground">
+                                                            <div className="xl:col-span-1 space-y-1">
+                                                                <label className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
                                                                     Control Tag
                                                                 </label>
                                                                 <SearchableCombobox
@@ -970,11 +1297,11 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                 className={`${
                                                                     param.check_kind === "Measured"
                                                                         ? showScColumn
-                                                                            ? "md:col-span-4"
-                                                                            : "md:col-span-5"
+                                                                            ? "sm:col-span-2 lg:col-span-4 xl:col-span-3"
+                                                                            : "sm:col-span-2 lg:col-span-4 xl:col-span-4"
                                                                         : showScColumn
-                                                                          ? "md:col-span-8"
-                                                                          : "md:col-span-9"
+                                                                          ? "sm:col-span-2 lg:col-span-2 xl:col-span-8"
+                                                                          : "sm:col-span-2 lg:col-span-3 xl:col-span-9"
                                                                 } space-y-1`}
                                                             >
                                                                 <label className="text-[11px] font-medium text-muted-foreground">
@@ -992,27 +1319,35 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                     placeholder="What the inspector must do if out of spec..."
                                                                     className={fieldClass(
                                                                         `param:${param.client_id}:reaction_plan`,
-                                                                        "w-full h-8 rounded-md border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+                                                                        "w-full h-8 rounded-md border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-85 disabled:bg-muted/35"
                                                                     )}
                                                                 />
                                                             </div>
 
                                                             {!readOnly && (
-                                                                <div className="md:col-span-2 flex items-center justify-end gap-1">
+                                                                <div className="sm:col-span-2 lg:col-span-4 xl:col-span-2 flex items-center justify-end gap-1">
                                                                     <button
                                                                         type="button"
-                                                                        disabled={pIdx === 0}
+                                                                        onClick={() => onDuplicateParameter(section.client_id, pIdx)}
+                                                                        title="Duplicate characteristic"
+                                                                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background hover:bg-muted cursor-pointer"
+                                                                    >
+                                                                        <Copy className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={pIdx === 0 || isCheckFilterActive}
                                                                         onClick={() => onMoveParameter(section.client_id, pIdx, -1)}
-                                                                        title="Move line up"
+                                                                        title={isCheckFilterActive ? "Clear characteristic filter to reorder lines" : "Move line up"}
                                                                         className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background hover:bg-muted disabled:opacity-40 cursor-pointer"
                                                                     >
                                                                         <ArrowUp className="h-3.5 w-3.5" />
                                                                     </button>
                                                                     <button
                                                                         type="button"
-                                                                        disabled={pIdx === section.parameters.length - 1}
+                                                                        disabled={pIdx === section.parameters.length - 1 || isCheckFilterActive}
                                                                         onClick={() => onMoveParameter(section.client_id, pIdx, 1)}
-                                                                        title="Move line down"
+                                                                        title={isCheckFilterActive ? "Clear characteristic filter to reorder lines" : "Move line down"}
                                                                         className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background hover:bg-muted disabled:opacity-40 cursor-pointer"
                                                                     >
                                                                         <ArrowDown className="h-3.5 w-3.5" />
@@ -1038,18 +1373,29 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                         <div className="border-t bg-muted/20 px-3.5 py-2">
                                             <button
                                                 type="button"
-                                                onClick={() => onAddParameter(section.client_id)}
+                                                onClick={() => {
+                                                    if (isCheckFilterActive) {
+                                                        setCheckSearch("");
+                                                        setCriticalOnly(false);
+                                                    }
+                                                    onAddParameter(section.client_id);
+                                                }}
                                                 className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer"
                                             >
                                                 <Plus className="h-3.5 w-3.5" /> Add Characteristic
                                             </button>
                                         </div>
                                     )}
+                                    </motion.div>
+                                    )}
+                                    </AnimatePresence>
                                 </motion.div>
-                            ))}
+                                );
+                            })}
                         </AnimatePresence>
                     </div>
-                )}
+                    );
+                })()}
             </section>
 
             {/* 6. Sampling Plan */}
@@ -1099,7 +1445,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                 onUpdateSampling({ fixed_sample_size: safeVal });
                                 setFixedPiecesInput(null);
                             }}
-                            className="w-full h-9 rounded-lg border bg-background px-3 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60"
+                            className="w-full h-9 rounded-lg border bg-background px-3 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                         />
                         <p className="text-[11px] text-muted-foreground">
                             Common choices: 3 to 5 pieces for initial inspection, 5 pieces per hourly or per-shift check.
@@ -1288,7 +1634,11 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                     <div className="flex items-baseline gap-2.5">
                         <span
                             className={`text-4xl font-extrabold tabular-nums leading-none ${
-                                compliance.percent < 100 ? "text-destructive" : "text-foreground"
+                                compliance.percent >= 100
+                                    ? "text-emerald-700 dark:text-emerald-300"
+                                    : compliance.percent >= 80
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-red-600 dark:text-red-400"
                             }`}
                         >
                             {compliance.percent}%
@@ -1307,7 +1657,11 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             <div className="h-2 overflow-hidden rounded-full border bg-muted">
                                 <div
                                     className={`h-full transition-all duration-300 ${
-                                        std.percent < 100 ? "bg-destructive" : "bg-foreground"
+                                        std.percent >= 100
+                                            ? "bg-emerald-600 dark:bg-emerald-400"
+                                            : std.percent >= 80
+                                              ? "bg-amber-500"
+                                              : "bg-red-600 dark:bg-red-500"
                                     }`}
                                     style={{ width: `${std.percent}%` }}
                                 />

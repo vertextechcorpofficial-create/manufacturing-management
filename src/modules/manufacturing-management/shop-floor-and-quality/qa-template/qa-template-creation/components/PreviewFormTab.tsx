@@ -1,19 +1,34 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Download, FileSpreadsheet, Printer } from "lucide-react";
+import { Download, FileSpreadsheet, Loader2, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { QAInspectionTypeOption, QAStandardOption, QATemplateFormState } from "../../shared/types";
-import { buildControlledFormHtml, buildTemplateCsv, PRINT_FORM_CSS } from "../utils/form-export";
+import { ComplianceReport } from "../../shared/compliance";
+import { calculateSamplingPlan, formatCount, isFixedSamplingMode } from "../../shared/iso2859";
+import { QAInspectionTypeOption, QAStandardOption, QATemplateFormState, UnitOption } from "../../shared/types";
+import { buildControlledFormHtml, buildTemplateExcelBuffer, PRINT_FORM_CSS } from "../utils/form-export";
 
 interface PreviewFormTabProps {
     form: QATemplateFormState;
     inspectionType?: QAInspectionTypeOption;
     standardsCatalog: QAStandardOption[];
+    units: UnitOption[];
+    compliance: ComplianceReport;
     productTypeName: string;
     productName: string;
     previewLotSize: number;
+    onPreviewLotSizeChange: (lot: number) => void;
+}
+
+function escTitle(value: string): string {
+    return value.replace(/[&<>"']/g, (ch) => {
+        if (ch === "&") return "&amp;";
+        if (ch === "<") return "&lt;";
+        if (ch === ">") return "&gt;";
+        if (ch === '"') return "&quot;";
+        return "&#39;";
+    });
 }
 
 function buildFileBaseName(form: QATemplateFormState): string {
@@ -38,28 +53,46 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
     form,
     inspectionType,
     standardsCatalog,
+    units,
+    compliance,
     productTypeName,
     productName,
     previewLotSize,
+    onPreviewLotSizeChange,
 }) => {
+    const [exportingExcel, setExportingExcel] = useState(false);
+    const [lotInput, setLotInput] = useState<string | null>(null);
+    const isFixed = isFixedSamplingMode(form.sampling.sampling_mode, form.inspection_type);
+
+    const samplePreview = useMemo(() => {
+        if (isFixed) return null;
+        return {
+            critical: calculateSamplingPlan(form.sampling, "Critical", previewLotSize, form.inspection_type),
+            major: calculateSamplingPlan(form.sampling, "Major", previewLotSize, form.inspection_type),
+            minor: calculateSamplingPlan(form.sampling, "Minor", previewLotSize, form.inspection_type),
+        };
+    }, [isFixed, form.sampling, form.inspection_type, previewLotSize]);
+
     const formHtml = useMemo(
         () =>
             buildControlledFormHtml(form, {
                 inspectionType,
                 standardsCatalog,
+                units,
                 productTypeName,
                 productName,
                 previewLotSize,
             }),
-        [form, inspectionType, standardsCatalog, productTypeName, productName, previewLotSize]
+        [form, inspectionType, standardsCatalog, units, productTypeName, productName, previewLotSize]
     );
 
     const handleExportWord = () => {
         const filename = `${buildFileBaseName(form)}.doc`;
+        const safeTitle = escTitle(form.document_no || form.template_name || "QA Template");
         const wordHtml = [
             "<!DOCTYPE html>",
             '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">',
-            `<head><meta charset="utf-8"><title>${form.document_no || form.template_name || "QA Template"}</title>`,
+            `<head><meta charset="utf-8"><title>${safeTitle}</title>`,
             `<style>@page{size:A4;margin:12mm}body{margin:0;background:#fff}${PRINT_FORM_CSS}</style></head>`,
             `<body>${formHtml}</body></html>`,
         ].join("");
@@ -73,15 +106,28 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
         }
     };
 
-    const handleExportCsv = () => {
-        const filename = `${buildFileBaseName(form)}.csv`;
-        const csv = buildTemplateCsv(form, previewLotSize);
+    const handleExportExcel = async () => {
+        const filename = `${buildFileBaseName(form)}.xlsx`;
+        setExportingExcel(true);
         try {
-            const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+            const buffer = await buildTemplateExcelBuffer(form, {
+                inspectionType,
+                standardsCatalog,
+                units,
+                compliance,
+                productTypeName,
+                productName,
+                previewLotSize,
+            });
+            const blob = new Blob([buffer], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            });
             triggerFileDownload(blob, filename);
             toast.success(`Exported ${filename}`);
-        } catch {
-            toast.error("Failed to export CSV file.");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to export Excel workbook.");
+        } finally {
+            setExportingExcel(false);
         }
     };
 
@@ -91,11 +137,10 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
             toast.error("Pop-up blocked. Allow pop-ups to print the controlled form.");
             return;
         }
+        const safeTitle = escTitle(form.document_no || form.template_name || "QA Template");
         printWin.document.open();
         printWin.document.write(
-            `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${
-                form.document_no || form.template_name || "QA Template"
-            }</title><style>body{margin:20px;background:#fff}${PRINT_FORM_CSS}@media print{body{margin:0}}</style></head><body>${formHtml}</body></html>`
+            `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${safeTitle}</title><style>body{margin:20px;background:#fff}${PRINT_FORM_CSS}@media print{body{margin:0}}</style></head><body>${formHtml}</body></html>`
         );
         printWin.document.close();
         printWin.focus();
@@ -113,10 +158,59 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
         >
             <style>{PRINT_FORM_CSS}</style>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-3.5 shadow-2xs">
-                <p className="text-xs text-muted-foreground">
-                    Live controlled-document layout reflecting your active standards, record blocks, sampling plan, and checklist lines.
-                </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3.5 shadow-2xs">
+                <div className="space-y-1.5 min-w-0">
+                    <p className="text-xs text-muted-foreground">
+                        Live controlled-document layout reflecting your active standards, units, numeric limits, sampling plan, and checklist lines.
+                    </p>
+                    {!isFixed && samplePreview && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <label htmlFor="qa-preview-lot-size" className="font-semibold text-muted-foreground">
+                                Preview Lot Size:
+                            </label>
+                            <input
+                                id="qa-preview-lot-size"
+                                type="number"
+                                min={2}
+                                inputMode="numeric"
+                                value={lotInput !== null ? lotInput : String(previewLotSize)}
+                                onFocus={(e) => {
+                                    setLotInput(previewLotSize === 0 ? "" : String(previewLotSize));
+                                    e.target.select();
+                                }}
+                                onClick={(e) => e.currentTarget.select()}
+                                onChange={(e) => {
+                                    setLotInput(e.target.value);
+                                    const parsed = Math.floor(Number(e.target.value));
+                                    if (e.target.value !== "" && Number.isFinite(parsed) && parsed >= 2) {
+                                        onPreviewLotSizeChange(parsed);
+                                    }
+                                }}
+                                onBlur={() => {
+                                    const parsed = Math.floor(Number(lotInput ?? previewLotSize));
+                                    onPreviewLotSizeChange(Number.isFinite(parsed) && parsed >= 2 ? parsed : 2);
+                                    setLotInput(null);
+                                }}
+                                className="h-7 w-24 rounded-md border bg-background px-2 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/30"
+                            />
+                            <span className="rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
+                                Critical:{" "}
+                                <strong className="text-foreground">
+                                    {samplePreview.critical.isFullLot ? "All" : formatCount(samplePreview.critical.sampleSize)}
+                                </strong>{" "}
+                                · Major:{" "}
+                                <strong className="text-foreground">
+                                    {samplePreview.major.isFullLot ? "All" : formatCount(samplePreview.major.sampleSize)}
+                                </strong>{" "}
+                                (Ac {samplePreview.major.ac}/Re {samplePreview.major.re}) · Minor:{" "}
+                                <strong className="text-foreground">
+                                    {samplePreview.minor.isFullLot ? "All" : formatCount(samplePreview.minor.sampleSize)}
+                                </strong>{" "}
+                                (Ac {samplePreview.minor.ac}/Re {samplePreview.minor.re})
+                            </span>
+                        </div>
+                    )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <button
                         type="button"
@@ -136,11 +230,16 @@ export const PreviewFormTab: React.FC<PreviewFormTabProps> = ({
                     </button>
                     <button
                         type="button"
-                        onClick={handleExportCsv}
-                        className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted transition cursor-pointer"
+                        disabled={exportingExcel}
+                        onClick={handleExportExcel}
+                        className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
                     >
-                        <FileSpreadsheet className="h-3.5 w-3.5" />
-                        Export CSV
+                        {exportingExcel ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                        )}
+                        Export Excel (.xlsx)
                     </button>
                 </div>
             </div>

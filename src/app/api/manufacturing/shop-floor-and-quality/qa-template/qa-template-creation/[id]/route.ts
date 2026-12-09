@@ -1,19 +1,25 @@
 import { NextResponse } from "next/server";
 import {
     assembleTemplateAggregate,
+    buildProductDescriptionMap,
     buildRevisionSnapshot,
     canonicalSignatureFromAggregate,
     canonicalSignatureFromPayload,
+    computeAggregateComplianceScore,
     directusRequest,
+    duplicateTemplateRecord,
     fetchUserNameMap,
     nextRevisionCode,
     normalizeInspectionTypes,
     normalizeProductTypes,
+    parseSnapshotJson,
     QAApiError,
     relationId,
     requireUtcNow,
     resolveAuthenticatedActorId,
+    runWithConcurrency,
     toBool,
+    validateProductBelongsToType,
     validateSavePayload,
 } from "../../_shared/server-helpers";
 import { QARevisionRecord } from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/types";
@@ -29,7 +35,34 @@ export async function PATCH(
             throw new QAApiError("Invalid template ID.", 400, "VALIDATION_ERROR");
         }
 
-        const rawBody = await request.json().catch(() => null);
+        const rawBody = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+
+        // Fast path: Restore or Archive template from the editor
+        if (rawBody && (rawBody.action === "restore" || rawBody.action === "archive")) {
+            const nextActive = rawBody.action === "restore";
+            const actorId = await resolveAuthenticatedActorId();
+            const nowUtc = requireUtcNow();
+            const updated = await directusRequest<Record<string, unknown>>(
+                `/items/quality_inspection_templates/${templateId}`,
+                {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        is_active: nextActive ? 1 : 0,
+                        updated_at: nowUtc,
+                        updated_by: actorId,
+                    }),
+                },
+                nextActive ? "Restore QA template" : "Archive QA template"
+            );
+            return NextResponse.json({
+                restored: nextActive,
+                archived: !nextActive,
+                template_id: Number(updated.template_id),
+                is_active: toBool(updated.is_active, nextActive),
+                updated_at: updated.updated_at ? String(updated.updated_at) : nowUtc,
+            });
+        }
+
         const payload = validateSavePayload(rawBody);
         const actorId = await resolveAuthenticatedActorId();
         const nowUtc = requireUtcNow();
@@ -67,8 +100,11 @@ export async function PATCH(
             ),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
-            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name&limit=-1", {}, "Fetch products"),
+            directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description,product_type,parent_id&limit=-1", {}, "Fetch products"),
         ]);
+
+        const productsList = Array.isArray(productsRaw) ? productsRaw : [];
+        validateProductBelongsToType(payload.product_id, payload.product_type_id, productsList);
 
         const types = normalizeInspectionTypes(Array.isArray(typesRaw) ? typesRaw : []);
         const matchedType = types.find((t) => t.type_code === payload.inspection_type);
@@ -78,16 +114,20 @@ export async function PATCH(
 
         const productTypes = normalizeProductTypes(Array.isArray(productTypesRaw) ? productTypesRaw : []);
         const productTypeMap = new Map(productTypes.map((pt) => [pt.id, pt.name]));
-        const productMap = new Map(
-            (Array.isArray(productsRaw) ? productsRaw : [])
-                .map((p) => [Number(p.product_id), String(p.product_name || "").trim()] as const)
-                .filter(([pid, name]) => Number.isSafeInteger(pid) && pid > 0 && Boolean(name))
-        );
+        const productMap = buildProductDescriptionMap(productsList);
 
         const liveStandards = Array.isArray(liveStandardsRaw) ? liveStandardsRaw : [];
         const liveSections = Array.isArray(liveSectionsRaw) ? liveSectionsRaw : [];
         const liveParams = Array.isArray(liveParamsRaw) ? liveParamsRaw : [];
         const liveRevs = Array.isArray(liveRevsRaw) ? liveRevsRaw : [];
+
+        if (!toBool(liveTpl.is_active, true)) {
+            throw new QAApiError(
+                "Archived templates cannot be edited. Restore this template first before saving a new revision.",
+                400,
+                "TEMPLATE_ARCHIVED"
+            );
+        }
 
         const liveRevision = String(liveTpl.revision || "1");
         const liveRevisionId = relationId(liveTpl.current_revision_id, ["revision_id", "id"]);
@@ -132,6 +172,7 @@ export async function PATCH(
                 saved_by: uid,
                 saved_by_name: uid ? userNameMap.get(uid) || null : null,
                 saved_at: String(r.saved_at || ""),
+                snapshot_json: parseSnapshotJson(r.snapshot_json),
             };
         });
 
@@ -162,7 +203,7 @@ export async function PATCH(
             throw new QAApiError("Revision change summary is required when saving a new revision.", 400, "VALIDATION_ERROR");
         }
 
-        // 3. Upsert / Soft-Deactivate Standards (never DELETE)
+        // 3. Upsert / Soft-Deactivate Standards (never DELETE, bounded parallel)
         const existingStdByCode = new Map<string, Record<string, unknown>>();
         for (const row of liveStandards) {
             const code =
@@ -173,13 +214,12 @@ export async function PATCH(
         }
 
         const incomingStdSet = new Set(normalizedPayload.standards);
-        const updatedStandardRows: Record<string, unknown>[] = [];
-
-        for (const [code, row] of existingStdByCode.entries()) {
+        const existingStdEntries = [...existingStdByCode.entries()];
+        const patchedStandardRows = await runWithConcurrency(existingStdEntries, 5, async ([code, row]) => {
             const rowId = Number(row.id);
             const shouldBeActive = incomingStdSet.has(code);
             if (toBool(row.is_active, true) !== shouldBeActive) {
-                const patched = await directusRequest<Record<string, unknown>>(
+                return directusRequest<Record<string, unknown>>(
                     `/items/quality_inspection_template_standards/${rowId}`,
                     {
                         method: "PATCH",
@@ -190,44 +230,36 @@ export async function PATCH(
                     },
                     "Update template standard active flag"
                 );
-                updatedStandardRows.push(patched);
-            } else {
-                updatedStandardRows.push(row);
             }
-        }
+            return row;
+        });
 
-        for (const code of normalizedPayload.standards) {
-            if (!existingStdByCode.has(code)) {
-                const created = await directusRequest<Record<string, unknown>>(
-                    "/items/quality_inspection_template_standards",
-                    {
-                        method: "POST",
-                        body: JSON.stringify({
-                            template_id: templateId,
-                            standard_code: code,
-                            is_active: 1,
-                            created_at: nowUtc,
-                            updated_at: nowUtc,
-                        }),
-                    },
-                    "Add template standard"
-                );
-                updatedStandardRows.push(created);
-            }
-        }
+        const newStdCodes = normalizedPayload.standards.filter((code) => !existingStdByCode.has(code));
+        const addedStandardRows = await runWithConcurrency(newStdCodes, 5, (code) =>
+            directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_template_standards",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        template_id: templateId,
+                        standard_code: code,
+                        is_active: 1,
+                        created_at: nowUtc,
+                        updated_at: nowUtc,
+                    }),
+                },
+                "Add template standard"
+            )
+        );
+        const updatedStandardRows = [...patchedStandardRows, ...addedStandardRows];
 
-        // 4. Upsert / Soft-Deactivate Sections & Parameters (never DELETE)
+        // 4. Upsert / Soft-Deactivate Sections & Parameters (never DELETE, bounded parallel)
         const existingSecIds = new Set(liveSections.map((s) => Number(s.section_id)));
-        const keptSecIds = new Set<number>();
-        const keptParamIds = new Set<number>();
+        const existingParamIds = new Set(liveParams.map((p) => Number(p.parameter_id)));
 
-        const activeSectionRows: Record<string, unknown>[] = [];
-        const activeParamRows: Record<string, unknown>[] = [];
-
-        for (const sec of normalizedPayload.sections) {
-            let resolvedSectionId: number;
+        const activeSectionRows = await runWithConcurrency(normalizedPayload.sections, 5, (sec) => {
             if (sec.section_id && existingSecIds.has(sec.section_id)) {
-                const patchedSec = await directusRequest<Record<string, unknown>>(
+                return directusRequest<Record<string, unknown>>(
                     `/items/quality_inspection_sections/${sec.section_id}`,
                     {
                         method: "PATCH",
@@ -240,119 +272,116 @@ export async function PATCH(
                     },
                     "Update template section"
                 );
-                resolvedSectionId = Number(patchedSec.section_id);
-                activeSectionRows.push(patchedSec);
-            } else {
-                const createdSec = await directusRequest<Record<string, unknown>>(
-                    "/items/quality_inspection_sections",
+            }
+            return directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_sections",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        template_id: templateId,
+                        section_title: sec.section_title,
+                        sequence_order: sec.sequence_order,
+                        is_active: 1,
+                        created_at: nowUtc,
+                        updated_at: nowUtc,
+                    }),
+                },
+                "Create template section"
+            );
+        });
+
+        const keptSecIds = new Set(activeSectionRows.map((s) => Number(s.section_id)));
+
+        const paramUpsertTasks = normalizedPayload.sections.flatMap((sec, sIdx) => {
+            const resolvedSectionId = Number(activeSectionRows[sIdx].section_id);
+            return sec.parameters.map((p) => ({ resolvedSectionId, p }));
+        });
+
+        const activeParamRows = await runWithConcurrency(paramUpsertTasks, 5, ({ resolvedSectionId, p }) => {
+            const paramData = {
+                template_id: templateId,
+                section_id: resolvedSectionId,
+                sequence_order: p.sequence_order,
+                test_name: p.test_name,
+                specification: p.specification,
+                measurement_method: p.measurement_method,
+                defect_class: p.defect_class,
+                check_kind: p.check_kind,
+                special_characteristic: p.special_characteristic,
+                control_tag: p.control_tag,
+                reaction_plan: p.reaction_plan,
+                test_type: p.check_kind === "Measured" ? "Numeric" : "Pass/Fail",
+                min_value: p.min_value,
+                max_value: p.max_value,
+                target_value: p.check_kind === "Attribute" ? p.specification.slice(0, 255) : null,
+                uom_id: p.uom_id,
+                is_critical: p.defect_class === "Critical" ? 1 : 0,
+                is_active: 1,
+                updated_at: nowUtc,
+                updated_by: actorId,
+            };
+
+            if (p.parameter_id && existingParamIds.has(p.parameter_id)) {
+                return directusRequest<Record<string, unknown>>(
+                    `/items/quality_inspection_parameters/${p.parameter_id}`,
                     {
-                        method: "POST",
-                        body: JSON.stringify({
-                            template_id: templateId,
-                            section_title: sec.section_title,
-                            sequence_order: sec.sequence_order,
-                            is_active: 1,
-                            created_at: nowUtc,
-                            updated_at: nowUtc,
-                        }),
+                        method: "PATCH",
+                        body: JSON.stringify(paramData),
                     },
-                    "Create template section"
+                    "Update template parameter"
                 );
-                resolvedSectionId = Number(createdSec.section_id);
-                activeSectionRows.push(createdSec);
             }
-            keptSecIds.add(resolvedSectionId);
+            return directusRequest<Record<string, unknown>>(
+                "/items/quality_inspection_parameters",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        ...paramData,
+                        created_at: nowUtc,
+                    }),
+                },
+                "Create template parameter"
+            );
+        });
 
-            const existingParamIds = new Set(liveParams.map((p) => Number(p.parameter_id)));
-            for (const p of sec.parameters) {
-                const paramData = {
-                    template_id: templateId,
-                    section_id: resolvedSectionId,
-                    sequence_order: p.sequence_order,
-                    test_name: p.test_name,
-                    specification: p.specification,
-                    measurement_method: p.measurement_method,
-                    defect_class: p.defect_class,
-                    check_kind: p.check_kind,
-                    special_characteristic: p.special_characteristic,
-                    control_tag: p.control_tag,
-                    reaction_plan: p.reaction_plan,
-                    test_type: p.check_kind === "Measured" ? "Numeric" : "Pass/Fail",
-                    min_value: p.min_value,
-                    max_value: p.max_value,
-                    target_value: p.check_kind === "Attribute" ? p.specification.slice(0, 255) : null,
-                    uom_id: p.uom_id,
-                    is_critical: p.defect_class === "Critical" ? 1 : 0,
-                    is_active: 1,
-                    updated_at: nowUtc,
-                    updated_by: actorId,
-                };
-
-                if (p.parameter_id && existingParamIds.has(p.parameter_id)) {
-                    const patchedParam = await directusRequest<Record<string, unknown>>(
-                        `/items/quality_inspection_parameters/${p.parameter_id}`,
-                        {
-                            method: "PATCH",
-                            body: JSON.stringify(paramData),
-                        },
-                        "Update template parameter"
-                    );
-                    keptParamIds.add(Number(patchedParam.parameter_id));
-                    activeParamRows.push(patchedParam);
-                } else {
-                    const createdParam = await directusRequest<Record<string, unknown>>(
-                        "/items/quality_inspection_parameters",
-                        {
-                            method: "POST",
-                            body: JSON.stringify({
-                                ...paramData,
-                                created_at: nowUtc,
-                            }),
-                        },
-                        "Create template parameter"
-                    );
-                    keptParamIds.add(Number(createdParam.parameter_id));
-                    activeParamRows.push(createdParam);
-                }
-            }
-        }
+        const keptParamIds = new Set(activeParamRows.map((p) => Number(p.parameter_id)));
 
         // Soft-deactivate removed sections (is_active = 0)
-        for (const sec of liveSections) {
-            const sid = Number(sec.section_id);
-            if (!keptSecIds.has(sid) && toBool(sec.is_active, true)) {
-                await directusRequest(
-                    `/items/quality_inspection_sections/${sid}`,
-                    {
-                        method: "PATCH",
-                        body: JSON.stringify({
-                            is_active: 0,
-                            updated_at: nowUtc,
-                        }),
-                    },
-                    "Soft-deactivate removed section"
-                );
-            }
-        }
+        const sectionsToDeactivate = liveSections.filter(
+            (sec) => !keptSecIds.has(Number(sec.section_id)) && toBool(sec.is_active, true)
+        );
+        await runWithConcurrency(sectionsToDeactivate, 5, (sec) =>
+            directusRequest(
+                `/items/quality_inspection_sections/${Number(sec.section_id)}`,
+                {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        is_active: 0,
+                        updated_at: nowUtc,
+                    }),
+                },
+                "Soft-deactivate removed section"
+            )
+        );
 
         // Soft-deactivate removed parameters (is_active = 0)
-        for (const param of liveParams) {
-            const pid = Number(param.parameter_id);
-            if (!keptParamIds.has(pid) && toBool(param.is_active, true)) {
-                await directusRequest(
-                    `/items/quality_inspection_parameters/${pid}`,
-                    {
-                        method: "PATCH",
-                        body: JSON.stringify({
-                            is_active: 0,
-                            updated_at: nowUtc,
-                            updated_by: actorId,
-                        }),
-                    },
-                    "Soft-deactivate removed parameter"
-                );
-            }
-        }
+        const paramsToDeactivate = liveParams.filter(
+            (param) => !keptParamIds.has(Number(param.parameter_id)) && toBool(param.is_active, true)
+        );
+        await runWithConcurrency(paramsToDeactivate, 5, (param) =>
+            directusRequest(
+                `/items/quality_inspection_parameters/${Number(param.parameter_id)}`,
+                {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        is_active: 0,
+                        updated_at: nowUtc,
+                        updated_by: actorId,
+                    }),
+                },
+                "Soft-deactivate removed parameter"
+            )
+        );
 
         // 5. Compute next revision & insert immutable revision snapshot BEFORE updating template pointer
         const nextRev = nextRevisionCode(liveRevision);
@@ -394,6 +423,9 @@ export async function PATCH(
             productMap
         );
 
+        const computedComplianceScore = computeAggregateComplianceScore(snapshotAggregate);
+        const nextSnapshot = buildRevisionSnapshot(snapshotAggregate);
+
         const createdRev = await directusRequest<Record<string, unknown>>(
             "/items/quality_inspection_template_revisions",
             {
@@ -404,8 +436,8 @@ export async function PATCH(
                     revision_code: nextRev,
                     effective_date: normalizedPayload.effective_date,
                     change_summary: normalizedPayload.change_summary || null,
-                    compliance_score: normalizedPayload.compliance_score,
-                    snapshot_json: buildRevisionSnapshot(snapshotAggregate),
+                    compliance_score: computedComplianceScore,
+                    snapshot_json: nextSnapshot,
                     saved_by: actorId,
                     saved_at: nowUtc,
                 }),
@@ -454,10 +486,11 @@ export async function PATCH(
             revision_code: nextRev,
             effective_date: normalizedPayload.effective_date,
             change_summary: normalizedPayload.change_summary || null,
-            compliance_score: normalizedPayload.compliance_score,
+            compliance_score: computedComplianceScore,
             saved_by: actorId,
             saved_by_name: actorId ? userNameMap.get(actorId) || null : null,
             saved_at: nowUtc,
+            snapshot_json: nextSnapshot,
         };
 
         const finalAggregate = assembleTemplateAggregate(
@@ -480,6 +513,29 @@ export async function PATCH(
         }
         return NextResponse.json(
             { error: error instanceof Error ? error.message : "Failed to update QA template." },
+            { status: 500 }
+        );
+    }
+}
+
+export async function POST(
+    _request: Request,
+    { params }: { params: Promise<{ id: string }> }
+) {
+    try {
+        const { id } = await params;
+        const templateId = Number(id);
+        if (!Number.isSafeInteger(templateId) || templateId <= 0) {
+            throw new QAApiError("Invalid template ID.", 400, "VALIDATION_ERROR");
+        }
+        const result = await duplicateTemplateRecord(templateId);
+        return NextResponse.json(result);
+    } catch (error) {
+        if (error instanceof QAApiError) {
+            return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+        }
+        return NextResponse.json(
+            { error: error instanceof Error ? error.message : "Failed to duplicate QA template." },
             { status: 500 }
         );
     }
