@@ -4,7 +4,7 @@ import { X, Truck, ListOrdered, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { nowUtcSql } from "@/lib/datetime";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
-import { CreatableSelect } from "@/modules/manufacturing-management/finished-goods-master/components/CreatableSelect";
+import { CreatableSelect } from "./CreatableSelect";
 
 const cityCoordinates: Record<string, { lat: number; lng: number }> = {
     "urdaneta": { lat: 15.9761, lng: 120.5713 },
