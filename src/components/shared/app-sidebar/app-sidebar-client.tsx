@@ -123,20 +123,22 @@ export function AppSidebarClient({
                     <SidebarMenuItem>
                         <SidebarMenuButton size="lg" asChild>
                             <Link href="/main-dashboard">
-                                <div className="flex aspect-square size-10 items-center justify-center overflow-hidden">
+                                <div className="relative flex aspect-square size-9 shrink-0 items-center justify-center rounded-full bg-white dark:bg-[#141C12] border border-[#E58902]/30 ring-2 ring-[#339B00]/10 overflow-hidden shadow-xs">
                                     <Image
-                                        src="/vertex_logo_black.png"
-                                        alt="VOS Logo"
-                                        width={40}
-                                        height={40}
-                                        className="h-9 w-10 object-contain"
+                                        src="/icon.png"
+                                        alt="Mama Pina's Logo"
+                                        fill
+                                        sizes="36px"
+                                        className="object-contain p-0.5"
                                         priority
                                     />
                                 </div>
 
                                 <div className="grid flex-1 text-left text-sm leading-tight">
-                                    <span className="truncate font-medium">VOS Web</span>
-                                    <span className="truncate text-xs text-muted-foreground">
+                                    <span className="truncate font-black tracking-tight italic uppercase text-[#37532A] dark:text-[#FFFBF5]">
+                                        Mama <span className="text-[#E58902] dark:text-[#FFA628]">Pina&apos;s</span>
+                                    </span>
+                                    <span className="truncate text-[11px] font-medium text-[#339B00] dark:text-[#65C438]">
                                         {subsystemTitle}
                                     </span>
                                 </div>
@@ -151,7 +153,7 @@ export function AppSidebarClient({
             <SidebarContent className="flex flex-col h-full overflow-hidden">
                 <div className="sticky top-0 bg-sidebar/95 backdrop-blur-sm z-20 px-4 py-3 pb-2 border-b border-sidebar-border/30">
                     <div className="relative group/search">
-                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground/50 group-focus-within/search:text-primary transition-colors" />
+                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground/50 group-focus-within/search:text-[#E58902] transition-colors" />
                         <Input
                             ref={inputRef}
                             placeholder="Quick search modules..."
@@ -159,7 +161,7 @@ export function AppSidebarClient({
                             onChange={(e) => setSearchTerm(e.target.value)}
                             className={cn(
                                 "pl-9 pr-12 h-9 bg-sidebar-accent/50 border-sidebar-border/50 rounded-full transition-all text-sm",
-                                "focus-visible:bg-sidebar-accent/80 focus-visible:ring-1 focus-visible:ring-sidebar-ring focus-visible:border-sidebar-border",
+                                "focus-visible:bg-sidebar-accent/80 focus-visible:ring-1 focus-visible:ring-[#E58902]/60 focus-visible:border-[#E58902]/40",
                                 "placeholder:text-muted-foreground/50 font-medium"
                             )}
                         />
@@ -196,8 +198,8 @@ export function AppSidebarClient({
 
             <SidebarFooter className="p-0">
                 <Separator />
-                <div className="py-3 text-center text-[10px] font-bold tracking-tighter text-muted-foreground/40">
-                    VOS WEB V2.0
+                <div className="py-3 text-center text-[10px] font-bold tracking-wider uppercase text-[#37532A]/50 dark:text-white/40">
+                    Mama Pina&apos;s Manufacturing
                 </div>
             </SidebarFooter>
         </Sidebar>

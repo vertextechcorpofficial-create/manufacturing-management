@@ -1,11 +1,11 @@
 "use client"
 
 import * as React from "react"
+import Image from "next/image"
 import { motion, AnimatePresence } from "framer-motion"
 import { 
     LayoutDashboard, 
-    Binary, 
-    Activity
+    Binary,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Subsystem } from "@/modules/cms/types/subsystems"
@@ -19,35 +19,35 @@ interface CommandSidebarProps {
 export function CommandSidebar({ activePanel, onPanelSelect, subsystems }: CommandSidebarProps) {
 
     const navItems = [
-        { icon: LayoutDashboard, label: "HERO", color: "text-slate-400", accent: "slate" },
+        { icon: LayoutDashboard, label: "HOME", color: "text-[#E58902] dark:text-[#FFA628]", accent: "amber" },
         ...subsystems.map(sub => ({
             icon: sub.icon,
             label: sub.id,
-            color: sub.accent === "cyan" ? "text-cyan-500" :
-                   sub.accent === "emerald" ? "text-emerald-500" :
-                   sub.accent === "amber" ? "text-amber-500" :
-                   sub.accent === "indigo" ? "text-indigo-500" :
-                   sub.accent === "violet" ? "text-violet-500" : "text-rose-500",
+            color: sub.accent === "rose"
+                ? "text-rose-600 dark:text-rose-400"
+                : sub.accent === "emerald" || sub.accent === "indigo"
+                    ? "text-[#339B00] dark:text-[#65C438]"
+                    : "text-[#E58902] dark:text-[#FFA628]",
             accent: sub.accent
         })),
-        { icon: Binary, label: "CORE", color: "text-slate-400", accent: "slate" },
+        { icon: Binary, label: "CORE", color: "text-[#37532A] dark:text-[#FFA628]", accent: "amber" },
     ]
 
     return (
-        <div className="fixed left-6 top-1/2 -translate-y-1/2 z-40 hidden xl:flex flex-col items-center gap-6 py-8 px-3 rounded-[2.5rem] border border-slate-200/20 dark:border-white/5 bg-white/20 dark:bg-slate-900/40 backdrop-blur-3xl shadow-2xl overflow-visible">
+        <div className="fixed left-6 top-1/2 -translate-y-1/2 z-40 hidden xl:flex flex-col items-center gap-6 py-7 px-3 rounded-[2.5rem] border border-[#E58902]/20 dark:border-white/10 bg-[#FFFBF5]/85 dark:bg-[#0C110B]/80 backdrop-blur-3xl shadow-[0_20px_50px_-15px_rgba(55,83,42,0.2)] overflow-visible">
             
-            {/* Logo/System Status Header */}
-            <div className="flex flex-col items-center gap-1 mb-2">
-                <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.2)]">
-                    <Activity className="w-4 h-4 text-cyan-500 animate-pulse" />
+            {/* Mama Pina's Emblem Header */}
+            <div className="flex flex-col items-center gap-1.5 mb-1">
+                <div className="relative w-9 h-9 rounded-full bg-white dark:bg-[#141C12] flex items-center justify-center border border-[#E58902]/35 ring-2 ring-[#339B00]/15 shadow-[0_0_15px_rgba(229,137,2,0.25)] overflow-hidden">
+                    <Image src="/icon.png" alt="Mama Pina's" fill sizes="36px" className="object-contain p-1" />
                 </div>
                 <div className="h-4 flex items-center">
-                    <span className="text-[7px] font-black tracking-[0.3em] text-cyan-500/60 uppercase">VOS-OS</span>
+                    <span className="text-[7px] font-black tracking-[0.26em] text-[#37532A] dark:text-[#FFA628] uppercase">MP-ERP</span>
                 </div>
             </div>
 
             {/* Vertical Rail Border Accent */}
-            <div className="absolute left-1/2 -translate-x-1/2 top-24 bottom-32 w-px bg-linear-to-b from-transparent via-slate-200/30 dark:via-white/10 to-transparent" />
+            <div className="absolute left-1/2 -translate-x-1/2 top-24 bottom-28 w-px bg-linear-to-b from-transparent via-[#E58902]/25 dark:via-white/10 to-transparent" />
 
             {/* Navigation Items */}
             <div className="flex flex-col gap-5 relative z-10">
@@ -61,46 +61,45 @@ export function CommandSidebar({ activePanel, onPanelSelect, subsystems }: Comma
                             animate={{ opacity: 1, x: 0 }}
                             transition={{ delay: i * 0.05 }}
                             onClick={() => onPanelSelect(i)}
-                            className="group relative flex items-center justify-center"
+                            className="group relative flex items-center justify-center cursor-pointer"
                         >
                             {/* Active Indicator Glow (Left Rail) */}
                             <AnimatePresence>
                                 {isActive && (
                                     <motion.div 
                                         layoutId="sidebar-indicator"
-                                        className="absolute -left-6 w-1 h-8 rounded-r-full bg-cyan-500 shadow-[2px_0_15px_rgba(6,182,212,0.8)]"
+                                        className="absolute -left-6 w-1 h-8 rounded-r-full bg-[#E58902] shadow-[2px_0_14px_rgba(229,137,2,0.75)]"
                                         transition={{ type: "spring", stiffness: 300, damping: 30 }}
                                     />
                                 )}
                             </AnimatePresence>
 
                             <div className={cn(
-                                "relative w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-500",
+                                "relative w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-500 overflow-hidden",
                                 isActive 
-                                    ? "bg-cyan-500/20 border border-cyan-500/30 shadow-[0_0_20px_rgba(6,182,212,0.2)]" 
-                                    : "bg-slate-500/5 dark:bg-white/5 border border-transparent hover:border-slate-200/50 dark:hover:border-white/20 hover:bg-slate-500/10 dark:hover:bg-white/10"
+                                    ? "bg-[#E58902]/15 border border-[#E58902]/40 shadow-[0_0_20px_rgba(229,137,2,0.22)]" 
+                                    : "bg-[#37532A]/[0.04] dark:bg-white/5 border border-transparent hover:border-[#E58902]/30 dark:hover:border-white/20 hover:bg-[#E58902]/10 dark:hover:bg-white/10"
                             )}>
                                 <item.icon className={cn(
                                     "w-5 h-5 transition-all duration-300",
-                                    isActive ? item.color : "text-slate-400 dark:text-white/30 group-hover:scale-110",
-                                    !isActive && `group-hover:${item.color}`
+                                    isActive ? item.color : "text-[#37532A]/55 dark:text-white/40 group-hover:text-[#E58902] dark:group-hover:text-[#FFA628] group-hover:scale-110"
                                 )} />
 
-                                {/* Scanning Line Animation (only on active) */}
+                                {/* Warm Sweep Line (only on active) */}
                                 {isActive && (
                                     <motion.div 
                                         initial={{ top: "0%" }}
                                         animate={{ top: "100%" }}
                                         transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
-                                        className="absolute inset-x-0 h-px bg-cyan-500/40 blur-[1px] z-20 pointer-events-none"
+                                        className="absolute inset-x-0 h-px bg-[#E58902]/50 blur-[1px] z-20 pointer-events-none"
                                     />
                                 )}
                             </div>
 
                             {/* Hover Tooltip */}
-                            <div className="absolute left-16 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-black uppercase tracking-[0.2em] opacity-0 group-hover:opacity-100 translate-x-4 group-hover:translate-x-0 transition-all pointer-events-none whitespace-nowrap shadow-xl">
+                            <div className="absolute left-16 px-3 py-1.5 rounded-lg bg-[#37532A] dark:bg-[#FFFBF5] text-[#FFFBF5] dark:text-[#1F2D19] text-[10px] font-black uppercase tracking-[0.2em] opacity-0 group-hover:opacity-100 translate-x-4 group-hover:translate-x-0 transition-all pointer-events-none whitespace-nowrap shadow-xl">
                                 {item.label}
-                                <div className="absolute left-0 top-1/2 -translate-x-full -translate-y-1/2 border-8 border-transparent border-r-slate-900 dark:border-r-white" />
+                                <div className="absolute left-0 top-1/2 -translate-x-full -translate-y-1/2 border-8 border-transparent border-r-[#37532A] dark:border-r-[#FFFBF5]" />
                             </div>
                         </motion.button>
                     )
