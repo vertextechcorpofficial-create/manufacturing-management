@@ -11,7 +11,7 @@ import {
     BreadcrumbPage,
     BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import ManufacturingKpiDashboardModule from "@/modules/business-intelligence-and-analytics/manufacturing-kpi-dashboard/ManufacturingKpiDashboardModule";
+import ManufacturingKpiDashboardModule from "@/modules/business-intelligence-and-analytics/dashboard/ManufacturingKpiDashboardModule";
 
 export const dynamic = "force-dynamic";
 

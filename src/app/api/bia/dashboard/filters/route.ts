@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
     const auth = await authorizeKpiAccess(
-        ["/bia/manufacturing-kpi-dashboard", "/sga/dashboard"],
+        ["/bia/dashboard", "/sga/dashboard"],
         "view",
         request.signal
     );

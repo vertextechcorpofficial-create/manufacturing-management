@@ -56,7 +56,7 @@ import type {
     ManufacturingScorecardRow,
     ManufacturingTabKey,
     PppaCohortScope,
-} from "@/modules/business-intelligence-and-analytics/manufacturing-kpi-dashboard/types";
+} from "@/modules/business-intelligence-and-analytics/dashboard/types";
 
 const COMPLETED_STATUSES = new Set<CanonicalJobOrderStatus>([
     JOB_ORDER_STATUS.PRODUCTION_COMPLETED,

@@ -495,7 +495,7 @@ export default function SgaDashboardModule() {
                                 <MotherKpiSpotlight
                                     eyebrow="Manufacturing Mother KPI · Production"
                                     kpi={payload.mfgMotherKpi}
-                                    href="/bia/manufacturing-kpi-dashboard"
+                                    href="/bia/dashboard"
                                     linkLabel="Manufacturing KPIs"
                                 />
                                 <MotherKpiSpotlight

@@ -277,7 +277,7 @@ export function useSgaDashboard() {
         }): Promise<boolean> => {
             setIsSubmitting(true);
             try {
-                const res = await fetch("/api/sga/dashboard/kpi-versions/bulk", {
+                const res = await fetch("/api/sga/dashboard/kpi-versions", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(params),

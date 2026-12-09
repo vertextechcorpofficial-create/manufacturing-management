@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeKpiAccess } from "@/modules/shared/kpi/engine/auth-guard";
-import { buildManufacturingKpiDetail } from "../_service";
+import { buildManufacturingKpiReport } from "./_service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
     const auth = await authorizeKpiAccess(
-        ["/bia/manufacturing-kpi-dashboard", "/sga/dashboard"],
+        ["/bia/dashboard", "/sga/dashboard"],
         "view",
         request.signal
     );
@@ -15,20 +15,20 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
-    const calculationKey = request.nextUrl.searchParams.get("calculationKey")?.trim() || "";
-    if (!calculationKey) {
-        return NextResponse.json({ error: "Missing calculationKey parameter." }, { status: 400 });
-    }
-
     try {
-        const detail = await buildManufacturingKpiDetail(
-            calculationKey,
+        const payload = await buildManufacturingKpiReport(
             request.nextUrl.searchParams,
             request.signal
         );
-        return NextResponse.json(detail);
+        return NextResponse.json(payload);
     } catch (err) {
-        const message = err instanceof Error ? err.message : "Unable to load KPI detail.";
+        if (request.signal.aborted) {
+            return NextResponse.json({ error: "Request cancelled." }, { status: 499 });
+        }
+        const message =
+            err instanceof Error
+                ? err.message
+                : "Unable to load Manufacturing KPI Dashboard data.";
         return NextResponse.json({ error: message }, { status: 500 });
     }
 }

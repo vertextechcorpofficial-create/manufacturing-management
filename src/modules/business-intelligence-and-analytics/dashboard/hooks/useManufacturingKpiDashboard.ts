@@ -120,7 +120,7 @@ export function useManufacturingKpiDashboard() {
             setCatalogLoading(true);
             try {
                 const { ok, status, json } = await fetchJsonDeduped(
-                    "/api/bia/manufacturing-kpi-dashboard/filters"
+                    "/api/bia/dashboard/filters"
                 );
                 if (!mountedRef.current || reqId !== catalogReqIdRef.current) return;
                 const data = json as Record<string, unknown> | null;
@@ -159,7 +159,7 @@ export function useManufacturingKpiDashboard() {
             try {
                 const qs = buildQuery(targetFilters, forceRefresh);
                 const { ok, status, json } = await fetchJsonDeduped(
-                    `/api/bia/manufacturing-kpi-dashboard?${qs.toString()}`,
+                    `/api/bia/dashboard?${qs.toString()}`,
                     { bypassDedup: forceRefresh }
                 );
                 if (!mountedRef.current || reqId !== dashboardReqIdRef.current) return;
@@ -267,7 +267,7 @@ export function useManufacturingKpiDashboard() {
                 const qs = buildQuery(filters, false);
                 qs.set("calculationKey", kpi.calculationKey);
                 const { ok, status, json } = await fetchJsonDeduped(
-                    `/api/bia/manufacturing-kpi-dashboard/detail?${qs.toString()}`
+                    `/api/bia/dashboard/detail?${qs.toString()}`
                 );
                 if (!mountedRef.current || reqId !== drilldownReqIdRef.current) return;
                 const parsed = json as KpiDrilldownPayload | { error?: string } | null;

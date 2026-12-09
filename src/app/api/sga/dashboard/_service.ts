@@ -1,5 +1,5 @@
 import { nowUtcSql } from "@/lib/datetime";
-import { buildManufacturingKpiReport } from "@/app/api/bia/manufacturing-kpi-dashboard/_service";
+import { buildManufacturingKpiReport } from "@/app/api/bia/dashboard/_service";
 import { buildRndKpiReport } from "@/app/api/bia/rnd-kpi-dashboard/_service";
 import type { KpiAuthResult } from "@/modules/shared/kpi/engine/auth-guard";
 import {
