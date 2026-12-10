@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { formatInZone } from "@/lib/datetime";
 import {
+    ACTIVE_QA_JOB_ORDER_STATUS,
     DEFAULT_PAGE_SIZE,
     POST_INSPECTION_JOB_ORDER_STATUS,
     PRODUCTION_STAGES,
@@ -72,6 +73,28 @@ interface JobOrderHubViewProps {
 }
 
 type HistorySortCol = "record_no" | "date" | "stage" | "qty" | "verdict" | "disposition";
+
+const HUB_TABLE_BODY_VARIANTS = {
+    hidden: {},
+    visible: {
+        transition: {
+            staggerChildren: 0.035,
+        },
+    },
+};
+
+const HUB_TABLE_ROW_VARIANTS = {
+    hidden: { opacity: 0, x: -24, y: -6 },
+    visible: {
+        opacity: 1,
+        x: 0,
+        y: 0,
+        transition: {
+            duration: 0.26,
+            ease: [0.22, 1, 0.36, 1] as const,
+        },
+    },
+};
 
 function shiftStatusBadge(status: ShiftOutputItem["status"]): { label: string; cls: string } {
     switch (status) {
@@ -227,7 +250,7 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
         const allParams = effectiveTemplate.sections.flatMap((s) => s.parameters);
         const parts = DEFECT_CLASSES.filter((cls) => allParams.some((p) => p.defect_class === cls)).map((cls) => {
             const p = calculateSamplingPlan(effectiveTemplate.sampling, cls, effectivePreviewQty, stage);
-            return `${cls}: ${p.isFullLot ? `All (${formatCount(p.sampleSize)})` : formatCount(p.sampleSize)} units (Accept <= ${p.ac})`;
+            return `${cls}: ${p.isFullLot ? `All (${formatCount(p.sampleSize)})` : formatCount(p.sampleSize)} units (max ${p.ac} defect${p.ac === 1 ? "" : "s"} allowed)`;
         });
         return parts.length > 0 ? parts.join(" · ") : "No characteristics defined on this template.";
     }, [effectiveTemplate, effectivePreviewQty, stage]);
@@ -478,6 +501,18 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                 </dl>
 
                 {/* Warning & Reconcile Banners */}
+                {!isReadOnly && jobOrder.status !== ACTIVE_QA_JOB_ORDER_STATUS && (
+                    <div className="flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-800 dark:text-sky-300">
+                        <Sparkles className="h-4 w-4 shrink-0" />
+                        <span>
+                            This Job Order is currently <strong>{jobOrder.status}</strong>. You can run Initial,
+                            In-Process, and Final checks now; status will move to{" "}
+                            <strong>{POST_INSPECTION_JOB_ORDER_STATUS}</strong> automatically once it reaches{" "}
+                            <strong>{ACTIVE_QA_JOB_ORDER_STATUS}</strong>.
+                        </span>
+                    </div>
+                )}
+
                 {qtyMismatchWarning && (
                     <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -591,7 +626,16 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                                 </div>
                             ) : (
                                 <div className="overflow-x-auto rounded-lg border">
-                                    <table className="w-full border-collapse text-xs">
+                                    <table className="w-full min-w-[820px] table-fixed border-collapse text-xs">
+                                        <colgroup>
+                                            <col className="w-[16%]" />
+                                            <col className="w-[14%]" />
+                                            <col className="w-[18%]" />
+                                            <col className="w-[13%]" />
+                                            <col className="w-[13%]" />
+                                            <col className="w-[15%]" />
+                                            <col className="w-[11%]" />
+                                        </colgroup>
                                         <thead>
                                             <tr className="border-b bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                                                 <th className="px-3 py-2">Shift</th>
@@ -604,13 +648,20 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y">
-                                            {shiftOutputs.map((item) => {
+                                            {shiftOutputs.map((item, idx) => {
                                                 const badge = shiftStatusBadge(item.status);
                                                 const isSelected =
                                                     stage === "fqc" && selectedYieldId === item.ledger_id;
                                                 return (
-                                                    <tr
+                                                    <motion.tr
                                                         key={item.ledger_id}
+                                                        initial={{ opacity: 0, x: -12, y: -6 }}
+                                                        animate={{ opacity: 1, x: 0, y: 0 }}
+                                                        transition={{
+                                                            duration: 0.22,
+                                                            ease: [0.22, 1, 0.36, 1],
+                                                            delay: Math.min(idx * 0.028, 0.24),
+                                                        }}
                                                         className={isSelected ? "bg-primary/5" : "hover:bg-muted/30"}
                                                     >
                                                         <td className="px-3 py-2.5 font-semibold text-foreground">
@@ -677,7 +728,7 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                                                                 </button>
                                                             )}
                                                         </td>
-                                                    </tr>
+                                                    </motion.tr>
                                                 );
                                             })}
                                         </tbody>
@@ -1000,7 +1051,16 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                                     </p>
                                 </div>
                             ) : (
-                                <table className="w-full border-collapse text-xs">
+                                <table className="w-full min-w-[960px] table-fixed border-collapse text-xs">
+                                    <colgroup>
+                                        <col className="w-[15%]" />
+                                        <col className="w-[15%]" />
+                                        <col className="w-[24%]" />
+                                        <col className="w-[12%]" />
+                                        <col className="w-[10%]" />
+                                        <col className="w-[13%]" />
+                                        <col className="w-[11%]" />
+                                    </colgroup>
                                     <thead>
                                         <tr className="border-b bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                                             <th className="px-3.5 py-2.5">
@@ -1060,10 +1120,17 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                                             <th className="px-3.5 py-2.5">Inspector</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y">
+                                    <motion.tbody
+                                        key={`${histSafePage}|${histSortCol}|${histSortDir}|${histStageFilter}`}
+                                        variants={HUB_TABLE_BODY_VARIANTS}
+                                        initial="hidden"
+                                        animate="visible"
+                                        className="divide-y"
+                                    >
                                         {histPageRows.map((run) => (
-                                            <tr
-                                                key={run.run_id}
+                                            <motion.tr
+                                                key={`${histSortCol}-${histSortDir}-${histSafePage}-${run.run_id}`}
+                                                variants={HUB_TABLE_ROW_VARIANTS}
                                                 tabIndex={0}
                                                 onClick={() => onOpenRunRecord(run)}
                                                 onKeyDown={(e) => {
@@ -1149,9 +1216,9 @@ export const JobOrderHubView: React.FC<JobOrderHubViewProps> = ({
                                                 <td className="px-3.5 py-2.5 text-muted-foreground whitespace-nowrap">
                                                     {run.inspector_name}
                                                 </td>
-                                            </tr>
+                                            </motion.tr>
                                         ))}
-                                    </tbody>
+                                    </motion.tbody>
                                 </table>
                             )}
                         </div>

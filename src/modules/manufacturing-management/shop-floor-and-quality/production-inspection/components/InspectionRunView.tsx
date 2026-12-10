@@ -816,7 +816,7 @@ export const InspectionRunView: React.FC<InspectionRunViewProps> = ({
                                     </div>
                                 </div>
                                 <span className="text-[11px] font-medium opacity-80">
-                                    Defective units are summed conservatively per class across characteristics.
+                                    Total Defects adds up defective entries across every check in each class.
                                 </span>
                             </div>
 
@@ -826,10 +826,10 @@ export const InspectionRunView: React.FC<InspectionRunViewProps> = ({
                                         <tr className="border-b bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                                             <th className="px-3 py-2">Defect Class</th>
                                             <th className="px-3 py-2 text-center">Code</th>
-                                            <th className="px-3 py-2 text-right">Planned Sample (n)</th>
-                                            <th className="px-3 py-2 text-right">Accept &le;</th>
-                                            <th className="px-3 py-2 text-right">Reject &ge;</th>
-                                            <th className="px-3 py-2 text-right">Defective Found</th>
+                                            <th className="px-3 py-2 text-right">Sample / Check</th>
+                                            <th className="px-3 py-2 text-right">Max Allowed Defects</th>
+                                            <th className="px-3 py-2 text-right">Fails At (Defects)</th>
+                                            <th className="px-3 py-2 text-right">Total Defects (All Checks)</th>
                                             <th className="px-3 py-2 text-center">Class Result</th>
                                         </tr>
                                     </thead>
@@ -854,19 +854,30 @@ export const InspectionRunView: React.FC<InspectionRunViewProps> = ({
                                                     <td className="px-3 py-2 text-center font-mono">
                                                         {summary.plan.codeLetter}
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums font-medium">
-                                                        {summary.plan.isFullLot
-                                                            ? `All (${formatCount(summary.plan.sampleSize)})`
-                                                            : formatCount(summary.plan.sampleSize)}
+                                                    <td className="px-3 py-2 text-right tabular-nums">
+                                                        <div className="font-medium">
+                                                            {summary.plan.isFullLot
+                                                                ? `All (${formatCount(summary.plan.sampleSize)})`
+                                                                : formatCount(summary.plan.sampleSize)}{" "}
+                                                            <span className="font-normal text-muted-foreground">/ check</span>
+                                                        </div>
+                                                        <div className="text-[10px] text-muted-foreground">
+                                                            &times; {summary.lineCount} check{summary.lineCount === 1 ? "" : "s"}
+                                                        </div>
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">
                                                         {summary.plan.ac}
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">
-                                                        {summary.plan.re}
+                                                        {summary.plan.re}+
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums font-bold">
-                                                        {summary.totalDefectives}
+                                                    <td className="px-3 py-2 text-right tabular-nums">
+                                                        <div className="font-bold">{summary.totalDefectives}</div>
+                                                        <div className="text-[10px] text-muted-foreground">
+                                                            {summary.failedLineCount > 0
+                                                                ? `${summary.failedLineCount} of ${summary.lineCount} checks failed`
+                                                                : `0 of ${summary.lineCount} checks failed`}
+                                                        </div>
                                                     </td>
                                                     <td className="px-3 py-2 text-center">
                                                         <span

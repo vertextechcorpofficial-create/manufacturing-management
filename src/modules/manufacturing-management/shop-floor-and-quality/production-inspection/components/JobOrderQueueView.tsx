@@ -18,8 +18,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+    ACTIVE_QA_JOB_ORDER_STATUS,
     DEFAULT_PAGE_SIZE,
+    IN_PRODUCTION_JOB_ORDER_STATUS,
+    INSPECTABLE_JOB_ORDER_STATUSES,
     PAGE_SIZE_OPTIONS,
+    PRODUCTION_COMPLETED_JOB_ORDER_STATUS,
     QUEUE_STATUS_VIEWS,
     type QueueStatusView,
 } from "../constants";
@@ -51,6 +55,28 @@ const ATTENTION_OPTIONS: ComboboxOption[] = [
     { value: "ready", label: "Ready for Closing" },
 ];
 
+const TABLE_BODY_VARIANTS = {
+    hidden: {},
+    visible: {
+        transition: {
+            staggerChildren: 0.035,
+        },
+    },
+};
+
+const TABLE_ROW_VARIANTS = {
+    hidden: { opacity: 0, x: -24, y: -6 },
+    visible: {
+        opacity: 1,
+        x: 0,
+        y: 0,
+        transition: {
+            duration: 0.26,
+            ease: [0.22, 1, 0.36, 1] as const,
+        },
+    },
+};
+
 interface JobOrderQueueViewProps {
     statusView: QueueStatusView;
     jobOrders: JobOrderQueueRow[];
@@ -68,6 +94,24 @@ interface JobOrderQueueViewProps {
     onServerPageChange: (page: number) => void;
     onRefresh: () => void;
     onOpenJobOrder: (jobOrderId: number) => void;
+}
+
+const JO_STATUS_FILTER_OPTIONS: ComboboxOption[] = [
+    { value: "", label: "All Job Order Statuses" },
+    ...INSPECTABLE_JOB_ORDER_STATUSES.map((s) => ({ value: s, label: s })),
+];
+
+function getJoStatusPillClasses(status: string): string {
+    if (status === IN_PRODUCTION_JOB_ORDER_STATUS) {
+        return "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300";
+    }
+    if (status === PRODUCTION_COMPLETED_JOB_ORDER_STATUS) {
+        return "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300";
+    }
+    if (status === ACTIVE_QA_JOB_ORDER_STATUS) {
+        return "border-primary/40 bg-primary/10 text-primary";
+    }
+    return "border-muted-foreground/30 bg-muted text-muted-foreground";
 }
 
 function getStateBadgeClasses(state: JobOrderInspectionState): string {
@@ -107,6 +151,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
 }) => {
     const [kpiFilter, setKpiFilter] = useState<string>("");
     const [searchQuery, setSearchQuery] = useState("");
+    const [joStatusFilter, setJoStatusFilter] = useState("");
     const [workCenterFilter, setWorkCenterFilter] = useState("");
     const [branchFilter, setBranchFilter] = useState("");
     const [productTypeFilter, setProductTypeFilter] = useState("");
@@ -150,6 +195,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
     const baseFiltered = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         return jobOrders.filter((row) => {
+            if (statusView === "active" && joStatusFilter && row.status !== joStatusFilter) return false;
             if (workCenterFilter && String(row.work_center_id ?? "") !== workCenterFilter) return false;
             if (branchFilter && String(row.branch_id ?? "") !== branchFilter) return false;
             if (productTypeFilter && String(row.product_type_id ?? "") !== productTypeFilter) return false;
@@ -162,6 +208,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
             if (!q) return true;
             const hay = [
                 row.job_order_no,
+                row.status,
                 row.product_description,
                 row.product_code,
                 row.product_type_name,
@@ -173,7 +220,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
                 .toLowerCase();
             return hay.includes(q);
         });
-    }, [jobOrders, searchQuery, workCenterFilter, branchFilter, productTypeFilter, dateFrom, dateTo, attentionFilter]);
+    }, [jobOrders, statusView, joStatusFilter, searchQuery, workCenterFilter, branchFilter, productTypeFilter, dateFrom, dateTo, attentionFilter]);
 
     const kpiCards = useMemo(() => {
         if (statusView !== "active") {
@@ -273,6 +320,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
 
     const hasActiveFilters = Boolean(
         kpiFilter ||
+            joStatusFilter ||
             searchQuery.trim() ||
             workCenterFilter ||
             branchFilter ||
@@ -303,6 +351,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
 
     const clearFilters = () => {
         setKpiFilter("");
+        setJoStatusFilter("");
         setSearchQuery("");
         setWorkCenterFilter("");
         setBranchFilter("");
@@ -323,6 +372,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
                 QUEUE_STATUS_VIEWS.find((v) => v.value === statusView)?.label || "Production Inspection";
             const parts: string[] = [];
             if (kpiFilter) parts.push(`KPI: ${kpiFilter}`);
+            if (joStatusFilter) parts.push(`Status: ${joStatusFilter}`);
             if (workCenterFilter) {
                 parts.push(wcOptions.find((o) => o.value === workCenterFilter)?.label || workCenterFilter);
             }
@@ -519,6 +569,21 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t text-xs">
                     <div className="flex flex-wrap items-center gap-2">
+                        {statusView === "active" && (
+                            <div className="w-56">
+                                <SearchableCombobox
+                                    value={joStatusFilter}
+                                    options={JO_STATUS_FILTER_OPTIONS}
+                                    placeholder="All Job Order Statuses"
+                                    searchPlaceholder="Filter status..."
+                                    className="h-8"
+                                    onChange={(v) => {
+                                        setJoStatusFilter(v);
+                                        setPage(1);
+                                    }}
+                                />
+                            </div>
+                        )}
                         <label className="inline-flex items-center gap-1.5 text-muted-foreground">
                             <span>Start from</span>
                             <input
@@ -565,199 +630,254 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
 
             {/* Table Card (min-h only, no max-h so Framer Motion never clips) */}
             <div className="rounded-xl border bg-card shadow-2xs overflow-hidden">
-                <div className="min-h-[440px] overflow-x-auto">
-                    {paginatedRows.length === 0 ? (
-                        <motion.div
-                            initial={{ opacity: 0, y: 8 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="flex min-h-[440px] flex-col items-center justify-center gap-2 p-8 text-center"
-                        >
-                            <ClipboardCheck className="h-10 w-10 text-muted-foreground/40" />
-                            <h2 className="text-base font-bold text-foreground">
-                                {jobOrders.length === 0
-                                    ? "No Job Orders in this view"
-                                    : "No Job Orders match your filters"}
-                            </h2>
-                            <p className="max-w-md text-xs text-muted-foreground">
-                                {jobOrders.length === 0
-                                    ? statusView === "active"
-                                        ? "Job Orders appear here once production sends them to For QA and Reconciliation."
-                                        : "No Job Orders were found for the selected historical view and date range."
-                                    : "Adjust your search or clear filters to see all available Job Orders."}
-                            </p>
-                            {hasActiveFilters && (
-                                <button
-                                    type="button"
-                                    onClick={clearFilters}
-                                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg border bg-background px-3.5 py-1.5 text-xs font-semibold hover:bg-muted transition cursor-pointer"
-                                >
-                                    <FilterX className="h-3.5 w-3.5" />
-                                    Clear Filters
-                                </button>
-                            )}
-                        </motion.div>
-                    ) : (
-                        <table className="w-full border-collapse text-xs">
-                            <thead>
-                                <tr className="border-b bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                    <th className="px-3.5 py-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("job_order_no")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Job Order {renderSortIcon("job_order_no")}
-                                        </button>
-                                    </th>
-                                    <th className="px-3.5 py-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("work_center")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Work Center / Line {renderSortIcon("work_center")}
-                                        </button>
-                                    </th>
-                                    <th className="px-3.5 py-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("product")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Product {renderSortIcon("product")}
-                                        </button>
-                                    </th>
-                                    <th className="px-3.5 py-2.5 text-right">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("output")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Shift Output {renderSortIcon("output")}
-                                        </button>
-                                    </th>
-                                    <th className="px-3.5 py-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("dates")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Start · Due {renderSortIcon("dates")}
-                                        </button>
-                                    </th>
-                                    <th className="px-3.5 py-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("status")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Inspection Status {renderSortIcon("status")}
-                                        </button>
-                                    </th>
-                                    <th className="px-3.5 py-2.5 text-right">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleSort("checks")}
-                                            className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
-                                        >
-                                            Checks {renderSortIcon("checks")}
-                                        </button>
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y">
-                                <AnimatePresence mode="popLayout" initial={false}>
-                                    {paginatedRows.map((row, idx) => (
-                                        <motion.tr
-                                            key={row.job_order_id}
-                                            initial={{ opacity: 0, y: -6 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, y: 6 }}
-                                            transition={{ duration: 0.14, delay: Math.min(idx * 0.02, 0.16) }}
-                                            tabIndex={0}
-                                            onClick={() => onOpenJobOrder(row.job_order_id)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === "Enter" || e.key === " ") {
-                                                    e.preventDefault();
-                                                    onOpenJobOrder(row.job_order_id);
-                                                }
-                                            }}
-                                            className="group cursor-pointer hover:bg-muted/40 focus:bg-muted/50 focus:outline-none transition-colors"
-                                        >
-                                            <td className="px-3.5 py-3 align-middle whitespace-nowrap">
-                                                <div className="font-bold text-foreground group-hover:text-primary transition-colors">
-                                                    {row.job_order_no}
-                                                </div>
-                                                <div className="text-[11px] text-muted-foreground">{row.branch_name}</div>
-                                            </td>
-                                            <td className="px-3.5 py-3 align-middle">
-                                                <div className="font-medium text-foreground">{row.work_center_name}</div>
-                                                {row.production_line_name && (
-                                                    <div className="text-[11px] text-muted-foreground">
-                                                        {row.production_line_name}
+                <div className="min-h-[440px] overflow-x-auto overflow-y-hidden">
+                    <AnimatePresence mode="wait">
+                        {paginatedRows.length === 0 ? (
+                            <motion.div
+                                key="queue-empty"
+                                initial={{ opacity: 0, y: 8 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -6 }}
+                                transition={{ duration: 0.15 }}
+                                className="flex min-h-[440px] flex-col items-center justify-center gap-2 p-8 text-center"
+                            >
+                                <ClipboardCheck className="h-10 w-10 text-muted-foreground/40" />
+                                <h2 className="text-base font-bold text-foreground">
+                                    {jobOrders.length === 0
+                                        ? "No Job Orders in this view"
+                                        : "No Job Orders match your filters"}
+                                </h2>
+                                <p className="max-w-md text-xs text-muted-foreground">
+                                    {jobOrders.length === 0
+                                        ? statusView === "active"
+                                            ? "Job Orders appear here once they enter In Production, Production Completed, or For QA and Reconciliation."
+                                            : "No Job Orders were found for the selected historical view and date range."
+                                        : "Adjust your search or clear filters to see all available Job Orders."}
+                                </p>
+                                {hasActiveFilters && (
+                                    <button
+                                        type="button"
+                                        onClick={clearFilters}
+                                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border bg-background px-3.5 py-1.5 text-xs font-semibold hover:bg-muted transition cursor-pointer"
+                                    >
+                                        <FilterX className="h-3.5 w-3.5" />
+                                        Clear Filters
+                                    </button>
+                                )}
+                            </motion.div>
+                        ) : (
+                            <motion.div
+                                key="queue-table"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                exit={{ opacity: 0 }}
+                                transition={{ duration: 0.14 }}
+                            >
+                                <table className="w-full min-w-[1060px] table-fixed border-collapse text-xs">
+                                    <colgroup>
+                                        <col className="w-[19%]" />
+                                        <col className="w-[15%]" />
+                                        <col className="w-[23%]" />
+                                        <col className="w-[13%]" />
+                                        <col className="w-[12%]" />
+                                        <col className="w-[12%]" />
+                                        <col className="w-[6%]" />
+                                    </colgroup>
+                                    <thead>
+                                        <tr className="border-b bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                            <th className="px-3.5 py-2.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("job_order_no")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Job Order {renderSortIcon("job_order_no")}
+                                                </button>
+                                            </th>
+                                            <th className="px-3.5 py-2.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("work_center")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Work Center / Line {renderSortIcon("work_center")}
+                                                </button>
+                                            </th>
+                                            <th className="px-3.5 py-2.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("product")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Product {renderSortIcon("product")}
+                                                </button>
+                                            </th>
+                                            <th className="px-3.5 py-2.5 text-right">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("output")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Shift Output {renderSortIcon("output")}
+                                                </button>
+                                            </th>
+                                            <th className="px-3.5 py-2.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("dates")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Start · Due {renderSortIcon("dates")}
+                                                </button>
+                                            </th>
+                                            <th className="px-3.5 py-2.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("status")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Inspection Status {renderSortIcon("status")}
+                                                </button>
+                                            </th>
+                                            <th className="px-3.5 py-2.5 text-right">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleSort("checks")}
+                                                    className="inline-flex items-center gap-1 hover:text-foreground transition cursor-pointer"
+                                                >
+                                                    Checks {renderSortIcon("checks")}
+                                                </button>
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <motion.tbody
+                                        key={`${statusView}|${joStatusFilter}|${safePage}|${pageSize}|${sortCol}|${sortDir}|${kpiFilter}|${workCenterFilter}|${branchFilter}|${productTypeFilter}|${attentionFilter}`}
+                                        variants={TABLE_BODY_VARIANTS}
+                                        initial="hidden"
+                                        animate="visible"
+                                        className="divide-y"
+                                    >
+                                        {paginatedRows.map((row) => (
+                                            <motion.tr
+                                                key={`${sortCol}-${sortDir}-${safePage}-${row.job_order_id}`}
+                                                variants={TABLE_ROW_VARIANTS}
+                                                tabIndex={0}
+                                                onClick={() => onOpenJobOrder(row.job_order_id)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter" || e.key === " ") {
+                                                        e.preventDefault();
+                                                        onOpenJobOrder(row.job_order_id);
+                                                    }
+                                                }}
+                                                className="group cursor-pointer hover:bg-muted/40 focus:bg-muted/50 focus:outline-none transition-colors"
+                                            >
+                                                <td className="px-3.5 py-3 align-middle">
+                                                    <div
+                                                        title={row.job_order_no}
+                                                        className="truncate font-bold text-foreground group-hover:text-primary transition-colors"
+                                                    >
+                                                        {row.job_order_no}
                                                     </div>
-                                                )}
-                                            </td>
-                                            <td className="px-3.5 py-3 align-middle min-w-[220px]">
-                                                <div className="font-semibold text-foreground leading-snug">
-                                                    {row.product_description}
-                                                </div>
-                                                <div className="text-[11px] text-muted-foreground">
-                                                    {row.product_type_name}
-                                                    {row.product_code !== "-" ? ` · ${row.product_code}` : ""}
-                                                </div>
-                                            </td>
-                                            <td className="px-3.5 py-3 align-middle text-right tabular-nums whitespace-nowrap">
-                                                <div className="font-semibold text-foreground">
-                                                    {formatQuantity(row.logged_shift_quantity)}{" "}
-                                                    <span className="font-normal text-muted-foreground">
-                                                        / {formatQuantity(row.target_quantity)}{" "}
-                                                        {row.uom_shortcut !== "-" ? row.uom_shortcut : ""}
+                                                    <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+                                                        <span
+                                                            title={row.status}
+                                                            className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.2 text-[10px] font-semibold ${getJoStatusPillClasses(
+                                                                row.status
+                                                            )}`}
+                                                        >
+                                                            {row.status}
+                                                        </span>
+                                                        <span
+                                                            title={row.branch_name}
+                                                            className="truncate text-[11px] text-muted-foreground"
+                                                        >
+                                                            {row.branch_name}
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-3.5 py-3 align-middle">
+                                                    <div
+                                                        title={row.work_center_name}
+                                                        className="truncate font-medium text-foreground"
+                                                    >
+                                                        {row.work_center_name}
+                                                    </div>
+                                                    {row.production_line_name && (
+                                                        <div
+                                                            title={row.production_line_name}
+                                                            className="truncate text-[11px] text-muted-foreground"
+                                                        >
+                                                            {row.production_line_name}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="px-3.5 py-3 align-middle">
+                                                    <div
+                                                        title={row.product_description}
+                                                        className="truncate font-semibold text-foreground leading-snug"
+                                                    >
+                                                        {row.product_description}
+                                                    </div>
+                                                    <div
+                                                        title={`${row.product_type_name}${row.product_code !== "-" ? ` · ${row.product_code}` : ""}`}
+                                                        className="truncate text-[11px] text-muted-foreground"
+                                                    >
+                                                        {row.product_type_name}
+                                                        {row.product_code !== "-" ? ` · ${row.product_code}` : ""}
+                                                    </div>
+                                                </td>
+                                                <td className="px-3.5 py-3 align-middle text-right tabular-nums">
+                                                    <div className="truncate font-semibold text-foreground">
+                                                        {formatQuantity(row.logged_shift_quantity)}{" "}
+                                                        <span className="font-normal text-muted-foreground">
+                                                            / {formatQuantity(row.target_quantity)}{" "}
+                                                            {row.uom_shortcut !== "-" ? row.uom_shortcut : ""}
+                                                        </span>
+                                                    </div>
+                                                    <div className="truncate text-[11px] text-muted-foreground">
+                                                        {row.total_yield_rows > 0
+                                                            ? `${row.inspected_yield_rows} of ${row.total_yield_rows} shift${row.total_yield_rows === 1 ? "" : "s"} checked`
+                                                            : "No shift logs"}
+                                                    </div>
+                                                </td>
+                                                <td className="px-3.5 py-3 align-middle tabular-nums">
+                                                    <div className="truncate text-foreground">{row.start_date || "-"}</div>
+                                                    <div
+                                                        className={`truncate text-[11px] ${
+                                                            row.is_overdue
+                                                                ? "font-semibold text-destructive"
+                                                                : "text-muted-foreground"
+                                                        }`}
+                                                    >
+                                                        Due: {row.end_date || "-"}
+                                                        {row.is_overdue ? " (Overdue)" : ""}
+                                                    </div>
+                                                </td>
+                                                <td className="px-3.5 py-3 align-middle">
+                                                    <span
+                                                        className={`inline-flex max-w-full items-center truncate rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getStateBadgeClasses(
+                                                            row.inspection_state
+                                                        )}`}
+                                                    >
+                                                        {row.inspection_state_label}
                                                     </span>
-                                                </div>
-                                                <div className="text-[11px] text-muted-foreground">
-                                                    {row.total_yield_rows > 0
-                                                        ? `${row.inspected_yield_rows} of ${row.total_yield_rows} shift${row.total_yield_rows === 1 ? "" : "s"} checked`
-                                                        : "No shift logs"}
-                                                </div>
-                                            </td>
-                                            <td className="px-3.5 py-3 align-middle whitespace-nowrap tabular-nums">
-                                                <div className="text-foreground">{row.start_date || "-"}</div>
-                                                <div
-                                                    className={`text-[11px] ${
-                                                        row.is_overdue
-                                                            ? "font-semibold text-destructive"
-                                                            : "text-muted-foreground"
-                                                    }`}
-                                                >
-                                                    Due: {row.end_date || "-"}
-                                                    {row.is_overdue ? " (Overdue)" : ""}
-                                                </div>
-                                            </td>
-                                            <td className="px-3.5 py-3 align-middle whitespace-nowrap">
-                                                <span
-                                                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getStateBadgeClasses(
-                                                        row.inspection_state
-                                                    )}`}
-                                                >
-                                                    {row.inspection_state_label}
-                                                </span>
-                                                {row.verified_good_qty > 0 || row.verified_bad_qty > 0 ? (
-                                                    <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
-                                                        Good {formatQuantity(row.verified_good_qty)} · Bad{" "}
-                                                        {formatQuantity(row.verified_bad_qty)}
-                                                    </div>
-                                                ) : null}
-                                            </td>
-                                            <td className="px-3.5 py-3 align-middle text-right tabular-nums font-semibold">
-                                                {row.inspection_count > 0 ? row.inspection_count : "-"}
-                                            </td>
-                                        </motion.tr>
-                                    ))}
-                                </AnimatePresence>
-                            </tbody>
-                        </table>
-                    )}
+                                                    {row.verified_good_qty > 0 || row.verified_bad_qty > 0 ? (
+                                                        <div className="mt-1 truncate text-[11px] text-muted-foreground tabular-nums">
+                                                            Good {formatQuantity(row.verified_good_qty)} · Bad{" "}
+                                                            {formatQuantity(row.verified_bad_qty)}
+                                                        </div>
+                                                    ) : null}
+                                                </td>
+                                                <td className="px-3.5 py-3 align-middle text-right tabular-nums font-semibold">
+                                                    {row.inspection_count > 0 ? row.inspection_count : "-"}
+                                                </td>
+                                            </motion.tr>
+                                        ))}
+                                    </motion.tbody>
+                                </table>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
                 </div>
 
                 {/* Pagination Bar */}

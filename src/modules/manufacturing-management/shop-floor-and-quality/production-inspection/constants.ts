@@ -11,9 +11,22 @@ export const QA_TEMPLATE_CREATION_ROUTE =
  * Job order statuses owned/referenced by Production Inspection.
  * Kept isolated inside this module per workspace module-isolation rules.
  */
+export const IN_PRODUCTION_JOB_ORDER_STATUS = "In Production";
+export const PRODUCTION_COMPLETED_JOB_ORDER_STATUS = "Production Completed";
 export const ACTIVE_QA_JOB_ORDER_STATUS = "For QA and Reconciliation";
 export const POST_INSPECTION_JOB_ORDER_STATUS = "For Closing";
 export const CLOSED_JOB_ORDER_STATUS = "Closed";
+
+export const INSPECTABLE_JOB_ORDER_STATUSES = [
+    IN_PRODUCTION_JOB_ORDER_STATUS,
+    PRODUCTION_COMPLETED_JOB_ORDER_STATUS,
+    ACTIVE_QA_JOB_ORDER_STATUS,
+] as const;
+
+export function isInspectableJobOrderStatus(status: string | null | undefined): boolean {
+    if (!status) return false;
+    return (INSPECTABLE_JOB_ORDER_STATUSES as readonly string[]).includes(status);
+}
 
 export const PRODUCTION_STAGE_CODES = ["ini", "ipqc", "fqc"] as const;
 export type ProductionStageCode = (typeof PRODUCTION_STAGE_CODES)[number];
@@ -85,7 +98,7 @@ export const DEVIATION_REASON_OPTIONS = [
 ] as const;
 
 export const QUEUE_STATUS_VIEWS = [
-    { value: "active", label: "For QA & Reconciliation (Active)" },
+    { value: "active", label: "Active Production & QA" },
     { value: "for_closing", label: "For Closing (Read-Only)" },
     { value: "closed", label: "Closed (Read-Only)" },
 ] as const;

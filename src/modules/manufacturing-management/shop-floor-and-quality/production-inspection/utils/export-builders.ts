@@ -139,16 +139,17 @@ export function buildInspectionReportHtml(
         const firstLine = clsLines[0];
         const plan = calculateSamplingPlan(samplingCfg, cls, run.inspected_lot_qty, run.inspection_type);
         const totalDef = clsLines.reduce((acc, l) => acc + l.defective_qty, 0);
+        const failedCount = clsLines.filter((l) => l.defective_qty > 0).length;
         const ac = firstLine?.ac_limit ?? plan.ac;
         const re = firstLine?.re_limit ?? plan.re;
         const isRej = totalDef >= re;
         return `<tr>
-            <td>${cls}</td>
+            <td>${cls} (${clsLines.length} check${clsLines.length === 1 ? "" : "s"})</td>
             <td class="c">${esc(firstLine?.code_letter || plan.codeLetter)}</td>
-            <td class="r">${plan.isFullLot ? `All (${formatCount(plan.sampleSize)})` : formatCount(plan.sampleSize)}</td>
+            <td class="r">${plan.isFullLot ? `All (${formatCount(plan.sampleSize)})` : formatCount(plan.sampleSize)} / check</td>
             <td class="r">${ac}</td>
-            <td class="r">${re}</td>
-            <td class="r">${totalDef}</td>
+            <td class="r">${re}+</td>
+            <td class="r">${totalDef} (${failedCount}/${clsLines.length} failed)</td>
             <td class="c"><span class="${isRej ? "ng" : "ok"}">${isRej ? "Reject" : "Accept"}</span></td>
         </tr>`;
     }).join("");
@@ -188,7 +189,7 @@ export function buildInspectionReportHtml(
         <table>
             <thead>
                 <tr><th colspan="7">Sampling Plan: ${isFixed ? `Fixed Sample (${formatCount(samplingCfg.fixed_sample_size)} pcs, zero defects allowed)` : `ISO 2859-1 Single Sampling (Normal, Level ${esc(samplingCfg.sampling_level)})`}</th></tr>
-                <tr><th>Class</th><th class="c">Code</th><th class="r">Sample (n)</th><th class="r">Accept &le;</th><th class="r">Reject &ge;</th><th class="r">Defective</th><th class="c">Result</th></tr>
+                <tr><th>Class</th><th class="c">Code</th><th class="r">Sample / Check</th><th class="r">Max Allowed Defects</th><th class="r">Fails At (Defects)</th><th class="r">Total Defects (All Checks)</th><th class="c">Result</th></tr>
             </thead>
             <tbody>${classRowsHtml}</tbody>
         </table>
@@ -234,7 +235,7 @@ export function buildInspectionReportHtml(
 
         <div class="ft">
             <span>System Record: ${esc(run.record_no)}</span>
-            <span>Defective counts per class are summed conservatively across characteristics.</span>
+            <span>Total Defects adds up defective entries across every check in each class.</span>
             <span>Uncontrolled when printed. Verify against system record.</span>
         </div>
     </div>`;
@@ -375,10 +376,10 @@ export async function exportInspectionRecordExcel(
     wsVerd.columns = [
         { key: "cls", width: 16 },
         { key: "code", width: 14 },
-        { key: "sample", width: 16 },
-        { key: "ac", width: 14 },
-        { key: "re", width: 14 },
-        { key: "def", width: 16 },
+        { key: "sample", width: 18 },
+        { key: "ac", width: 22 },
+        { key: "re", width: 20 },
+        { key: "def", width: 26 },
         { key: "res", width: 16 },
     ];
     wsVerd.mergeCells("A1:G1");
@@ -389,7 +390,7 @@ export async function exportInspectionRecordExcel(
     vBanner.alignment = { vertical: "middle", indent: 1 };
     wsVerd.getRow(1).height = 26;
 
-    const vHdr = wsVerd.addRow(["Defect Class", "Code Letter", "Planned Sample", "Accept <=", "Reject >=", "Defective Found", "Class Verdict"]);
+    const vHdr = wsVerd.addRow(["Defect Class", "Code Letter", "Sample / Check", "Max Allowed Defects", "Fails At (Defects)", "Total Defects (All Checks)", "Class Verdict"]);
     vHdr.height = 22;
     vHdr.eachCell((c) => {
         c.fill = subHeaderFill;
@@ -421,7 +422,7 @@ export async function exportInspectionRecordExcel(
             clsLines[0]?.code_letter || plan.codeLetter,
             plan.sampleSize,
             ac,
-            re,
+            `${re}+`,
             totalDef,
             rejected ? "Reject" : "Accept",
         ]);
@@ -451,7 +452,7 @@ export async function exportInspectionRecordExcel(
         { key: "code", width: 11 },
         { key: "planN", width: 13 },
         { key: "actN", width: 13 },
-        { key: "acRe", width: 12 },
+        { key: "acRe", width: 18 },
         { key: "def", width: 12 },
         { key: "minR", width: 14 },
         { key: "maxR", width: 14 },
@@ -480,7 +481,7 @@ export async function exportInspectionRecordExcel(
         "Code",
         "Planned n",
         "Actual n",
-        "Ac / Re",
+        "Max / Fail Defects",
         "Defective",
         "Lowest Reading",
         "Highest Reading",

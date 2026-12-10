@@ -40,6 +40,7 @@ export interface ClassVerdictSummary {
     defectClass: DefectClass;
     lineCount: number;
     recordedCount: number;
+    failedLineCount: number;
     totalDefectives: number;
     plan: SamplingPlanResult;
     rejected: boolean;
@@ -269,6 +270,7 @@ export function computeRunVerdict(
         const clsLines = lines.filter((l) => l.defectClass === cls);
         const plan = calculateSamplingPlan(sampling, cls, lotSize, inspectionType);
         const recordedCount = clsLines.filter((l) => l.defectiveQty !== null).length;
+        const failedLineCount = clsLines.filter((l) => l.defectiveQty !== null && l.defectiveQty > 0).length;
         const totalDefectives = clsLines.reduce((acc, l) => acc + (l.defectiveQty && l.defectiveQty > 0 ? l.defectiveQty : 0), 0);
         const rejected = clsLines.length > 0 && totalDefectives >= plan.re;
         const status: ClassVerdictSummary["status"] = rejected
@@ -281,6 +283,7 @@ export function computeRunVerdict(
             defectClass: cls,
             lineCount: clsLines.length,
             recordedCount,
+            failedLineCount,
             totalDefectives,
             plan,
             rejected,

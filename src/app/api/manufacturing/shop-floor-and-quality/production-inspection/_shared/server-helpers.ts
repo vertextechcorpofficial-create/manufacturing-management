@@ -4,6 +4,8 @@ import {
     ACTIVE_QA_JOB_ORDER_STATUS,
     CLOSED_JOB_ORDER_STATUS,
     DISPOSITION_OPTIONS,
+    INSPECTABLE_JOB_ORDER_STATUSES,
+    isInspectableJobOrderStatus,
     POST_INSPECTION_JOB_ORDER_STATUS,
     PRODUCTION_STAGE_CODES,
     type InspectionDisposition,
@@ -756,7 +758,7 @@ function buildJobOrderQueueRow(
     } else if (statusStr === POST_INSPECTION_JOB_ORDER_STATUS) {
         inspectionState = "for_closing";
         inspectionStateLabel = POST_INSPECTION_JOB_ORDER_STATUS;
-    } else if (completion.allFinalComplete) {
+    } else if (statusStr === ACTIVE_QA_JOB_ORDER_STATUS && completion.allFinalComplete) {
         inspectionState = "ready_for_closing";
         inspectionStateLabel = "Ready for Closing";
     } else if (completion.hasHold || completion.hasRework) {
@@ -814,12 +816,6 @@ function buildJobOrderQueueRow(
     };
 }
 
-function statusForQueueView(view: QueueStatusView): string {
-    if (view === "for_closing") return POST_INSPECTION_JOB_ORDER_STATUS;
-    if (view === "closed") return CLOSED_JOB_ORDER_STATUS;
-    return ACTIVE_QA_JOB_ORDER_STATUS;
-}
-
 export async function loadProductionInspectionQueue(options: {
     statusView?: QueueStatusView;
     page?: number;
@@ -831,14 +827,21 @@ export async function loadProductionInspectionQueue(options: {
         options.statusView === "for_closing" || options.statusView === "closed"
             ? options.statusView
             : "active";
-    const targetStatus = statusForQueueView(statusView);
 
     const joParams = new URLSearchParams({
-        "filter[status][_eq]": targetStatus,
         fields: "job_order_id,job_order_no,status,product_id,branch_id,target_quantity,actual_quantity_produced,completed_quantity,start_date,end_date,primary_work_center_id,uom_id,created_at,modified_at",
         sort: "-job_order_id",
         limit: "-1",
     });
+
+    if (statusView === "active") {
+        joParams.set("filter[status][_in]", INSPECTABLE_JOB_ORDER_STATUSES.join(","));
+    } else {
+        joParams.set(
+            "filter[status][_eq]",
+            statusView === "for_closing" ? POST_INSPECTION_JOB_ORDER_STATUS : CLOSED_JOB_ORDER_STATUS
+        );
+    }
 
     if (options.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(options.dateFrom)) {
         joParams.set("filter[start_date][_gte]", options.dateFrom);
@@ -868,7 +871,11 @@ export async function loadProductionInspectionQueue(options: {
             "Fetch products"
         ),
         directusRequest<Record<string, unknown>[]>(`/items/product_type?fields=id,name&limit=-1`, {}, "Fetch product types"),
-        directusRequest<Record<string, unknown>[]>(`/items/branches?fields=id,branch_name&limit=-1`, {}, "Fetch branches"),
+        directusRequest<Record<string, unknown>[]>(
+            `/items/branches?fields=id,branch_name,isActive&filter[isActive][_eq]=1&limit=-1`,
+            {},
+            "Fetch active branches"
+        ),
         directusRequest<Record<string, unknown>[]>(
             `/items/manufacturing_work_centers?fields=work_center_id,work_center_name,production_line_id&limit=-1`,
             {},
@@ -887,7 +894,18 @@ export async function loadProductionInspectionQueue(options: {
         fetchConfiguredTimeZone(),
     ]);
 
-    const allJos = Array.isArray(jobOrdersRaw) ? jobOrdersRaw : [];
+    const branchMap = new Map<number, string>();
+    for (const b of Array.isArray(branchesRaw) ? branchesRaw : []) {
+        if (!toBool(b.isActive, false)) continue;
+        const id = relationId(b.id, ["id"]);
+        const name = textOrEmpty(b.branch_name);
+        if (id && name) branchMap.set(id, name);
+    }
+
+    const allJos = (Array.isArray(jobOrdersRaw) ? jobOrdersRaw : []).filter((jo) => {
+        const branchId = relationId(jo.branch_id, ["id"]);
+        return branchId !== null && branchMap.has(branchId);
+    });
     const totalCount = allJos.length;
 
     // For historical views (for_closing / closed), slice server-side before fetching child tables
@@ -937,13 +955,6 @@ export async function loadProductionInspectionQueue(options: {
         const id = relationId(pt.id, ["id"]);
         const name = textOrEmpty(pt.name);
         if (id && name) productTypeMap.set(id, name);
-    }
-
-    const branchMap = new Map<number, string>();
-    for (const b of Array.isArray(branchesRaw) ? branchesRaw : []) {
-        const id = relationId(b.id, ["id"]);
-        const name = textOrEmpty(b.branch_name);
-        if (id && name) branchMap.set(id, name);
     }
 
     const lineNameMap = new Map<number, string>();
@@ -1019,7 +1030,6 @@ export async function loadProductionInspectionQueue(options: {
     );
 
     const wcFilterMap = new Map<number, string>();
-    const brFilterMap = new Map<number, string>();
     const ptFilterMap = new Map<number, string>();
     for (const row of jobOrders) {
         if (row.work_center_id && row.work_center_name !== "-") {
@@ -1027,9 +1037,6 @@ export async function loadProductionInspectionQueue(options: {
                 row.work_center_id,
                 row.production_line_name ? `${row.work_center_name} (${row.production_line_name})` : row.work_center_name
             );
-        }
-        if (row.branch_id && row.branch_name !== "-") {
-            brFilterMap.set(row.branch_id, row.branch_name);
         }
         if (row.product_type_id && row.product_type_name !== "-") {
             ptFilterMap.set(row.product_type_id, row.product_type_name);
@@ -1045,7 +1052,7 @@ export async function loadProductionInspectionQueue(options: {
         statusView,
         jobOrders,
         workCenters: toSortedOptions(wcFilterMap),
-        branches: toSortedOptions(brFilterMap),
+        branches: toSortedOptions(branchMap),
         productTypes: toSortedOptions(ptFilterMap),
         timeZone,
         todayInZone: todayStr,
@@ -1069,8 +1076,8 @@ export async function loadProductionInspectionQueueBootstrap(): Promise<{
             error instanceof ProductionInspectionApiError
                 ? error.message
                 : error instanceof Error
-                  ? error.message
-                  : "Failed to load Production Inspection queue.";
+                    ? error.message
+                    : "Failed to load Production Inspection queue.";
         return { data: null, error: message };
     }
 }
@@ -1159,8 +1166,8 @@ export function parseRevisionSnapshot(
                         defectRaw === "Critical" || defectRaw === "Minor"
                             ? defectRaw
                             : toBool(p.is_critical, false)
-                              ? "Critical"
-                              : "Major";
+                                ? "Critical"
+                                : "Major";
                     const checkKindRaw = textOrEmpty(p.check_kind);
                     const checkKind: CheckKind =
                         checkKindRaw === "Attribute" || textOrEmpty(p.test_type) === "Pass/Fail"
@@ -1278,7 +1285,11 @@ export async function loadJobOrderHub(
             "Load products"
         ),
         directusRequest<Record<string, unknown>[]>(`/items/product_type?fields=id,name&limit=-1`, {}, "Load product types"),
-        directusRequest<Record<string, unknown>[]>(`/items/branches?fields=id,branch_name&limit=-1`, {}, "Load branches"),
+        directusRequest<Record<string, unknown>[]>(
+            `/items/branches?fields=id,branch_name,isActive&filter[isActive][_eq]=1&limit=-1`,
+            {},
+            "Fetch active branches"
+        ),
         directusRequest<Record<string, unknown>[]>(
             `/items/manufacturing_work_centers?fields=work_center_id,work_center_name,production_line_id&limit=-1`,
             {},
@@ -1321,6 +1332,7 @@ export async function loadJobOrderHub(
 
     const branchMap = new Map<number, string>();
     for (const b of Array.isArray(branchesRaw) ? branchesRaw : []) {
+        if (!toBool(b.isActive, false)) continue;
         const id = relationId(b.id, ["id"]);
         const name = textOrEmpty(b.branch_name);
         if (id && name) branchMap.set(id, name);
@@ -1465,8 +1477,8 @@ export async function loadJobOrderHub(
             tplProductId === joProductId
                 ? "exact_product"
                 : tplProductId !== null && tplProductId === joParentProductId
-                  ? "parent_product"
-                  : "product_type";
+                    ? "parent_product"
+                    : "product_type";
 
         const candidate: EligibleTemplateCandidate = {
             template_id: tplId,
@@ -1586,7 +1598,7 @@ export async function loadJobOrderHub(
         };
     });
 
-    const isReadOnly = jobOrder.status !== ACTIVE_QA_JOB_ORDER_STATUS;
+    const isReadOnly = !isInspectableJobOrderStatus(jobOrder.status);
     const canReconcileStatus =
         jobOrder.status === ACTIVE_QA_JOB_ORDER_STATUS && jobOrder.all_final_complete;
 
@@ -1832,9 +1844,10 @@ export async function submitInspectionRun(
     if (!jo) {
         throw new ProductionInspectionApiError(`Job Order #${jobOrderId} was not found.`, 404, "JOB_ORDER_NOT_FOUND");
     }
-    if (textOrEmpty(jo.status) !== ACTIVE_QA_JOB_ORDER_STATUS) {
+    const currentJoStatus = textOrEmpty(jo.status);
+    if (!isInspectableJobOrderStatus(currentJoStatus)) {
         throw new ProductionInspectionApiError(
-            `Job Order is currently "${textOrDash(jo.status)}" and can only be inspected while in "${ACTIVE_QA_JOB_ORDER_STATUS}".`,
+            `Job Order is currently "${textOrDash(jo.status)}" and can only be inspected while in ${INSPECTABLE_JOB_ORDER_STATUSES.map((s) => `"${s}"`).join(", ")}.`,
             409,
             "INVALID_JOB_ORDER_STATUS"
         );
@@ -2348,8 +2361,13 @@ export async function submitInspectionRun(
     }
 
     // Check Job Order completion & guarded transition to For Closing
+    // Only transitions once the Job Order has reached "For QA and Reconciliation"
     let transitionResult = { transitioned: false, transitionPending: false, warning: null as string | null };
-    if (payload.inspection_type === "fqc" && isCompletingDisposition(payload.disposition)) {
+    if (
+        currentJoStatus === ACTIVE_QA_JOB_ORDER_STATUS &&
+        payload.inspection_type === "fqc" &&
+        isCompletingDisposition(payload.disposition)
+    ) {
         transitionResult = await checkAndTransitionToForClosing(jobOrderId, newRunId, actor.userId, nowUtc);
     }
 
@@ -2382,7 +2400,7 @@ export async function submitInspectionRun(
         run: finalizedRun,
         jobOrderStatus: transitionResult.transitioned
             ? POST_INSPECTION_JOB_ORDER_STATUS
-            : ACTIVE_QA_JOB_ORDER_STATUS,
+            : currentJoStatus,
         transitionedToForClosing: transitionResult.transitioned,
         transitionPending: transitionResult.transitionPending,
         transitionWarning: transitionResult.warning,
