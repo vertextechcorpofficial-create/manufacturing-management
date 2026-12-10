@@ -191,16 +191,16 @@ export function WhatsNextBanner({
                 <p className="text-xs text-muted-foreground">{description}</p>
             </div>
             {actionLabel && actionHref ? (
-                <Button asChild size="sm" className="min-h-11 shrink-0 gap-1.5 px-4 text-xs font-semibold">
+                <Button asChild size="sm" className="shrink-0 gap-1.5 px-3 text-xs font-semibold">
                     <Link href={actionHref}>
                         {actionLabel}
-                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                 </Button>
             ) : actionLabel && onAction ? (
-                <Button type="button" size="sm" onClick={onAction} className="min-h-11 shrink-0 gap-1.5 px-4 text-xs font-semibold">
+                <Button type="button" size="sm" onClick={onAction} className="shrink-0 gap-1.5 px-3 text-xs font-semibold">
                     {actionLabel}
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
             ) : null}
         </div>
@@ -234,7 +234,7 @@ export function LockedGateCard({
                 </p>
             ) : null}
             {unlockHref && unlockLabel ? (
-                <Button asChild className="mt-5 min-h-11 gap-2 px-5 text-sm font-semibold">
+                <Button asChild className="mt-5 gap-2 px-4 text-xs font-semibold">
                     <Link href={unlockHref}>
                         {unlockLabel}
                         <ArrowRight className="h-4 w-4" aria-hidden="true" />

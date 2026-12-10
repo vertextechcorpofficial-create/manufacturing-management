@@ -86,7 +86,7 @@ export function buildDocumentHtml(options: {
                 .join("")}</div>`
             : "";
     const sigHtml = options.showSignatures
-        ? `<div class="sig-grid"><div class="sig-box">Production Supervisor</div><div class="sig-box">Quality Inspector</div><div class="sig-box">Warehouse Custodian</div></div>`
+        ? `<div class="sig-grid"><div class="sig-box"> </div><div class="sig-box"></div><div class="sig-box"></div></div>`
         : "";
 
     return `
@@ -104,8 +104,6 @@ export function buildDocumentHtml(options: {
         ${options.sectionsHtml}
         ${sigHtml}
         <div class="doc-footer">
-            <span>Shop Floor Execution Terminal</span>
-            <span>Printed copy — verify live system status before action.</span>
         </div>
     `;
 }
@@ -282,7 +280,7 @@ export function ExportToolbar({
                 variant="outline"
                 disabled={disabled}
                 onClick={onPrint}
-                className="min-h-11 gap-1.5 px-3.5 text-xs font-semibold"
+                className="gap-1.5 px-3 text-xs font-semibold"
             >
                 <Printer className="h-4 w-4" aria-hidden="true" />
                 Print / Save PDF
@@ -292,7 +290,7 @@ export function ExportToolbar({
                 variant="outline"
                 disabled={disabled}
                 onClick={onExportWord}
-                className="min-h-11 gap-1.5 px-3.5 text-xs font-semibold"
+                className="gap-1.5 px-3 text-xs font-semibold"
             >
                 <Download className="h-4 w-4" aria-hidden="true" />
                 Export Word
@@ -302,7 +300,7 @@ export function ExportToolbar({
                 variant="outline"
                 disabled={disabled || exportingExcel}
                 onClick={onExportExcel}
-                className="min-h-11 gap-1.5 px-3.5 text-xs font-semibold"
+                className="gap-1.5 px-3 text-xs font-semibold"
             >
                 {exportingExcel ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

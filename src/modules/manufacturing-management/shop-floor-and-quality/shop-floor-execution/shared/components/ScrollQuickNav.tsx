@@ -74,41 +74,54 @@ export function ScrollQuickNav() {
         });
     };
 
+    const showTop = canScroll && !atTop;
+    const showBottom = canScroll && !atBottom;
+
     return (
-        <AnimatePresence>
-            {canScroll ? (
-                <motion.div
-                    initial={{ opacity: 0, y: 14, scale: 0.94 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 14, scale: 0.94 }}
-                    transition={{ duration: 0.18 }}
-                    aria-label="Quick page navigation"
-                    className="fixed bottom-5 right-5 z-40 flex flex-col gap-1.5 rounded-2xl border border-border/80 bg-card/95 p-1.5 shadow-lg backdrop-blur-sm"
-                >
-                    <button
-                        type="button"
-                        onClick={() => scrollToEdge("top")}
-                        disabled={atTop}
-                        aria-label="Back to top"
-                        title="Back to top"
-                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-                    >
-                        <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                        <span>Top</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => scrollToEdge("bottom")}
-                        disabled={atBottom}
-                        aria-label="Jump to bottom"
-                        title="Jump to bottom"
-                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-                    >
-                        <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                        <span>Bottom</span>
-                    </button>
-                </motion.div>
-            ) : null}
-        </AnimatePresence>
+        <div
+            aria-label="Quick page navigation"
+            className="pointer-events-none fixed bottom-5 right-5 z-40 flex flex-col items-center gap-2.5"
+        >
+            <div className="h-11 w-11">
+                <AnimatePresence>
+                    {showTop ? (
+                        <motion.button
+                            key="scroll-top"
+                            type="button"
+                            initial={{ opacity: 0, scale: 0.85, y: 6 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.85, y: 6 }}
+                            transition={{ duration: 0.2, ease: "easeOut" }}
+                            onClick={() => scrollToEdge("top")}
+                            aria-label="Back to top"
+                            title="Back to top"
+                            className="pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-border/80 bg-card/95 text-foreground shadow-lg backdrop-blur-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                        >
+                            <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                        </motion.button>
+                    ) : null}
+                </AnimatePresence>
+            </div>
+            <div className="h-11 w-11">
+                <AnimatePresence>
+                    {showBottom ? (
+                        <motion.button
+                            key="scroll-bottom"
+                            type="button"
+                            initial={{ opacity: 0, scale: 0.85, y: -6 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.85, y: -6 }}
+                            transition={{ duration: 0.2, ease: "easeOut" }}
+                            onClick={() => scrollToEdge("bottom")}
+                            aria-label="Jump to bottom"
+                            title="Jump to bottom"
+                            className="pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-border/80 bg-card/95 text-foreground shadow-lg backdrop-blur-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                        >
+                            <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                        </motion.button>
+                    ) : null}
+                </AnimatePresence>
+            </div>
+        </div>
     );
 }

@@ -116,7 +116,7 @@ export default function ShiftOutputLoggingModule({
                                 aria-selected={activeTab === "record"}
                                 onClick={() => setActiveTab("record")}
                                 className={cn(
-                                    "inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                     activeTab === "record"
                                         ? "border-primary bg-primary/10 text-primary"
                                         : "border-border/70 bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -131,7 +131,7 @@ export default function ShiftOutputLoggingModule({
                                 aria-selected={activeTab === "history"}
                                 onClick={() => setActiveTab("history")}
                                 className={cn(
-                                    "inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                     activeTab === "history"
                                         ? "border-primary bg-primary/10 text-primary"
                                         : "border-border/70 bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground"

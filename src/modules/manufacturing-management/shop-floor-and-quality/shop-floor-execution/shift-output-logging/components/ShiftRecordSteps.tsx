@@ -279,11 +279,12 @@ export function ShiftRecordSteps({
             {
                 id: "material",
                 header: "Material",
+                width: "28%",
                 sortable: true,
                 sortValue: (r) => r.product_description || "",
                 searchValue: (r) => `${r.product_description || ""} ${r.batch_no || ""} ${r.mm_lot_name || ""}`,
                 render: (r) => (
-                    <div className="min-w-[180px]">
+                    <div>
                         <p className="font-semibold text-foreground">{dash(r.product_description)}</p>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                             <span>Lot: {dash(r.mm_lot_name)}</span>
@@ -299,6 +300,7 @@ export function ShiftRecordSteps({
             {
                 id: "remaining",
                 header: "Remaining Floor Stock",
+                width: "15%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => r.remaining_wip_quantity,
@@ -311,6 +313,7 @@ export function ShiftRecordSteps({
             {
                 id: "expected",
                 header: "Expected Usage",
+                width: "13%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => expectedByKey[r.key] ?? 0,
@@ -323,6 +326,7 @@ export function ShiftRecordSteps({
             {
                 id: "actual",
                 header: "Actual Used",
+                width: "19%",
                 align: "right",
                 render: (r) => {
                     const val = actualQtyMap[r.key] ?? String(expectedByKey[r.key] ?? 0);
@@ -367,6 +371,7 @@ export function ShiftRecordSteps({
             {
                 id: "variance",
                 header: "Difference",
+                width: "13%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => Number(actualQtyMap[r.key] ?? expectedByKey[r.key] ?? 0) - (expectedByKey[r.key] ?? 0),
@@ -398,6 +403,7 @@ export function ShiftRecordSteps({
             {
                 id: "topUp",
                 header: "Stock",
+                width: "12%",
                 align: "right",
                 render: (r) => (
                     <Button
@@ -475,7 +481,7 @@ export function ShiftRecordSteps({
                             </p>
                         </div>
                     </div>
-                    <Button type="button" onClick={onStartNewShift} className="min-h-11 shrink-0 px-4 text-xs font-semibold">
+                    <Button type="button" onClick={onStartNewShift} className="shrink-0 px-4 text-xs font-semibold">
                         Start New Shift Entry
                     </Button>
                 </div>
@@ -503,12 +509,11 @@ export function ShiftRecordSteps({
                                     value={productionDate}
                                     disabled={submittedSuccess}
                                     onChange={(e) => setProductionDate(e.target.value)}
-                                    className="min-h-11"
                                 />
                             </div>
                             <div className="space-y-1.5">
                                 <Label htmlFor="shift-day" className="text-sm font-semibold">Production Day</Label>
-                                <Input id="shift-day" value={`Day ${productionDay}`} disabled className="min-h-11 bg-muted/40" />
+                                <Input id="shift-day" value={`Day ${productionDay}`} disabled className="bg-muted/40" />
                             </div>
                         </div>
 
@@ -581,7 +586,6 @@ export function ShiftRecordSteps({
                                         disabled={submittedSuccess}
                                         onChange={(e) => setRejectionRemarks(e.target.value)}
                                         placeholder="Additional defect details..."
-                                        className="min-h-11"
                                     />
                                 </div>
                             </div>
@@ -619,7 +623,7 @@ export function ShiftRecordSteps({
                                 variant="outline"
                                 disabled={savingDraft || submittedSuccess}
                                 onClick={onSaveDraft}
-                                className="min-h-11 gap-2 px-4 text-xs font-semibold"
+                                className="gap-2 px-4 text-xs font-semibold"
                             >
                                 <Save className="h-4 w-4" aria-hidden="true" />
                                 {savingDraft ? "Saving Draft..." : "Save Draft"}
@@ -627,7 +631,7 @@ export function ShiftRecordSteps({
                             <Button
                                 type="button"
                                 onClick={() => goToStep(2)}
-                                className="min-h-11 gap-2 px-5 text-xs font-semibold"
+                                className="gap-2 px-5 text-xs font-semibold"
                             >
                                 Next: Floor Material Usage
                                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -665,6 +669,7 @@ export function ShiftRecordSteps({
                             searchPlaceholder="Search material description, batch, or storage location..."
                             defaultPageSize={10}
                             minHeightClass="min-h-[320px]"
+                            tableMinWidthClass="min-w-[900px]"
                             emptyTitle="No floor material lots found"
                             emptyDescription="Ensure materials are staged on the floor for this production order."
                         />
@@ -698,7 +703,7 @@ export function ShiftRecordSteps({
                                         )}
                                     />
                                 </div>
-                                <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-xs font-semibold text-foreground">
+                                <label className="flex cursor-pointer items-center gap-2.5 py-1 text-xs font-semibold text-foreground">
                                     <Checkbox
                                         checked={approveVariance}
                                         disabled={submittedSuccess}
@@ -717,7 +722,7 @@ export function ShiftRecordSteps({
                                 type="button"
                                 variant="outline"
                                 onClick={() => setStep(1)}
-                                className="min-h-11 gap-2 px-4 text-xs font-semibold"
+                                className="gap-2 px-4 text-xs font-semibold"
                             >
                                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                                 Back to Output
@@ -728,7 +733,7 @@ export function ShiftRecordSteps({
                                     variant="outline"
                                     disabled={savingDraft || submittedSuccess}
                                     onClick={onSaveDraft}
-                                    className="min-h-11 gap-2 px-4 text-xs font-semibold"
+                                    className="gap-2 px-4 text-xs font-semibold"
                                 >
                                     <Save className="h-4 w-4" aria-hidden="true" />
                                     Save Draft
@@ -736,7 +741,7 @@ export function ShiftRecordSteps({
                                 <Button
                                     type="button"
                                     onClick={() => goToStep(3)}
-                                    className="min-h-11 gap-2 px-5 text-xs font-semibold"
+                                    className="gap-2 px-5 text-xs font-semibold"
                                 >
                                     Next: Review &amp; Submit
                                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -790,7 +795,7 @@ export function ShiftRecordSteps({
                                 type="button"
                                 variant="outline"
                                 onClick={() => setShowReportPreview((p) => !p)}
-                                className="min-h-11 px-4 text-xs font-semibold"
+                                className="px-4 text-xs font-semibold"
                             >
                                 {showReportPreview ? "Hide Shift Closure Report Preview" : "Preview Printable Shift Closure Report"}
                             </Button>
@@ -808,7 +813,7 @@ export function ShiftRecordSteps({
                                 variant="outline"
                                 disabled={submittingShift}
                                 onClick={() => setStep(2)}
-                                className="min-h-11 gap-2 px-4 text-xs font-semibold"
+                                className="gap-2 px-4 text-xs font-semibold"
                             >
                                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                                 Back to Material Usage
@@ -818,13 +823,13 @@ export function ShiftRecordSteps({
                                     type="button"
                                     disabled={submittingShift}
                                     onClick={() => void onSubmitShift()}
-                                    className="min-h-11 gap-2 bg-emerald-600 px-6 text-xs font-semibold text-white hover:bg-emerald-500"
+                                    className="gap-2 bg-emerald-600 px-6 text-xs font-semibold text-white hover:bg-emerald-500"
                                 >
                                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                                     {submittingShift ? "Submitting Shift..." : "Confirm & Submit Shift"}
                                 </Button>
                             ) : (
-                                <Button type="button" onClick={onStartNewShift} className="min-h-11 px-5 text-xs font-semibold">
+                                <Button type="button" onClick={onStartNewShift} className="px-5 text-xs font-semibold">
                                     Start New Shift Entry
                                 </Button>
                             )}

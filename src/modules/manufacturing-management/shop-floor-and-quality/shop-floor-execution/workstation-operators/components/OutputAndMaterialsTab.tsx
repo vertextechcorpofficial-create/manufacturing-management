@@ -74,6 +74,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "orderNo",
                 header: "Order / Stock Allocation",
+                width: "30%",
                 sortable: true,
                 sortValue: (row) => row.orderNo,
                 render: (row) => (
@@ -86,6 +87,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "target",
                 header: "Target",
+                width: "14%",
                 sortable: true,
                 align: "right",
                 sortValue: (row) => row.targetQuantity,
@@ -94,6 +96,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "good",
                 header: "Good Output",
+                width: "14%",
                 sortable: true,
                 align: "right",
                 sortValue: (row) => row.good,
@@ -106,6 +109,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "defective",
                 header: "Rejected / Defective",
+                width: "14%",
                 sortable: true,
                 align: "right",
                 sortValue: (row) => row.nad,
@@ -118,6 +122,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "produced",
                 header: "Total Made",
+                width: "14%",
                 sortable: true,
                 align: "right",
                 sortValue: (row) => row.totalProduced,
@@ -126,6 +131,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "remaining",
                 header: "Remaining",
+                width: "14%",
                 sortable: true,
                 align: "right",
                 sortValue: (row) => row.remaining,
@@ -144,6 +150,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "material",
                 header: "Material",
+                width: "22%",
                 sortable: true,
                 sortValue: (r) => r.line.productDescription || "",
                 searchValue: (r) =>
@@ -155,6 +162,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "location",
                 header: "Storage Location",
+                width: "14%",
                 sortable: true,
                 sortValue: (r) => r.lot?.storageLocation || r.lot?.lotName || "",
                 render: (r) => <span className="text-xs text-foreground">{dash(r.lot?.storageLocation || r.lot?.lotName)}</span>,
@@ -162,6 +170,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "batch",
                 header: "Batch No.",
+                width: "13%",
                 sortable: true,
                 sortValue: (r) => r.lot?.batchNo || "",
                 render: (r) => <span className="font-mono text-xs text-muted-foreground">{dash(r.lot?.batchNo)}</span>,
@@ -169,6 +178,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "status",
                 header: "Stock Status",
+                width: "13%",
                 sortable: true,
                 sortValue: (r) => r.lot?.status || "",
                 render: (r) => (
@@ -180,6 +190,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "uom",
                 header: "Unit",
+                width: "6%",
                 sortable: true,
                 sortValue: (r) => r.line.unitShortcut || "",
                 render: (r) => <span className="text-xs text-muted-foreground">{dash(r.line.unitShortcut)}</span>,
@@ -187,6 +198,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "reserved",
                 header: "Reserved",
+                width: "8%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => (r.lot ? r.lot.allocated : r.line.reserved),
@@ -199,6 +211,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "added",
                 header: "Added Stock",
+                width: "8%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => (r.lot ? r.lot.additional : r.line.additional),
@@ -211,6 +224,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "used",
                 header: "Used",
+                width: "8%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => (r.lot ? r.lot.consumed : r.line.consumed),
@@ -223,6 +237,7 @@ export function OutputAndMaterialsTab({
             {
                 id: "remaining",
                 header: "Remaining",
+                width: "8%",
                 sortable: true,
                 align: "right",
                 sortValue: (r) => (r.lot ? r.lot.remaining : r.line.remaining),
@@ -296,6 +311,7 @@ export function OutputAndMaterialsTab({
                     isRefreshing={isRefreshing}
                     defaultPageSize={10}
                     minHeightClass="min-h-[300px]"
+                    tableMinWidthClass="min-w-[1040px]"
                     emptyTitle="No floor materials allocated"
                     emptyDescription="Materials will appear here once reserved and staged for this order."
                 />

@@ -101,7 +101,7 @@ export function EvidenceCaptureInput({
             <div className="flex flex-wrap gap-2">
                 <label
                     className={cn(
-                        "inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-input bg-background px-3.5 text-xs font-semibold text-foreground shadow-2xs transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring",
+                        "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-semibold text-foreground shadow-2xs transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring",
                         disabled && "pointer-events-none opacity-50"
                     )}
                 >
@@ -122,7 +122,7 @@ export function EvidenceCaptureInput({
 
                 <label
                     className={cn(
-                        "inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-input bg-background px-3.5 text-xs font-semibold text-foreground shadow-2xs transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring",
+                        "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-semibold text-foreground shadow-2xs transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring",
                         disabled && "pointer-events-none opacity-50"
                     )}
                 >
@@ -143,7 +143,7 @@ export function EvidenceCaptureInput({
 
                 <label
                     className={cn(
-                        "inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-input bg-background px-3.5 text-xs font-semibold text-foreground shadow-2xs transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring",
+                        "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-semibold text-foreground shadow-2xs transition hover:bg-muted focus-within:ring-2 focus-within:ring-ring",
                         disabled && "pointer-events-none opacity-50"
                     )}
                 >

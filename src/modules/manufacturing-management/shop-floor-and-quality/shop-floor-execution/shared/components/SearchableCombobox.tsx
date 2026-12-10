@@ -67,7 +67,7 @@ export function SearchableCombobox({
                     aria-label={ariaLabel || placeholder}
                     disabled={disabled}
                     className={cn(
-                        "min-h-11 w-full justify-between gap-2 px-3 text-left text-sm font-normal focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                        "w-full justify-between gap-2 px-3 text-left text-sm font-normal focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                         !selected && "text-muted-foreground",
                         borderClass,
                         className

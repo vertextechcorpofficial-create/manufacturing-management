@@ -86,6 +86,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "finishedBatch",
                 header: "Output Batch",
+                width: "16%",
                 sortable: true,
                 sortValue: (g) => g.finished_batch_no || "",
                 searchValue: (g) =>
@@ -95,6 +96,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "material",
                 header: "Material Used",
+                width: "25%",
                 sortable: true,
                 sortValue: (g) => g.raw_product_description || "",
                 render: (g) => <span className="font-semibold text-foreground">{dash(g.raw_product_description)}</span>,
@@ -102,6 +104,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "sourceBatch",
                 header: "Source Material Batch",
+                width: "17%",
                 sortable: true,
                 sortValue: (g) => g.raw_batch_no || "",
                 render: (g) => (
@@ -113,6 +116,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "qty",
                 header: "Quantity Used",
+                width: "13%",
                 sortable: true,
                 align: "right",
                 sortValue: (g) => Number(g.quantity_consumed || 0),
@@ -125,6 +129,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "recordedBy",
                 header: "Recorded By",
+                width: "14%",
                 sortable: true,
                 sortValue: (g) => g.created_by_name || "",
                 render: (g) => <span className="text-xs text-muted-foreground">{dash(g.created_by_name)}</span>,
@@ -132,6 +137,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "createdAt",
                 header: "Date & Time",
+                width: "15%",
                 sortable: true,
                 sortValue: (g) => g.created_at || "",
                 render: (g) => (
@@ -149,6 +155,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "material",
                 header: "Material",
+                width: "24%",
                 sortable: true,
                 sortValue: (m) => m.product_description || "",
                 searchValue: (m) =>
@@ -158,6 +165,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "batch",
                 header: "Batch No.",
+                width: "14%",
                 sortable: true,
                 sortValue: (m) => m.batch_no || "",
                 render: (m) => <span className="font-mono text-xs text-muted-foreground">{dash(m.batch_no)}</span>,
@@ -165,6 +173,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "type",
                 header: "Movement",
+                width: "14%",
                 sortable: true,
                 sortValue: (m) => m.movement_type || m.transaction_type || "",
                 render: (m) => <Badge variant="outline" className="text-xs">{dash(m.movement_type || m.transaction_type)}</Badge>,
@@ -172,6 +181,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "qty",
                 header: "Quantity",
+                width: "13%",
                 sortable: true,
                 align: "right",
                 sortValue: (m) => Number(m.quantity || 0),
@@ -184,6 +194,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "createdAt",
                 header: "Date & Time",
+                width: "15%",
                 sortable: true,
                 sortValue: (m) => m.created_at || "",
                 render: (m) => (
@@ -195,9 +206,10 @@ export default function TraceabilityHistoryModule({
             {
                 id: "remarks",
                 header: "Notes",
+                width: "20%",
                 sortable: true,
                 sortValue: (m) => m.remarks || "",
-                render: (m) => <p className="max-w-[240px] truncate text-xs text-muted-foreground">{dash(m.remarks)}</p>,
+                render: (m) => <p className="truncate text-xs text-muted-foreground" title={m.remarks || undefined}>{dash(m.remarks)}</p>,
             },
         ],
         [timeZone]
@@ -208,6 +220,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "changedAt",
                 header: "Date & Time",
+                width: "15%",
                 sortable: true,
                 sortValue: (h) => h.changed_at || "",
                 searchValue: (h) =>
@@ -221,6 +234,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "transition",
                 header: "Status Change",
+                width: "21%",
                 sortable: true,
                 sortValue: (h) => h.status,
                 render: (h) => (
@@ -238,6 +252,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "event",
                 header: "Event",
+                width: "15%",
                 sortable: true,
                 sortValue: (h) => formatActionLabel(h.workflow_action),
                 render: (h) => <span className="text-xs font-semibold text-foreground">{formatActionLabel(h.workflow_action)}</span>,
@@ -245,6 +260,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "workstation",
                 header: "Workstation",
+                width: "14%",
                 sortable: true,
                 sortValue: (h) => h.work_center_names?.join(" · ") || h.work_center_name || "",
                 render: (h) => (
@@ -256,6 +272,7 @@ export default function TraceabilityHistoryModule({
             {
                 id: "changedBy",
                 header: "Updated By",
+                width: "13%",
                 sortable: true,
                 sortValue: (h) => h.changed_by_name || "",
                 render: (h) => <span className="text-xs text-foreground">{dash(h.changed_by_name)}</span>,
@@ -263,10 +280,11 @@ export default function TraceabilityHistoryModule({
             {
                 id: "remarks",
                 header: "Notes & Evidence",
+                width: "22%",
                 sortable: true,
                 sortValue: (h) => h.remarks || "",
                 render: (h) => (
-                    <div className="max-w-[280px] space-y-1 text-xs">
+                    <div className="space-y-1 text-xs">
                         <p className="text-muted-foreground">{dash(h.remarks)}</p>
                         {h.evidence_files && h.evidence_files.length > 0 ? (
                             <span className="inline-block rounded bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground">
@@ -353,7 +371,7 @@ export default function TraceabilityHistoryModule({
                                         aria-selected={active}
                                         onClick={() => setActiveTab(tab.key)}
                                         className={cn(
-                                            "inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                            "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                             active
                                                 ? "border-primary bg-primary/10 text-primary"
                                                 : "border-border/70 bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -377,6 +395,7 @@ export default function TraceabilityHistoryModule({
                                         defaultPageSize={10}
                                         isRefreshing={isRefreshing}
                                         minHeightClass="min-h-[340px]"
+                                        tableMinWidthClass="min-w-[880px]"
                                         emptyTitle="No material batch usage recorded yet"
                                         emptyDescription="Batch links appear automatically when shift runs are submitted."
                                     />
@@ -391,6 +410,7 @@ export default function TraceabilityHistoryModule({
                                         defaultPageSize={10}
                                         isRefreshing={isRefreshing}
                                         minHeightClass="min-h-[340px]"
+                                        tableMinWidthClass="min-w-[880px]"
                                         emptyTitle="No stock movements recorded yet"
                                         emptyDescription="Staging, floor usage, and stock return movements will appear here."
                                     />
@@ -441,6 +461,7 @@ export default function TraceabilityHistoryModule({
                                             defaultPageSize={10}
                                             isRefreshing={isRefreshing}
                                             minHeightClass="min-h-[340px]"
+                                            tableMinWidthClass="min-w-[940px]"
                                             emptyTitle="No activity history recorded yet"
                                             emptyDescription="Status updates, holds, breakdowns, and handovers will be logged here."
                                         />

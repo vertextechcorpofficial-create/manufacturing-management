@@ -73,9 +73,10 @@ export function JobOrderContextBar({
                         <Button
                             type="button"
                             variant="outline"
+                            size="sm"
                             disabled={isRefreshing}
                             onClick={onRefresh}
-                            className="min-h-11 gap-2 px-4 text-xs font-semibold"
+                            className="gap-1.5 text-xs font-semibold"
                         >
                             <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} aria-hidden="true" />
                             {isRefreshing ? "Refreshing..." : "Refresh"}
@@ -100,7 +101,7 @@ export function JobOrderContextBar({
                                 href={href}
                                 aria-current={active ? "page" : undefined}
                                 className={cn(
-                                    "inline-flex min-h-11 items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    "inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                     active
                                         ? "border-primary bg-primary text-primary-foreground shadow-xs"
                                         : "border-border/70 bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground"

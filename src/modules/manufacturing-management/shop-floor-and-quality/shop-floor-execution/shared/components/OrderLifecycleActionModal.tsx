@@ -217,7 +217,7 @@ export function OrderLifecycleActionModal({
                         variant="outline"
                         disabled={loading}
                         onClick={() => onOpenChange(false)}
-                        className="min-h-11 px-4 text-xs font-semibold"
+                        className="px-4 text-xs font-semibold"
                     >
                         Cancel
                     </Button>
@@ -226,7 +226,7 @@ export function OrderLifecycleActionModal({
                         disabled={loading}
                         onClick={() => void handleSubmit()}
                         className={cn(
-                            "min-h-11 px-5 text-xs font-semibold",
+                            "px-4 text-xs font-semibold",
                             copy.tone === "danger" && "bg-destructive text-destructive-foreground hover:bg-destructive/90",
                             copy.tone === "warning" && "bg-amber-600 text-white hover:bg-amber-500",
                             copy.tone === "success" && "bg-emerald-600 text-white hover:bg-emerald-500"

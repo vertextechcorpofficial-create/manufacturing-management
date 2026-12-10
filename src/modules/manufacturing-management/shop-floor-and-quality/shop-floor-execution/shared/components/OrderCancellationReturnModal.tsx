@@ -213,7 +213,7 @@ export function OrderCancellationReturnModal({
                                 type="button"
                                 variant="outline"
                                 onClick={() => jobOrderId && void loadPreview(jobOrderId)}
-                                className="min-h-11 gap-2"
+                                className="gap-2"
                             >
                                 <RefreshCw className="h-4 w-4" /> Retry
                             </Button>
@@ -306,7 +306,7 @@ export function OrderCancellationReturnModal({
                         variant="outline"
                         disabled={submitting}
                         onClick={() => onOpenChange(false)}
-                        className="min-h-11 px-4 text-xs font-semibold"
+                        className="px-4 text-xs font-semibold"
                     >
                         Close
                     </Button>
@@ -315,7 +315,7 @@ export function OrderCancellationReturnModal({
                         disabled={loading || submitting || confirmed || Boolean(blocked)}
                         onClick={() => void handleConfirm()}
                         className={cn(
-                            "min-h-11 gap-2 px-5 text-xs font-semibold",
+                            "gap-2 px-4 text-xs font-semibold",
                             isCancel
                                 ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                                 : "bg-amber-600 text-white hover:bg-amber-500"

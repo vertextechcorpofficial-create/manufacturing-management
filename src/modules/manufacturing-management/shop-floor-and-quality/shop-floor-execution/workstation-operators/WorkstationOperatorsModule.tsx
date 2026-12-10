@@ -214,7 +214,7 @@ export default function WorkstationOperatorsModule({
                                 : undefined
                     }
                     onClick={() => void handleWorkflowAction("start-production")}
-                    className="min-h-11 gap-2 bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    className="gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                     <Play className="h-4 w-4" aria-hidden="true" />
                     {workflowSubmitting ? "Starting..." : "Start Production"}
@@ -228,7 +228,7 @@ export default function WorkstationOperatorsModule({
                     disabled={Boolean(openStepBreakdown) || workflowSubmitting}
                     title={openStepBreakdown ? "Restore the machine in Breakdown Tracker before resuming." : undefined}
                     onClick={() => setLifecycleAction("resume-production")}
-                    className="min-h-11 gap-2 bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    className="gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     Resume Production
@@ -241,7 +241,7 @@ export default function WorkstationOperatorsModule({
                     type="button"
                     disabled={workflowSubmitting}
                     onClick={() => setLifecycleAction("complete-production")}
-                    className="min-h-11 gap-2 bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500"
+                    className="gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     Complete &amp; Close Production
@@ -329,7 +329,7 @@ export default function WorkstationOperatorsModule({
 
                                 <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
-                                        <Button type="button" variant="outline" className="min-h-11 gap-1.5 px-3.5 text-xs font-semibold">
+                                        <Button type="button" variant="outline" size="sm" className="gap-1.5 text-xs font-semibold">
                                             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                                             More Actions
                                         </Button>
@@ -438,7 +438,7 @@ export default function WorkstationOperatorsModule({
                                             aria-selected={active}
                                             onClick={() => setActiveTab(tab.key)}
                                             className={cn(
-                                                "inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+                                                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
                                                 active
                                                     ? "border-primary bg-primary/10 text-primary"
                                                     : "border-border/70 bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground"

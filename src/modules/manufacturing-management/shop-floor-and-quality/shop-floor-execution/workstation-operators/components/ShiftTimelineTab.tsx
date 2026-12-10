@@ -133,28 +133,31 @@ export function ShiftTimelineTab({
                     <Button
                         type="button"
                         variant="outline"
+                        size="sm"
                         onClick={() => setShiftOffset((o) => o - 1)}
-                        className="min-h-11 gap-1 px-3 text-xs font-semibold"
+                        className="gap-1 text-xs font-semibold"
                     >
-                        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                         Previous Shift
                     </Button>
                     <Button
                         type="button"
+                        size="sm"
                         variant={shiftOffset === 0 ? "default" : "outline"}
                         onClick={() => setShiftOffset(0)}
-                        className="min-h-11 px-3.5 text-xs font-semibold"
+                        className="text-xs font-semibold"
                     >
                         Current Shift
                     </Button>
                     <Button
                         type="button"
                         variant="outline"
+                        size="sm"
                         onClick={() => setShiftOffset((o) => o + 1)}
-                        className="min-h-11 gap-1 px-3 text-xs font-semibold"
+                        className="gap-1 text-xs font-semibold"
                     >
                         Next Shift
-                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                 </div>
             </div>

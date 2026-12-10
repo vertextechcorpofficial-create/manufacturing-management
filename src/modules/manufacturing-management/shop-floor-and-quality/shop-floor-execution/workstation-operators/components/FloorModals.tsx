@@ -169,7 +169,7 @@ export function AssignWorkstationsModal({
                         variant="outline"
                         disabled={saving}
                         onClick={() => onOpenChange(false)}
-                        className="min-h-11 px-4 text-xs font-semibold"
+                        className="px-4 text-xs font-semibold"
                     >
                         Cancel
                     </Button>
@@ -177,7 +177,7 @@ export function AssignWorkstationsModal({
                         type="button"
                         disabled={loading || saving}
                         onClick={() => void handleSave()}
-                        className="min-h-11 px-5 text-xs font-semibold"
+                        className="px-5 text-xs font-semibold"
                     >
                         {saving ? "Saving..." : "Save Workstations"}
                     </Button>
@@ -367,7 +367,7 @@ function OperatorRosterModalInner({
                                         setStartedAt(e.target.value);
                                         setFieldError(false);
                                     }}
-                                    className={cn("min-h-11", fieldError && !startedAt && "border-destructive ring-2 ring-destructive/20")}
+                                    className={cn(fieldError && !startedAt && "border-destructive ring-2 ring-destructive/20")}
                                 />
                             </div>
                             <div className="space-y-1.5">
@@ -382,7 +382,7 @@ function OperatorRosterModalInner({
                                         setStoppedAt(e.target.value);
                                         setFieldError(false);
                                     }}
-                                    className={cn("min-h-11", fieldError && !stoppedAt && "border-destructive ring-2 ring-destructive/20")}
+                                    className={cn(fieldError && !stoppedAt && "border-destructive ring-2 ring-destructive/20")}
                                 />
                             </div>
                         </div>
@@ -410,7 +410,7 @@ function OperatorRosterModalInner({
                 </div>
 
                 <DialogFooter className="gap-2">
-                    <Button type="button" variant="outline" disabled={submitting} onClick={onClose} className="min-h-11 px-4 text-xs font-semibold">
+                    <Button type="button" variant="outline" disabled={submitting} onClick={onClose} className="px-4 text-xs font-semibold">
                         Cancel
                     </Button>
                     <Button
@@ -418,7 +418,7 @@ function OperatorRosterModalInner({
                         disabled={submitting}
                         onClick={() => void handleConfirm()}
                         className={cn(
-                            "min-h-11 px-5 text-xs font-semibold",
+                            "px-5 text-xs font-semibold",
                             target.mode === "remove" && "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                         )}
                     >
@@ -602,14 +602,14 @@ export function MachineBreakdownModal({
                 </div>
 
                 <DialogFooter className="border-t border-border/70 bg-muted/20 px-5 py-3.5 gap-2">
-                    <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)} className="min-h-11 px-4 text-xs font-semibold">
+                    <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)} className="px-4 text-xs font-semibold">
                         Cancel
                     </Button>
                     <Button
                         type="button"
                         disabled={checking || !eligible || submitting}
                         onClick={() => void handleSubmit()}
-                        className="min-h-11 bg-destructive px-5 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90"
+                        className="bg-destructive px-5 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90"
                     >
                         {submitting ? "Reporting..." : "Submit Breakdown"}
                     </Button>
@@ -654,14 +654,14 @@ export function CompleteStepConfirmModal({
                     </div>
                 ) : null}
                 <DialogFooter className="gap-2">
-                    <Button type="button" variant="outline" disabled={submitting} onClick={onClose} className="min-h-11 px-4 text-xs font-semibold">
+                    <Button type="button" variant="outline" disabled={submitting} onClick={onClose} className="px-4 text-xs font-semibold">
                         Cancel
                     </Button>
                     <Button
                         type="button"
                         disabled={submitting}
                         onClick={() => void onConfirm()}
-                        className="min-h-11 bg-emerald-600 px-5 text-xs font-semibold text-white hover:bg-emerald-500"
+                        className="bg-emerald-600 px-5 text-xs font-semibold text-white hover:bg-emerald-500"
                     >
                         {submitting ? "Completing..." : "Complete Step"}
                     </Button>

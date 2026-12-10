@@ -34,11 +34,12 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "ref",
                 header: "Shift Reference",
+                width: "14%",
                 sortable: true,
                 sortValue: (s) => s.sessionKey,
                 searchValue: (s) => `${s.sessionKey} ${s.recordedBy || ""} ${s.shiftName} ${s.remarks || ""}`,
                 render: (s) => (
-                    <div className="min-w-[140px]">
+                    <div>
                         <p className="font-mono text-xs font-bold text-foreground">{dash(s.sessionKey.slice(0, 12))}</p>
                         <p className="text-xs text-muted-foreground">By: {dash(s.recordedBy)}</p>
                     </div>
@@ -47,6 +48,7 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "shift",
                 header: "Date & Shift",
+                width: "14%",
                 sortable: true,
                 sortValue: (s) => `${s.productionDate || ""} ${s.shiftName}`,
                 render: (s) => (
@@ -59,6 +61,7 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "loggedAt",
                 header: "Recorded At",
+                width: "15%",
                 sortable: true,
                 sortValue: (s) => s.loggedAt || "",
                 render: (s) => (
@@ -70,6 +73,7 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "good",
                 header: "Good Output",
+                width: "11%",
                 sortable: true,
                 align: "right",
                 sortValue: (s) => s.goodQuantity,
@@ -82,6 +86,7 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "rejected",
                 header: "Rejected",
+                width: "10%",
                 sortable: true,
                 align: "right",
                 sortValue: (s) => s.rejectedQuantity,
@@ -94,6 +99,7 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "evidence",
                 header: "Evidence",
+                width: "10%",
                 sortable: true,
                 align: "center",
                 sortValue: (s) => s.evidenceCount,
@@ -116,6 +122,7 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "qaStatus",
                 header: "Quality Status",
+                width: "11%",
                 sortable: true,
                 sortValue: (s) => s.qaStatus,
                 render: (s) => (
@@ -136,10 +143,11 @@ export function SubmittedShiftHistoryTab({
             {
                 id: "remarks",
                 header: "Notes",
+                width: "15%",
                 sortable: true,
                 sortValue: (s) => s.remarks || "",
                 render: (s) => (
-                    <p className="max-w-[220px] truncate text-xs text-muted-foreground" title={s.remarks || undefined}>
+                    <p className="truncate text-xs text-muted-foreground" title={s.remarks || undefined}>
                         {dash(s.remarks)}
                     </p>
                 ),
@@ -168,6 +176,7 @@ export function SubmittedShiftHistoryTab({
                 defaultPageSize={10}
                 isRefreshing={isRefreshing}
                 minHeightClass="min-h-[340px]"
+                tableMinWidthClass="min-w-[960px]"
                 emptyTitle="No submitted shifts yet"
                 emptyDescription="Submitted shift runs will appear here once recorded."
             />

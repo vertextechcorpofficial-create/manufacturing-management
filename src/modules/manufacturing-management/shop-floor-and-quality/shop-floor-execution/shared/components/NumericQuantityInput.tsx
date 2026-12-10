@@ -113,7 +113,7 @@ export function NumericQuantityInput({
             onChange={handleChange}
             onBlur={handleBlur}
             className={cn(
-                "min-h-11 text-right font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+                "text-right font-mono text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                 borderClass,
                 className
             )}

@@ -208,7 +208,7 @@ export function ProductionStepsTab({
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter production steps or workstations..."
                     aria-label="Filter production steps"
-                    className="min-h-11 sm:max-w-sm"
+                    className="sm:max-w-sm"
                 />
                 <span className="text-xs font-medium text-muted-foreground">
                     Showing <strong className="text-foreground">{filteredSteps.length}</strong> of{" "}
@@ -348,19 +348,20 @@ export function ProductionStepsTab({
                                             <Button
                                                 type="button"
                                                 variant="outline"
+                                                size="sm"
                                                 onClick={() =>
                                                     setExpandedMaterials((prev) => ({
                                                         ...prev,
                                                         [step.id]: !prev[step.id],
                                                     }))
                                                 }
-                                                className="min-h-11 gap-1.5 px-3 text-xs font-semibold"
+                                                className="gap-1.5 text-xs font-semibold"
                                             >
-                                                <Package className="h-4 w-4" aria-hidden="true" />
+                                                <Package className="h-3.5 w-3.5" aria-hidden="true" />
                                                 Materials ({bomItems.length})
                                                 <ChevronDown
                                                     className={cn(
-                                                        "h-4 w-4 transition-transform",
+                                                        "h-3.5 w-3.5 transition-transform",
                                                         materialsOpen && "rotate-180"
                                                     )}
                                                 />
@@ -371,11 +372,12 @@ export function ProductionStepsTab({
                                             <Button
                                                 type="button"
                                                 variant="outline"
+                                                size="sm"
                                                 disabled={!canRunTimers || machineDown}
                                                 onClick={() => onOpenBreakdown(step)}
-                                                className="min-h-11 gap-1.5 border-destructive/40 px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
                                             >
-                                                <Wrench className="h-4 w-4" aria-hidden="true" />
+                                                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
                                                 Breakdown
                                             </Button>
                                         ) : null}
@@ -383,12 +385,13 @@ export function ProductionStepsTab({
                                         {!isCompleted ? (
                                             <Button
                                                 type="button"
+                                                size="sm"
                                                 disabled={Boolean(completeDisabledReason) || pendingActionKey === `complete:${step.id}`}
                                                 title={completeDisabledReason || "Mark this step complete"}
                                                 onClick={() => onRequestCompleteStep(step)}
-                                                className="min-h-11 gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                                                className="gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                                             >
-                                                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                                                 {pendingActionKey === `complete:${step.id}` ? "Completing..." : "Complete Step"}
                                             </Button>
                                         ) : (
@@ -420,7 +423,7 @@ export function ProductionStepsTab({
                                                 </p>
                                             ) : null}
                                         </div>
-                                        <Button asChild size="sm" variant="outline" className="min-h-11 shrink-0 gap-1.5 bg-background font-semibold">
+                                        <Button asChild size="sm" variant="outline" className="shrink-0 gap-1.5 bg-background text-xs font-semibold">
                                             <Link href={TERMINAL_ROUTES.breakdownTracker}>
                                                 Open Breakdown Tracker
                                                 <ExternalLink className="h-3.5 w-3.5" />
@@ -529,7 +532,7 @@ export function ProductionStepsTab({
                                                                         size="sm"
                                                                         disabled={isBusy}
                                                                         onClick={() => onStopTimer(step, op.userId)}
-                                                                        className="min-h-11 flex-1 gap-1.5 bg-amber-600 text-xs font-semibold text-white hover:bg-amber-500"
+                                                                        className="flex-1 gap-1.5 bg-amber-600 text-xs font-semibold text-white hover:bg-amber-500"
                                                                     >
                                                                         <Square className="h-3.5 w-3.5" aria-hidden="true" />
                                                                         {isBusy ? "Stopping..." : "Stop Timer"}
@@ -540,7 +543,7 @@ export function ProductionStepsTab({
                                                                         size="sm"
                                                                         disabled={!canRunTimers || machineDown || isBusy}
                                                                         onClick={() => onStartTimer(step, op.userId)}
-                                                                        className="min-h-11 flex-1 gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                                                                        className="flex-1 gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                                                                     >
                                                                         <Play className="h-3.5 w-3.5" aria-hidden="true" />
                                                                         {isBusy ? "Starting..." : "Start Timer"}
@@ -552,9 +555,9 @@ export function ProductionStepsTab({
                                                                         <Button
                                                                             type="button"
                                                                             variant="outline"
-                                                                            size="icon"
+                                                                            size="icon-sm"
                                                                             aria-label={`Manage ${op.name}`}
-                                                                            className="min-h-11 min-w-11 shrink-0"
+                                                                            className="shrink-0"
                                                                         >
                                                                             <MoreHorizontal className="h-4 w-4" />
                                                                         </Button>
@@ -648,7 +651,7 @@ export function ProductionStepsTab({
                                                     onAssignOperator(step, uid);
                                                     setSelectedNewOpByStep((prev) => ({ ...prev, [step.id]: "" }));
                                                 }}
-                                                className="min-h-11 gap-1.5 px-4 text-xs font-semibold"
+                                                className="gap-1.5 px-3.5 text-xs font-semibold"
                                             >
                                                 <Plus className="h-4 w-4" aria-hidden="true" />
                                                 Assign Operator

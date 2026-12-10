@@ -147,7 +147,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
 
         if (isForPicking) {
             return (
-                <Button asChild size="sm" variant="outline" className="min-h-11 gap-1.5 px-3 text-xs font-semibold">
+                <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs font-semibold">
                     <Link href={`${TERMINAL_ROUTES.materialStaging}?jo=${encodeURIComponent(joNo)}`}>
                         Stage Materials
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -166,7 +166,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                         const ok = await executeWorkflow(joId, "start-production");
                         if (ok) router.push(buildTerminalHref(TERMINAL_ROUTES.floor, joId, joNo));
                     }}
-                    className="min-h-11 gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                    className="gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     {actionLoadingId === joId ? "Starting..." : "Start Production"}
@@ -175,7 +175,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
         }
 
         return (
-            <Button asChild size="sm" className="min-h-11 gap-1.5 px-3.5 text-xs font-semibold">
+            <Button asChild size="sm" className="gap-1.5 text-xs font-semibold">
                 <Link href={buildTerminalHref(TERMINAL_ROUTES.floor, joId, joNo)}>
                     {isPicked ? "Assign Crew" : isOnHold ? "Review Hold" : "Open Floor"}
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -205,9 +205,9 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                     <Button
                         type="button"
                         variant="outline"
-                        size="icon"
+                        size="icon-sm"
                         aria-label={`More actions for ${joNo}`}
-                        className="min-h-11 min-w-11 shrink-0"
+                        className="shrink-0"
                     >
                         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                     </Button>
@@ -303,10 +303,11 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "orderNo",
                 header: "Order No.",
+                width: "18%",
                 sortable: true,
                 sortValue: (jo) => jo.job_order_no || jo.jo_id,
                 render: (jo) => (
-                    <div className="min-w-[150px] space-y-1.5">
+                    <div className="space-y-1.5">
                         <div className="flex items-center gap-1.5">
                             {jo.parent_job_order_no ? (
                                 <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -327,6 +328,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "product",
                 header: "Product",
+                width: "25%",
                 sortable: true,
                 sortValue: (jo) => jo.product_description || "",
                 render: (jo) => {
@@ -336,7 +338,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                     ).length;
                     const pct = tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0;
                     return (
-                        <div className="min-w-[220px] max-w-[320px] space-y-1.5">
+                        <div className="space-y-1.5">
                             <p className="font-semibold text-foreground leading-snug">
                                 {dash(jo.product_description)}
                             </p>
@@ -356,6 +358,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "output",
                 header: "Produced / Target",
+                width: "14%",
                 sortable: true,
                 align: "right",
                 sortValue: (jo) => Number(jo.producedQty ?? jo.completed_quantity ?? 0),
@@ -378,34 +381,80 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "readiness",
                 header: "Floor Status",
+                width: "14%",
                 sortable: true,
-                sortValue: (jo) => (jo.open_breakdown_count > 0 ? 0 : jo.crew_summary.understaffedSteps > 0 ? 1 : 2),
-                render: (jo) => (
-                    <div className="min-w-[155px] space-y-1.5 text-xs">
-                        {jo.open_breakdown_count > 0 ? (
-                            <Badge variant="outline" className="gap-1 border-destructive/40 bg-destructive/10 text-destructive">
-                                <Wrench className="h-3 w-3" aria-hidden="true" />
-                                {jo.open_breakdown_count} Open Breakdown{jo.open_breakdown_count > 1 ? "s" : ""}
-                            </Badge>
-                        ) : null}
-                        {jo.crew_summary.understaffedSteps > 0 ? (
-                            <Badge variant="outline" className="gap-1 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">
-                                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                                Needs crew ({jo.crew_summary.staffed}/{jo.crew_summary.required})
-                            </Badge>
-                        ) : (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                                Crew {jo.crew_summary.staffed}/{jo.crew_summary.required}
-                                {jo.active_operator_count > 0 ? ` · ${jo.active_operator_count} running` : ""}
-                            </span>
-                        )}
-                    </div>
-                ),
+                sortValue: (jo) => {
+                    if (jo.open_breakdown_count > 0) return 0;
+                    if (jo.crew_summary.understaffedSteps > 0) return 1;
+                    if (jo.crew_summary.required > 0) return 2;
+                    if (isJobOrderStatus(jo.status, JOB_ORDER_STATUS.IN_PRODUCTION)) return 3;
+                    if (
+                        isJobOrderStatus(
+                            jo.status,
+                            JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
+                            JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+                            JOB_ORDER_STATUS.QA_HOLD
+                        )
+                    ) {
+                        return 4;
+                    }
+                    return 5;
+                },
+                render: (jo) => {
+                    const isTerminal = isJobOrderStatus(jo.status, JOB_ORDER_STATUS.CANCELLED, JOB_ORDER_STATUS.CLOSED);
+                    const isInQa = isJobOrderStatus(
+                        jo.status,
+                        JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
+                        JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+                        JOB_ORDER_STATUS.QA_HOLD
+                    );
+                    const isInProd = isJobOrderStatus(jo.status, JOB_ORDER_STATUS.IN_PRODUCTION);
+                    const tasks = jo.routing_tasks || [];
+                    const produced = Number(jo.producedQty ?? jo.completed_quantity ?? jo.productionOutputQuantity ?? 0);
+                    const target = Number(jo.target_quantity || jo.quantity || 0);
+
+                    return (
+                        <div className="space-y-1.5 text-xs">
+                            {jo.open_breakdown_count > 0 ? (
+                                <Badge variant="outline" className="gap-1 border-destructive/40 bg-destructive/10 text-destructive">
+                                    <Wrench className="h-3 w-3" aria-hidden="true" />
+                                    {jo.open_breakdown_count} Open Breakdown{jo.open_breakdown_count > 1 ? "s" : ""}
+                                </Badge>
+                            ) : null}
+                            {jo.crew_summary.understaffedSteps > 0 ? (
+                                <Badge variant="outline" className="gap-1 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                                    Needs crew ({jo.crew_summary.staffed}/{jo.crew_summary.required})
+                                </Badge>
+                            ) : jo.crew_summary.required > 0 ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                                    <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    Crew {jo.crew_summary.staffed}/{jo.crew_summary.required}
+                                    {jo.active_operator_count > 0 ? ` · ${jo.active_operator_count} running` : ""}
+                                </span>
+                            ) : isTerminal ? (
+                                <span className="text-muted-foreground">-</span>
+                            ) : isInQa ? (
+                                <Badge variant="outline" className="gap-1 border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300">
+                                    <ClipboardCheck className="h-3 w-3" aria-hidden="true" />
+                                    Handed to QA
+                                </Badge>
+                            ) : isInProd && tasks.length > 0 ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    {target > 0 && produced >= target ? "Ready to close" : "All steps done"}
+                                </span>
+                            ) : (
+                                <span className="text-muted-foreground">-</span>
+                            )}
+                        </div>
+                    );
+                },
             },
             {
                 id: "dueDate",
                 header: "Due Date",
+                width: "11%",
                 sortable: true,
                 sortValue: (jo) => jo.due_date || "9999-12-31",
                 render: (jo) => {
@@ -425,6 +474,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "actions",
                 header: "Action",
+                width: "18%",
                 align: "right",
                 render: (jo) => (
                     <div className="flex items-center justify-end gap-1.5">
@@ -450,7 +500,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                     rightSlot={
                         <Popover>
                             <PopoverTrigger asChild>
-                                <Button type="button" variant="outline" className="min-h-11 gap-1.5 px-3.5 text-xs font-semibold">
+                                <Button type="button" variant="outline" size="sm" className="gap-1.5 text-xs font-semibold">
                                     <HelpCircle className="h-4 w-4" aria-hidden="true" />
                                     Status Guide
                                 </Button>
@@ -522,7 +572,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                 </MotionList>
 
                 {/* Collapsible Secondary Filters + Main Queue Table */}
-                <div className="space-y-3 rounded-2xl border border-border/80 bg-card p-4 shadow-2xs sm:p-5">
+                <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-2xs sm:p-5">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <h2 className="text-base font-bold text-foreground">Orders on the Shop Floor</h2>
@@ -532,45 +582,48 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                         </div>
                     </div>
 
-                    {/* Smooth Collapsible Secondary Filter Panel */}
+                    {/* Smooth Collapsible Secondary Filter Panel (padding inside motion wrapper prevents margin snap) */}
                     <MotionCollapsible open={moreFiltersOpen}>
-                        <div className="grid grid-cols-1 gap-3 rounded-xl border border-border/70 bg-muted/20 p-3.5 sm:grid-cols-3">
-                            <div className="space-y-1">
-                                <label className="text-xs font-semibold text-muted-foreground">Product</label>
-                                <SearchableCombobox
-                                    options={productOptions}
-                                    value={productFilter}
-                                    onValueChange={setProductFilter}
-                                    placeholder="All Products"
-                                    searchPlaceholder="Search product description..."
-                                    ariaLabel="Filter by Product"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <label className="text-xs font-semibold text-muted-foreground">Customer</label>
-                                <SearchableCombobox
-                                    options={customerOptions}
-                                    value={customerFilter}
-                                    onValueChange={setCustomerFilter}
-                                    placeholder="All Customers"
-                                    searchPlaceholder="Search customer..."
-                                    ariaLabel="Filter by Customer"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <label className="text-xs font-semibold text-muted-foreground">Branch</label>
-                                <SearchableCombobox
-                                    options={branchOptions}
-                                    value={branchFilter}
-                                    onValueChange={setBranchFilter}
-                                    placeholder="All Branches"
-                                    searchPlaceholder="Search branch..."
-                                    ariaLabel="Filter by Branch"
-                                />
+                        <div className="pt-3">
+                            <div className="grid grid-cols-1 gap-3 rounded-xl border border-border/70 bg-muted/20 p-3.5 sm:grid-cols-3">
+                                <div className="space-y-1">
+                                    <label className="text-xs font-semibold text-muted-foreground">Product</label>
+                                    <SearchableCombobox
+                                        options={productOptions}
+                                        value={productFilter}
+                                        onValueChange={setProductFilter}
+                                        placeholder="All Products"
+                                        searchPlaceholder="Search product description..."
+                                        ariaLabel="Filter by Product"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <label className="text-xs font-semibold text-muted-foreground">Customer</label>
+                                    <SearchableCombobox
+                                        options={customerOptions}
+                                        value={customerFilter}
+                                        onValueChange={setCustomerFilter}
+                                        placeholder="All Customers"
+                                        searchPlaceholder="Search customer..."
+                                        ariaLabel="Filter by Customer"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <label className="text-xs font-semibold text-muted-foreground">Branch</label>
+                                    <SearchableCombobox
+                                        options={branchOptions}
+                                        value={branchFilter}
+                                        onValueChange={setBranchFilter}
+                                        placeholder="All Branches"
+                                        searchPlaceholder="Search branch..."
+                                        ariaLabel="Filter by Branch"
+                                    />
+                                </div>
                             </div>
                         </div>
                     </MotionCollapsible>
 
+                    <div className="mt-3">
                     <SortablePaginatedTable
                         data={filteredQueue}
                         columns={columns}
@@ -583,12 +636,13 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                         isRefreshing={isRefreshing}
                         defaultPageSize={10}
                         minHeightClass="min-h-[380px]"
+                        tableMinWidthClass="min-w-[1040px]"
                         emptyTitle="No production orders match your filters"
                         emptyDescription="Clear your filters or refresh the queue to check for newly released orders."
                         emptyAction={
                             hasActiveFilters ? (
-                                <Button type="button" variant="outline" onClick={clearFilters} className="min-h-11 gap-1.5">
-                                    <RotateCcw className="h-4 w-4" />
+                                <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="gap-1.5">
+                                    <RotateCcw className="h-3.5 w-3.5" />
                                     Reset Filters
                                 </Button>
                             ) : undefined
@@ -609,9 +663,9 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                                     type="button"
                                     variant={moreFiltersOpen || secondaryFilterCount > 0 ? "secondary" : "outline"}
                                     onClick={() => setMoreFiltersOpen((prev) => !prev)}
-                                    className="min-h-11 gap-2 px-3.5 text-xs font-semibold"
+                                    className="gap-2 px-3 text-xs font-semibold"
                                 >
-                                    <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                                     <span>More Filters</span>
                                     {secondaryFilterCount > 0 ? (
                                         <Badge className="h-5 min-w-5 px-1.5 text-[10px]">{secondaryFilterCount}</Badge>
@@ -621,8 +675,9 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                                     <Button
                                         type="button"
                                         variant="ghost"
+                                        size="sm"
                                         onClick={clearFilters}
-                                        className="min-h-11 gap-1.5 px-3 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                                        className="gap-1.5 px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
                                     >
                                         <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                                         Reset
@@ -676,6 +731,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                             );
                         }}
                     />
+                    </div>
                 </div>
 
                 {/* Focused Order Lifecycle Modal */}

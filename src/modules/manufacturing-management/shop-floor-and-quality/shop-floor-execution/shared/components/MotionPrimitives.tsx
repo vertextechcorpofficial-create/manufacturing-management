@@ -44,7 +44,7 @@ export function MotionTabPanel({
     className?: string;
 }) {
     return (
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="wait" initial={false}>
             <motion.div
                 key={tabKey}
                 initial={{ opacity: 0, y: 8 }}

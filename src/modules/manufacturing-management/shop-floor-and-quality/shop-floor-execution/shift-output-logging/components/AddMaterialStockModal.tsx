@@ -247,14 +247,14 @@ export function AddMaterialStockModal({
                         </strong>
                     </div>
                     <div className="flex items-center gap-2">
-                        <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)} className="min-h-11 px-4 text-xs font-semibold">
+                        <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)} className="px-4 text-xs font-semibold">
                             Cancel
                         </Button>
                         <Button
                             type="button"
                             disabled={submitting || hasOverAvailable || totalRequested <= 0}
                             onClick={() => void handleSubmit()}
-                            className="min-h-11 px-5 text-xs font-semibold"
+                            className="px-4 text-xs font-semibold"
                         >
                             {submitting ? "Issuing..." : "Confirm Additional Issue"}
                         </Button>
