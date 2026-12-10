@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { JobOrderStatusBadge } from "@/modules/manufacturing-management/shared/components/JobOrderStatusBadge";
+import { JobOrderStatusBadge } from "../shared/components/JobOrderStatusBadge";
 import { MotionEmptyState, MotionTabPanel, TerminalMotionRoot } from "../shared/components/MotionPrimitives";
 import { JobOrderContextBar } from "../shared/components/JobOrderContextBar";
 import { LockedGateCard, OrderProgressStrip } from "../shared/components/OrderGuidance";

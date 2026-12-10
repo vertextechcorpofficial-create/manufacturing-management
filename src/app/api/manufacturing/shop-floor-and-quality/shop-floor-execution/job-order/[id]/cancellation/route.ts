@@ -1,57 +1,12 @@
 import { NextResponse } from "next/server";
-import {
-    GET as legacyCancellationGet,
-    POST as legacyCancellationPost,
-} from "@/app/api/manufacturing/production/job-order-cancellation/route";
-import {
-    buildInternalRequest,
-    fetchProductsDescriptionMap,
-    positiveInt,
-    requireAuthenticatedUser,
-} from "../../../_shared/server-helpers";
+import { errorToNextResponse, isRecord, positiveInt, requireAuthenticatedUser } from "../../../_shared/server-helpers";
+import { executeCancelOrReturn, loadCancellationPreview } from "../../../_shared/cancellation-service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function enrichCancellationPayload(payload: Record<string, unknown>) {
-    const data = payload.data as Record<string, unknown> | undefined;
-    if (!data || typeof data !== "object") return payload;
-
-    const productIds = new Set<number>();
-    const mainProdId = positiveInt(data.productId);
-    if (mainProdId) productIds.add(mainProdId);
-    const lines = Array.isArray(data.lines) ? (data.lines as Array<Record<string, unknown>>) : [];
-    for (const line of lines) {
-        const pid = positiveInt(line.productId);
-        if (pid) productIds.add(pid);
-    }
-
-    const descMap = await fetchProductsDescriptionMap([...productIds]);
-    return {
-        ...payload,
-        data: {
-            ...data,
-            productDescription: mainProdId ? (descMap.get(mainProdId)?.description ?? null) : null,
-            cancellationImageUrl:
-                typeof data.cancellationImageUrl === "string"
-                    ? data.cancellationImageUrl.replace(
-                        "/api/manufacturing/files",
-                        "/api/manufacturing/shop-floor-and-quality/shop-floor-execution/files"
-                    )
-                    : null,
-            lines: lines.map((line) => {
-                const pid = positiveInt(line.productId);
-                return {
-                    ...line,
-                    productDescription: pid ? (descMap.get(pid)?.description ?? null) : null,
-                };
-            }),
-        },
-    };
-}
-
 export async function GET(
-    request: Request,
+    _request: Request,
     context: { params: Promise<{ id: string }> }
 ) {
     const auth = await requireAuthenticatedUser();
@@ -64,27 +19,10 @@ export async function GET(
             return NextResponse.json({ error: "A valid Job Order ID is required." }, { status: 400 });
         }
 
-        const res = await legacyCancellationGet(
-            buildInternalRequest(
-                request,
-                `/api/manufacturing/production/job-order-cancellation?joId=${jobOrderId}`,
-                { method: "GET" }
-            )
-        );
-        const payload = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!res.ok || !payload) {
-            return NextResponse.json(
-                { error: (payload?.error as string) || "Failed to load cancellation preview." },
-                { status: res.ok ? 502 : res.status }
-            );
-        }
-
-        return NextResponse.json(await enrichCancellationPayload(payload));
+        const preview = await loadCancellationPreview(jobOrderId);
+        return NextResponse.json(preview);
     } catch (error) {
-        return NextResponse.json(
-            { error: error instanceof Error ? error.message : "Failed to load cancellation preview." },
-            { status: 500 }
-        );
+        return errorToNextResponse(error, "Failed to load cancellation preview.");
     }
 }
 
@@ -102,20 +40,36 @@ export async function POST(
             return NextResponse.json({ error: "A valid Job Order ID is required." }, { status: 400 });
         }
 
-        const res = await legacyCancellationPost(request);
-        const payload = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!res.ok || !payload) {
-            return NextResponse.json(
-                { error: (payload?.error as string) || "Failed to process request." },
-                { status: res.ok ? 502 : res.status }
-            );
+        const contentType = request.headers.get("content-type")?.toLowerCase() || "";
+        let body: Record<string, unknown>;
+        let evidenceFile: File | null = null;
+
+        if (contentType.includes("multipart/form-data")) {
+            const formData = await request.formData();
+            const rawPayload = formData.get("payload");
+            if (typeof rawPayload !== "string") {
+                return NextResponse.json({ error: "Cancellation payload is required." }, { status: 400 });
+            }
+            const parsed = JSON.parse(rawPayload);
+            if (!isRecord(parsed)) {
+                return NextResponse.json({ error: "Cancellation payload must be a JSON object." }, { status: 400 });
+            }
+            body = parsed;
+            const img = formData.get("image");
+            if (typeof File !== "undefined" && img instanceof File && img.size > 0) {
+                evidenceFile = img;
+            }
+        } else {
+            const parsed = await request.json().catch(() => null);
+            if (!isRecord(parsed)) {
+                return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+            }
+            body = parsed;
         }
 
-        return NextResponse.json(await enrichCancellationPayload(payload));
+        const result = await executeCancelOrReturn(jobOrderId, body, evidenceFile, auth.user.userId);
+        return NextResponse.json(result);
     } catch (error) {
-        return NextResponse.json(
-            { error: error instanceof Error ? error.message : "Failed to process request." },
-            { status: 500 }
-        );
+        return errorToNextResponse(error, "Failed to process cancellation or material return.");
     }
 }

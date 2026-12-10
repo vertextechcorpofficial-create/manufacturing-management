@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { v4 as uuidv4 } from "uuid";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     cancelPendingShift,
     fetchJobOrderDetail,
@@ -30,7 +31,7 @@ import type {
     WorkCenterInfo,
 } from "../../shared/types";
 import { buildTerminalHref, dash, getTodayInZone, TERMINAL_ROUTES } from "../../shared/labels";
-import { isJobOrderStatus, JOB_ORDER_STATUS } from "@/modules/manufacturing-management/job-order-status";
+import { isJobOrderStatus, JOB_ORDER_STATUS } from "../../shared/job-order-status";
 
 function round6(val: number): number {
     return Math.round(val * 1_000_000) / 1_000_000;
@@ -88,6 +89,7 @@ export function useShiftOutputLogging(
     initialJobOrderNo: string | null
 ) {
     const router = useRouter();
+    const { timeZone } = useTimeZone();
     const [queue, setQueue] = useState<QueueJobOrderItem[]>([]);
     const [selectedJoId, setSelectedJoId] = useState<number | null>(initialJobOrderId);
     const [detail, setDetail] = useState<JobOrderDetail | null>(null);
@@ -103,7 +105,6 @@ export function useShiftOutputLogging(
     const [statusHistory, setStatusHistory] = useState<StatusHistoryItem[]>([]);
     const [workCenters, setWorkCenters] = useState<WorkCenterInfo[]>([]);
     const [detailMaterials, setDetailMaterials] = useState<JobOrderMaterialSummary[]>([]);
-    const [timeZone, setTimeZone] = useState<string | null>(null);
 
     const [isInitialLoading, setIsInitialLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -116,7 +117,11 @@ export function useShiftOutputLogging(
     const [sessionKey, setSessionKey] = useState(() => uuidv4());
     const [shiftName, setShiftName] = useState("Shift 1 - Day");
     const [productionDay, setProductionDay] = useState("1");
-    const [productionDate, setProductionDate] = useState("");
+    const [productionDateOverride, setProductionDateOverride] = useState<string | null>(null);
+    const productionDate = productionDateOverride ?? getTodayInZone(timeZone);
+    const setProductionDate = useCallback((value: string) => {
+        setProductionDateOverride(value);
+    }, []);
     const [goodQty, setGoodQty] = useState("");
     const [rejectedQty, setRejectedQty] = useState("0");
     const [selectedReasonId, setSelectedReasonId] = useState("");
@@ -159,7 +164,6 @@ export function useShiftOutputLogging(
 
                 const nextQueue = queueRes.queue || [];
                 setQueue(nextQueue);
-                setTimeZone(queueRes.timeZone ?? null);
 
                 let resolvedId = targetJoId;
                 if (!resolvedId && nextQueue.length > 0) {
@@ -187,15 +191,6 @@ export function useShiftOutputLogging(
                 }
 
                 if (reqId !== reqIdRef.current || controller.signal.aborted) return;
-
-                const resolvedTz = shiftRes?.timeZone || detailRes?.timeZone || queueRes.timeZone || null;
-                if (resolvedTz) {
-                    setTimeZone(resolvedTz);
-                    const zoneToday = getTodayInZone(resolvedTz);
-                    if (zoneToday) {
-                        setProductionDate((prev) => prev || zoneToday);
-                    }
-                }
 
                 if (detailRes) {
                     hasLoadedRef.current = true;
@@ -375,7 +370,7 @@ export function useShiftOutputLogging(
             setActualQtyMap((prev) => ({ ...prev, ...p.quantities }));
         }
         toast.success("Saved shift draft restored.");
-    }, [savedDraft]);
+    }, [savedDraft, setProductionDate]);
 
     const handleSaveDraft = useCallback(async () => {
         if (!selectedJoId) return;

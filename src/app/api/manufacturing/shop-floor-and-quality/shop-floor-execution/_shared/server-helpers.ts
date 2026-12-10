@@ -1,9 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { isValidTimeZone, parseUtc } from "@/lib/datetime";
-import { formatPhtDateTime, parsePhtDateTime } from "@/app/api/manufacturing/directus-api";
+import { parseUtc } from "@/lib/datetime";
 
 export const COOKIE_NAME = "vos_mm_access_token";
+const SPRING_TIMEOUT_MS = 20_000;
 
 export interface AuthenticatedTerminalUser {
     userId: number;
@@ -52,15 +52,36 @@ export interface BreakdownTicketSummary {
     isOpen: boolean;
 }
 
-type DirectusRow = Record<string, unknown>;
+export type DirectusRow = Record<string, unknown>;
+
+export class TerminalApiError extends Error {
+    constructor(
+        public readonly status: number,
+        message: string,
+        public readonly code?: string,
+        public readonly details?: Record<string, unknown>
+    ) {
+        super(message);
+        this.name = "TerminalApiError";
+    }
+}
+
+export function getDirectusBaseUrls(): string[] {
+    return Array.from(
+        new Set(
+            [
+                process.env.DIRECTUS_URL,
+                process.env.NEXT_PUBLIC_DIRECTUS_URL,
+                process.env.NEXT_PUBLIC_API_BASE_URL,
+            ]
+                .filter((u): u is string => Boolean(u && u.trim()))
+                .map((u) => u.trim().replace(/\/+$/, ""))
+        )
+    );
+}
 
 export function getDirectusBaseUrl(): string {
-    const raw =
-        process.env.DIRECTUS_URL ||
-        process.env.NEXT_PUBLIC_DIRECTUS_URL ||
-        process.env.NEXT_PUBLIC_API_BASE_URL ||
-        "";
-    return raw.trim().replace(/\/+$/, "");
+    return getDirectusBaseUrls()[0] || "";
 }
 
 export function getDirectusHeaders(): HeadersInit {
@@ -73,11 +94,32 @@ export function getDirectusHeaders(): HeadersInit {
     };
 }
 
+export function isRecord(value: unknown): value is DirectusRow {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function positiveInt(value: unknown): number | null {
-    if (value && typeof value === "object") {
-        const rec = value as Record<string, unknown>;
-        for (const key of ["id", "product_id", "job_order_id", "work_center_id", "unit_id", "lot_id", "jo_route_id", "user_id"]) {
-            const candidate = Number(rec[key]);
+    if (isRecord(value)) {
+        for (const key of [
+            "id",
+            "product_id",
+            "job_order_id",
+            "work_center_id",
+            "unit_id",
+            "lot_id",
+            "inventory_lot_id",
+            "mm_lot_id",
+            "jo_route_id",
+            "jo_material_id",
+            "jo_materials_reservation_id",
+            "user_id",
+            "version_id",
+            "order_id",
+            "detail_id",
+            "branch_id",
+            "department_id",
+        ]) {
+            const candidate = Number(value[key]);
             if (Number.isSafeInteger(candidate) && candidate > 0) return candidate;
         }
         return null;
@@ -92,11 +134,36 @@ export function cleanText(value: unknown): string | null {
     return trimmed.length > 0 ? trimmed : null;
 }
 
+export function round6(value: number): number {
+    return Math.round((Number.isFinite(value) ? value : 0) * 1_000_000) / 1_000_000;
+}
+
+export function isActiveFlag(value: unknown): boolean {
+    if (value === undefined || value === null) return true;
+    const normalized = String(value).trim().toLowerCase();
+    return !["0", "false", "no", "inactive"].includes(normalized);
+}
+
+export function directusFileUuid(value: unknown): string | null {
+    if (typeof value === "string") return cleanText(value);
+    if (isRecord(value)) return cleanText(value.id);
+    return null;
+}
+
+export function localFileProxyUrl(fileId: string | null | undefined): string | null {
+    const id = cleanText(fileId);
+    if (!id) return null;
+    return `/api/manufacturing/shop-floor-and-quality/shop-floor-execution/files?id=${encodeURIComponent(id)}`;
+}
+
 export async function requireAuthenticatedUser(): Promise<
     { ok: true; user: AuthenticatedTerminalUser } | { ok: false; response: NextResponse }
 > {
     const cookieStore = await cookies();
-    const token = cookieStore.get(COOKIE_NAME)?.value;
+    const token =
+        cookieStore.get(COOKIE_NAME)?.value ||
+        cookieStore.get("vos_mm_springboot_token")?.value ||
+        cookieStore.get("token")?.value;
     if (!token) {
         return {
             ok: false,
@@ -141,8 +208,8 @@ export async function requireAuthenticatedUser(): Promise<
                 ),
             };
         }
-        const payload = (await authRes.json().catch(() => null)) as Record<string, unknown> | null;
-        const data = (payload?.data ?? payload) as Record<string, unknown> | null;
+        const payload = (await authRes.json().catch(() => null)) as DirectusRow | null;
+        const data = (isRecord(payload?.data) ? payload?.data : payload) as DirectusRow | null;
         const userId = positiveInt(data?.id ?? data?.user_id);
         if (!userId) {
             return {
@@ -172,7 +239,7 @@ export async function directusRows(
 ): Promise<DirectusRow[]> {
     const base = getDirectusBaseUrl();
     if (!base || !process.env.DIRECTUS_STATIC_TOKEN) {
-        throw new Error(`${label} failed: Directus configuration is missing.`);
+        throw new TerminalApiError(500, `${label} failed: Directus configuration is missing.`);
     }
     const sp = new URLSearchParams({ limit: "-1", ...params });
     const res = await fetch(`${base}/items/${collection}?${sp.toString()}`, {
@@ -184,7 +251,7 @@ export async function directusRows(
         const detail = Array.isArray(payload?.errors)
             ? payload.errors.map((e) => e?.message).filter(Boolean).join(" ")
             : "";
-        throw new Error(`${label} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+        throw new TerminalApiError(res.status >= 500 ? 502 : res.status, `${label} failed (${res.status})${detail ? `: ${detail}` : ""}`);
     }
     return payload.data as DirectusRow[];
 }
@@ -202,29 +269,300 @@ export async function directusOptionalRows(
     }
 }
 
-export async function fetchConfiguredTimeZone(): Promise<string | null> {
-    const rows = await directusOptionalRows(
-        "general_setting",
-        {
-            "filter[setting_key][_in]": "time_zone,timezone",
-            fields: "setting_key,setting_value",
-            limit: "5",
-        },
-        "Fetch configured timezone"
+export async function directusGetOne(
+    collection: string,
+    id: number | string,
+    fields?: string,
+    label = `Load ${collection}`
+): Promise<DirectusRow | null> {
+    const base = getDirectusBaseUrl();
+    if (!base || !process.env.DIRECTUS_STATIC_TOKEN) {
+        throw new TerminalApiError(500, `${label} failed: Directus configuration is missing.`);
+    }
+    const qs = fields ? `?fields=${encodeURIComponent(fields)}` : "";
+    const res = await fetch(`${base}/items/${collection}/${encodeURIComponent(String(id))}${qs}`, {
+        headers: getDirectusHeaders(),
+        cache: "no-store",
+    });
+    if (res.status === 404) return null;
+    const payload = (await res.json().catch(() => null)) as { data?: unknown; errors?: Array<{ message?: string }> } | null;
+    if (!res.ok || !isRecord(payload?.data)) {
+        const detail = Array.isArray(payload?.errors)
+            ? payload.errors.map((e) => e?.message).filter(Boolean).join(" ")
+            : "";
+        throw new TerminalApiError(res.status >= 500 ? 502 : res.status, `${label} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+    }
+    return payload.data;
+}
+
+export async function directusPost(
+    collection: string,
+    body: Record<string, unknown>,
+    label = `Create ${collection}`
+): Promise<DirectusRow> {
+    const base = getDirectusBaseUrl();
+    if (!base || !process.env.DIRECTUS_STATIC_TOKEN) {
+        throw new TerminalApiError(500, `${label} failed: Directus configuration is missing.`);
+    }
+    const res = await fetch(`${base}/items/${collection}`, {
+        method: "POST",
+        headers: getDirectusHeaders(),
+        cache: "no-store",
+        body: JSON.stringify(body),
+    });
+    const payload = (await res.json().catch(() => null)) as { data?: unknown; errors?: Array<{ message?: string }> } | null;
+    if (!res.ok) {
+        const detail = Array.isArray(payload?.errors)
+            ? payload.errors.map((e) => e?.message).filter(Boolean).join(" ")
+            : "";
+        throw new TerminalApiError(res.status >= 500 ? 502 : res.status, `${label} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+    }
+    return isRecord(payload?.data) ? payload.data : {};
+}
+
+export async function directusPatch(
+    collection: string,
+    id: number | string,
+    body: Record<string, unknown>,
+    label = `Update ${collection}`
+): Promise<DirectusRow> {
+    const base = getDirectusBaseUrl();
+    if (!base || !process.env.DIRECTUS_STATIC_TOKEN) {
+        throw new TerminalApiError(500, `${label} failed: Directus configuration is missing.`);
+    }
+    const res = await fetch(`${base}/items/${collection}/${encodeURIComponent(String(id))}`, {
+        method: "PATCH",
+        headers: getDirectusHeaders(),
+        cache: "no-store",
+        body: JSON.stringify(body),
+    });
+    const payload = (await res.json().catch(() => null)) as { data?: unknown; errors?: Array<{ message?: string }> } | null;
+    if (!res.ok) {
+        const detail = Array.isArray(payload?.errors)
+            ? payload.errors.map((e) => e?.message).filter(Boolean).join(" ")
+            : "";
+        throw new TerminalApiError(res.status >= 500 ? 502 : res.status, `${label} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+    }
+    return isRecord(payload?.data) ? payload.data : {};
+}
+
+export async function directusDelete(collection: string, id: number | string): Promise<void> {
+    const base = getDirectusBaseUrl();
+    if (!base || !process.env.DIRECTUS_STATIC_TOKEN) return;
+    await fetch(`${base}/items/${collection}/${encodeURIComponent(String(id))}`, {
+        method: "DELETE",
+        headers: getDirectusHeaders(),
+        cache: "no-store",
+    }).catch(() => {});
+}
+
+export async function directusUploadFile(file: File, titlePrefix: string): Promise<string> {
+    const baseUrls = getDirectusBaseUrls();
+    const token = process.env.DIRECTUS_STATIC_TOKEN || "";
+    if (!baseUrls.length || !token) {
+        throw new TerminalApiError(500, "File storage is not configured.", "FILE_STORAGE_NOT_CONFIGURED");
+    }
+
+    const mime = (file.type || "").toLowerCase();
+    const isVideo = mime.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name || "");
+    const maxBytes = isVideo ? 100 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size <= 0 || file.size > maxBytes) {
+        throw new TerminalApiError(
+            422,
+            `File "${file.name}" exceeds the allowed ${isVideo ? "100 MB video" : "5 MB image"} limit.`,
+            "EVIDENCE_FILE_SIZE_INVALID"
+        );
+    }
+
+    let lastStatus = 502;
+    let lastError = "Failed to upload evidence file.";
+    for (const baseUrl of baseUrls) {
+        try {
+            const fd = new FormData();
+            fd.set("title", `${titlePrefix} - ${file.name || "evidence"}`);
+            fd.set("file", file, file.name || "evidence");
+            const res = await fetch(`${baseUrl}/files`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+                body: fd,
+            });
+            const payload = (await res.json().catch(() => null)) as { data?: { id?: string }; errors?: Array<{ message?: string }> } | null;
+            if (res.ok && payload?.data?.id) {
+                return String(payload.data.id);
+            }
+            lastStatus = res.status >= 500 ? 502 : res.status;
+            lastError = payload?.errors?.map((e) => e?.message).filter(Boolean).join(" ") || lastError;
+        } catch (err) {
+            lastError = err instanceof Error ? err.message : lastError;
+        }
+    }
+    throw new TerminalApiError(lastStatus, lastError, "EVIDENCE_UPLOAD_FAILED");
+}
+
+export async function directusDeleteFile(fileId: string): Promise<void> {
+    const base = getDirectusBaseUrl();
+    const token = process.env.DIRECTUS_STATIC_TOKEN || "";
+    if (!base || !token || !fileId) return;
+    await fetch(`${base}/files/${encodeURIComponent(fileId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+}
+
+export async function directusStreamAsset(fileId: string, rangeHeader: string | null): Promise<Response> {
+    const baseUrls = getDirectusBaseUrls();
+    const token = process.env.DIRECTUS_STATIC_TOKEN || "";
+    if (!baseUrls.length || !token) {
+        return NextResponse.json(
+            { error: "File storage is not configured.", code: "FILE_STORAGE_NOT_CONFIGURED" },
+            { status: 500 }
+        );
+    }
+
+    let lastResponse: Response | null = null;
+    for (const baseUrl of baseUrls) {
+        try {
+            const reqHeaders = new Headers({ Authorization: `Bearer ${token}` });
+            if (rangeHeader) reqHeaders.set("range", rangeHeader);
+            const res = await fetch(`${baseUrl}/assets/${encodeURIComponent(fileId)}`, {
+                headers: reqHeaders,
+                cache: "no-store",
+            });
+            if (res.ok || res.status === 416) {
+                const resHeaders = new Headers();
+                for (const h of [
+                    "accept-ranges",
+                    "cache-control",
+                    "content-disposition",
+                    "content-length",
+                    "content-range",
+                    "content-type",
+                    "etag",
+                    "last-modified",
+                ]) {
+                    const val = res.headers.get(h);
+                    if (val) resHeaders.set(h, val);
+                }
+                return new Response(res.body, { status: res.status, headers: resHeaders });
+            }
+            lastResponse = res;
+        } catch {
+            // Try next configured Directus URL if present
+        }
+    }
+
+    return NextResponse.json(
+        { error: "Unable to retrieve the requested file.", code: "FILE_READ_FAILED" },
+        { status: lastResponse ? (lastResponse.status >= 500 ? 502 : lastResponse.status) : 502 }
     );
-    const preferred =
-        rows.find((r) => String(r.setting_key || "").trim() === "time_zone") ||
-        rows.find((r) => String(r.setting_key || "").trim() === "timezone");
-    const val = cleanText(preferred?.setting_value);
-    return val && isValidTimeZone(val) ? val : null;
+}
+
+export interface SpringMovementRow {
+    movement_id: number | null;
+    movement_key: string | null;
+    product_id: number;
+    branch_id: number | null;
+    mm_lot_id: number | null;
+    inventory_lot_id: number | null;
+    batch_no: string | null;
+    transaction_type: string | null;
+    movement_type: string | null;
+    movement_direction: string | null;
+    source_module: string | null;
+    source_document_id: number | null;
+    source_document_no: string | null;
+    quantity: number;
+    quantity_in: number;
+    quantity_out: number;
+    expiry_date: string | null;
+    manufacturing_date: string | null;
+    remarks: string | null;
+    created_at: string | null;
+    created_by: number | null;
+}
+
+export async function fetchSpringInventoryMovements(
+    filters: { referenceId?: number; branch?: number; product?: number },
+    bearerToken: string
+): Promise<SpringMovementRow[]> {
+    const springBase = process.env.SPRING_API_BASE_URL?.trim().replace(/\/+$/, "");
+    if (!springBase) {
+        throw new TerminalApiError(503, "Inventory movements service is not configured.");
+    }
+
+    const params = new URLSearchParams();
+    if (filters.referenceId) params.set("referenceId", String(filters.referenceId));
+    if (filters.branch) params.set("branch", String(filters.branch));
+    if (filters.product) params.set("product", String(filters.product));
+
+    const hasServerFilter = params.size > 0;
+    const endpoint = hasServerFilter ? "/api/mm-inventory-movements/filter" : "/api/mm-inventory-movements/all";
+    const url = `${springBase}${endpoint}${hasServerFilter ? `?${params.toString()}` : ""}`;
+    const res = await fetch(url, {
+        headers: {
+            Authorization: `Bearer ${bearerToken}`,
+            Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(SPRING_TIMEOUT_MS),
+    });
+
+    const payload = (await res.json().catch(() => null)) as unknown;
+    if (!res.ok) {
+        throw new TerminalApiError(
+            res.status >= 500 ? 502 : res.status,
+            `Failed to load inventory movements (${res.status}).`
+        );
+    }
+
+    const list: DirectusRow[] = Array.isArray(payload)
+        ? payload.filter(isRecord)
+        : isRecord(payload) && Array.isArray(payload.data)
+            ? payload.data.filter(isRecord)
+            : isRecord(payload) && Array.isArray(payload.content)
+                ? payload.content.filter(isRecord)
+                : [];
+
+    return list.map((raw) => {
+        const qtyIn = Number(raw.quantityIn ?? raw.quantity_in ?? 0) || 0;
+        const qtyOut = Number(raw.quantityOut ?? raw.quantity_out ?? 0) || 0;
+        const dir = String(raw.movementDirection ?? raw.movement_direction ?? "").toUpperCase();
+        const signedQty =
+            raw.quantity !== undefined && raw.quantity !== null && Number.isFinite(Number(raw.quantity))
+                ? Number(raw.quantity)
+                : dir === "OUT"
+                    ? -Math.abs(qtyOut)
+                    : qtyIn - qtyOut;
+
+        return {
+            movement_id: positiveInt(raw.movementId ?? raw.movement_id),
+            movement_key: cleanText(raw.movementKey ?? raw.movement_key),
+            product_id: positiveInt(raw.productId ?? raw.product_id) || 0,
+            branch_id: positiveInt(raw.branchId ?? raw.branch_id),
+            mm_lot_id: positiveInt(raw.mmLotId ?? raw.mm_lot_id ?? raw.lotId ?? raw.lot_id),
+            inventory_lot_id: positiveInt(raw.inventoryLotId ?? raw.inventory_lot_id),
+            batch_no: cleanText(raw.batchNo ?? raw.batch_no),
+            transaction_type: cleanText(raw.transactionType ?? raw.transaction_type),
+            movement_type: cleanText(raw.movementDirection ?? raw.movement_direction),
+            movement_direction: cleanText(raw.movementDirection ?? raw.movement_direction),
+            source_module: cleanText(raw.sourceModule ?? raw.source_module),
+            source_document_id: positiveInt(raw.referenceId ?? raw.reference_id ?? raw.source_document_id),
+            source_document_no: cleanText(raw.referenceNo ?? raw.reference_no ?? raw.source_document_no),
+            quantity: signedQty,
+            quantity_in: qtyIn,
+            quantity_out: qtyOut,
+            expiry_date: cleanText(raw.expirationDate ?? raw.expiration_date ?? raw.expiryDate ?? raw.expiry_date),
+            manufacturing_date: cleanText(raw.manufacturingDate ?? raw.manufacturing_date),
+            remarks: cleanText(raw.remarks),
+            created_at: cleanText(raw.transactionDate ?? raw.transaction_date ?? raw.postedAt ?? raw.posted_at ?? raw.created_at),
+            created_by: positiveInt(raw.postedBy ?? raw.posted_by ?? raw.created_by),
+        };
+    });
 }
 
 export function classifyInventoryPolicy(productTypeName: string | null, inventoryType: string | null): "FEFO" | "FIFO" {
     const combined = `${productTypeName || ""} ${inventoryType || ""}`.toLowerCase();
-    if (combined.includes("packag")) {
-        return "FIFO";
-    }
-    return "FEFO";
+    return combined.includes("packag") ? "FIFO" : "FEFO";
 }
 
 export async function fetchProductsDescriptionMap(productIds?: number[]): Promise<Map<number, ProductDescriptionMeta>> {
@@ -241,13 +579,13 @@ export async function fetchProductsDescriptionMap(productIds?: number[]): Promis
 
     const [productRows, typeRows] = await Promise.all([
         directusOptionalRows("products", params, "Fetch product descriptions"),
-        directusOptionalRows("product_type", { fields: "product_type_id,product_type_name" }, "Fetch product types"),
+        directusOptionalRows("product_type", { fields: "id,name" }, "Fetch product types"),
     ]);
 
     const typeMap = new Map<number, string>();
     for (const row of typeRows) {
-        const id = positiveInt(row.product_type_id ?? row.id);
-        const name = cleanText(row.product_type_name ?? row.name);
+        const id = positiveInt(row.id ?? row.product_type_id);
+        const name = cleanText(row.name ?? row.product_type_name);
         if (id && name) typeMap.set(id, name);
     }
 
@@ -258,7 +596,7 @@ export async function fetchProductsDescriptionMap(productIds?: number[]): Promis
         const productTypeId = positiveInt(row.product_type);
         const productTypeName = productTypeId ? typeMap.get(productTypeId) || null : null;
         const inventoryType = cleanText(row.inventory_type);
-        const uom = row.unit_of_measurement as Record<string, unknown> | null | undefined;
+        const uom = isRecord(row.unit_of_measurement) ? row.unit_of_measurement : null;
         map.set(productId, {
             productId,
             description: cleanText(row.description),
@@ -314,21 +652,14 @@ export async function fetchActiveRunningOperators(): Promise<ActiveRunningOperat
         "Fetch active running operator timers"
     );
 
-    const activeRows = runningRows.filter((row) => {
-        const val = String(row.is_active ?? "1").trim().toLowerCase();
-        return !["0", "false", "no", "inactive"].includes(val);
-    });
-
+    const activeRows = runningRows.filter((row) => isActiveFlag(row.is_active));
     if (activeRows.length === 0) return [];
 
     const routeIds = [...new Set(activeRows.map((r) => positiveInt(r.jo_route_id)).filter((id): id is number => id !== null))];
     const routes = routeIds.length > 0
         ? await directusOptionalRows(
             "manufacturing_job_order_routes",
-            {
-                "filter[jo_route_id][_in]": routeIds.join(","),
-                fields: "jo_route_id,job_order_id,operation_id",
-            },
+            { "filter[jo_route_id][_in]": routeIds.join(","), fields: "jo_route_id,job_order_id,operation_id" },
             "Fetch routes for active timers"
         )
         : [];
@@ -381,7 +712,7 @@ export async function fetchActiveRunningOperators(): Promise<ActiveRunningOperat
             const routeOperatorId = positiveInt(row.jo_route_operator_id);
             const taskId = positiveInt(row.jo_route_id);
             const operatorId = positiveInt(row.operator_id);
-            const startedAt = normalizeLegacyPhtToUtcIso(row.started_at);
+            const startedAt = normalizeUtcOrLegacyTimestamp(row.started_at);
             if (!routeOperatorId || !taskId || !operatorId || !startedAt) return null;
             const rt = routeMap.get(taskId);
             const jobOrderId = rt?.jobOrderId ?? null;
@@ -461,9 +792,10 @@ export async function fetchBreakdownTickets(options?: {
                 reportedByName: cleanText(row.reported_by_name) || "-",
                 technicianName: cleanText(row.technician_name),
                 actionTaken: cleanText(row.action_taken),
-                sfeYieldAtHalt: row.sfe_yield_at_halt !== null && row.sfe_yield_at_halt !== undefined
-                    ? Number(row.sfe_yield_at_halt)
-                    : null,
+                sfeYieldAtHalt:
+                    row.sfe_yield_at_halt !== null && row.sfe_yield_at_halt !== undefined
+                        ? Number(row.sfe_yield_at_halt)
+                        : null,
                 sfeRouteCode: cleanText(row.sfe_route_code),
                 sfeSourceHistoryId: positiveInt(row.sfe_source_history_id),
                 reportedAt: cleanText(row.reported_at) || "",
@@ -475,61 +807,28 @@ export async function fetchBreakdownTickets(options?: {
 }
 
 /**
- * Normalizes timestamps written by legacy PHT wall-clock handlers (`formatPhtDateTime`)
- * into explicit UTC ISO strings so every frontend view using `@/lib/datetime` (`parseUtc`
- * and `formatInZone`) displays the exact instant in `general_setting.time_zone` without
- * double-shifting by +8 hours. Offset-bearing values keep their exact UTC instant.
+ * Parses a UTC timestamp (naive SQL or offset-bearing ISO) into an ISO string.
  */
-export function normalizeLegacyPhtToUtcIso(value: unknown): string | null {
+export function normalizeUtcOrLegacyTimestamp(value: unknown): string | null {
     const raw = cleanText(value);
     if (!raw) return null;
-    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
-        const parsed = parseUtc(raw);
-        return parsed ? parsed.toISOString() : raw;
-    }
-    const ms = parsePhtDateTime(raw);
-    if (ms === null || !Number.isFinite(ms)) return raw;
-    return new Date(ms).toISOString();
+    const parsed = parseUtc(raw);
+    return parsed ? parsed.toISOString() : raw;
 }
 
-/**
- * Converts a UTC timestamp sent by our frontend (`POST keep utc`) into the naive PHT
- * wall-clock format expected only by legacy `route-operators` (`normalizePhtInput`).
- */
-export function utcInputToLegacyPhtSql(value: unknown): string | null {
-    const parsed = parseUtc(value);
-    if (!parsed) return null;
-    return formatPhtDateTime(parsed);
-}
-
-export function buildInternalRequest(source: Request, urlPath: string, init?: RequestInit): Request {
-    const origin = new URL(source.url).origin;
-    const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
-    const headers = new Headers();
-
-    const forwardCookie = source.headers.get("cookie");
-    const forwardAuth = source.headers.get("authorization");
-    if (forwardCookie) headers.set("cookie", forwardCookie);
-    if (forwardAuth) headers.set("authorization", forwardAuth);
-
-    if (init?.headers) {
-        const override = new Headers(init.headers);
-        override.forEach((val, key) => {
-            headers.set(key, val);
-        });
-    } else if (!isFormData) {
-        const ct = source.headers.get("content-type");
-        if (ct) headers.set("content-type", ct);
+export function errorToNextResponse(error: unknown, fallbackMessage: string): NextResponse {
+    if (error instanceof TerminalApiError) {
+        return NextResponse.json(
+            {
+                error: error.message,
+                ...(error.code ? { code: error.code } : {}),
+                ...(error.details ? { details: error.details } : {}),
+            },
+            { status: error.status }
+        );
     }
-
-    if (isFormData) {
-        headers.delete("content-type");
-        headers.delete("content-length");
-    }
-
-    return new Request(`${origin}${urlPath}`, {
-        method: init?.method || source.method,
-        headers,
-        body: init?.body,
-    });
+    return NextResponse.json(
+        { error: error instanceof Error ? error.message : fallbackMessage },
+        { status: 500 }
+    );
 }

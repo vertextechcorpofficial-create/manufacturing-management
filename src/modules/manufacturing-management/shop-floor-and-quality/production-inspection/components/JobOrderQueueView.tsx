@@ -38,6 +38,7 @@ import { exportJobOrderQueueExcel } from "../utils/export-builders";
 import { formatQuantity } from "../utils/iso2859";
 
 type SortColumn =
+    | "newest"
     | "job_order_no"
     | "work_center"
     | "product"
@@ -156,7 +157,7 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
     const [branchFilter, setBranchFilter] = useState("");
     const [productTypeFilter, setProductTypeFilter] = useState("");
     const [attentionFilter, setAttentionFilter] = useState("");
-    const [sortCol, setSortCol] = useState<SortColumn>("job_order_no");
+    const [sortCol, setSortCol] = useState<SortColumn>("newest");
     const [sortDir, setSortDir] = useState<SortDir>("desc");
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
@@ -293,6 +294,11 @@ export const JobOrderQueueView: React.FC<JobOrderQueueViewProps> = ({
 
         return [...list].sort((a, b) => {
             switch (sortCol) {
+                case "newest": {
+                    const cmpCreated = (a.created_at || "").localeCompare(b.created_at || "");
+                    if (cmpCreated !== 0) return dir * cmpCreated;
+                    return dir * (a.job_order_id - b.job_order_id);
+                }
                 case "job_order_no":
                     return dir * a.job_order_no.localeCompare(b.job_order_no, undefined, { numeric: true });
                 case "work_center":

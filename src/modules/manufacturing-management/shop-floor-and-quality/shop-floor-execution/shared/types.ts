@@ -1,4 +1,4 @@
-import type { CanonicalJobOrderStatus } from "@/modules/manufacturing-management/job-order-status";
+import type { CanonicalJobOrderStatus } from "./job-order-status";
 
 export type InventoryPolicy = "FEFO" | "FIFO";
 
@@ -111,6 +111,7 @@ export interface QueueJobOrderItem {
     producedQty: number;
     productionOutputQuantity?: number;
     due_date: string | null;
+    created_at?: string | null;
     status: CanonicalJobOrderStatus | string;
     branch_id: number | null;
     version_id?: number | null;
@@ -134,7 +135,6 @@ export interface QueueApiResponse {
     queue: QueueJobOrderItem[];
     branches: BranchOption[];
     activeOperatorCount: number;
-    timeZone: string | null;
 }
 
 export interface StepBomItem {
@@ -284,6 +284,7 @@ export interface JobOrderDetail {
     producedQty?: number;
     productionOutputQuantity?: number;
     due_date: string | null;
+    created_at?: string | null;
     status: CanonicalJobOrderStatus | string;
     branch_id: number;
     uom_shortcut?: string | null;
@@ -345,7 +346,6 @@ export interface JobOrderDetailApiResponse {
     activeRunningOperators: ActiveRunningOperator[];
     breakdownTickets: BreakdownTicketInfo[];
     shiftSessions: TimelineShiftSession[];
-    timeZone: string | null;
 }
 
 export interface CancellationReturnLine {
@@ -516,7 +516,6 @@ export interface ShiftWorkspaceApiResponse {
     submittedShifts: SubmittedShiftRecord[];
     statusHistory: StatusHistoryItem[];
     workCenters: WorkCenterInfo[];
-    timeZone: string | null;
 }
 
 export interface TraceabilityBatchRecord {
@@ -579,7 +578,6 @@ export interface TraceabilityHistoryApiResponse {
     genealogy: TraceabilityBatchRecord[];
     movements: StockMovementRecord[];
     statusHistory: StatusHistoryItem[];
-    timeZone: string | null;
     warnings?: {
         genealogyError: string | null;
         historyError: string | null;

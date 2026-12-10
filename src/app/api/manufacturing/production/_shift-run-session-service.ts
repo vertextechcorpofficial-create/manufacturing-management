@@ -5,9 +5,9 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
     DIRECTUS_URL,
-    headers,
-    formatPhtDateTime
+    headers
 } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import {
     isCancelledJobOrderStatus,
     isJobOrderStatus,
@@ -1243,8 +1243,11 @@ export async function recordShiftRunSession(request: Request): Promise<NextRespo
         }
         const input = normalizeSessionInput(body);
         const actorId = actor.actorId;
-        const now = formatPhtDateTime();
-        const createdAt = formatPhtDateTime();
+        const now = nowUtcSql();
+        if (!now) {
+            throw new ProductionSessionError(500, "TIMESTAMP_UNAVAILABLE", "Unable to generate a valid UTC timestamp.");
+        }
+        const createdAt = now;
         const sourceEventKey = sessionSourceKey(input);
         const hash = requestHash(input);
 
@@ -1756,7 +1759,7 @@ export async function recordShiftRunSession(request: Request): Promise<NextRespo
                                 code: error.code,
                                 message: error.message,
                                 details: error.details || null,
-                                recorded_at: formatPhtDateTime()
+                                recorded_at: nowUtcSql()
                             }
                         })
                     }
@@ -1867,7 +1870,7 @@ export async function cancelUntouchedShift(jobOrderId: number, sessionKey: strin
         const genealogy = await directusRows<any>(`${DIRECTUS_URL}/items/jo_material_genealogy?filter[job_order_id][_eq]=${jobOrderId}&filter[session_key][_eq]=${encodeURIComponent(sessionKey)}&limit=1`, "Inspect genealogy effects");
         // The writer always persists consumption checkpoints before inventory application.
         if (consumed.length || genealogy.length) throw new ProductionSessionError(409,"SESSION_HAS_EFFECTS","This shift has material effects and must be reconciled, not discarded.");
-        await directusRequest(`${DIRECTUS_URL}/items/manufacturing_job_order_yield_ledger/${id}`, "Cancel untouched saved shift", {method:"PATCH",body:JSON.stringify({commit_status:"CANCELLED",recovery_error:{code:"SESSION_CANCELLED",message:reason.trim(),actorId,recorded_at:formatPhtDateTime(),previousError:row.recovery_error || null}})});
+        await directusRequest(`${DIRECTUS_URL}/items/manufacturing_job_order_yield_ledger/${id}`, "Cancel untouched saved shift", {method:"PATCH",body:JSON.stringify({commit_status:"CANCELLED",recovery_error:{code:"SESSION_CANCELLED",message:reason.trim(),actorId,recorded_at:nowUtcSql(),previousError:row.recovery_error || null}})});
         return NextResponse.json({success:true,ledgerId:id});
     } catch(error) {
         if(error instanceof ProductionSessionError) return NextResponse.json({error:error.message,code:error.code},{status:error.status});

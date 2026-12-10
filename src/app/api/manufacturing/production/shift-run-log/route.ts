@@ -3,7 +3,8 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { authorizeJobOrderModuleAccess, JOB_ORDER_MODULE_PATHS } from "@/app/api/manufacturing/job-orders/_module-access";
 import { cookies } from "next/headers";
-import { DIRECTUS_URL, headers, formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { getPhtDateInputValue } from "@/modules/manufacturing-management/shared/pht-date";
 import { fetchMmInventoryMovements, MmInventoryMovementError } from "../../services/mm-inventory-movements.service";
 import {
@@ -269,8 +270,12 @@ export async function GET(request: Request) {
 async function legacyShiftRunPost(request: Request) {
     try {
         const todayStr = getPhtDateInputValue();
-        const manilaTimestamp = formatPhtDateTime();
-        const phtMovementTimestamp = manilaTimestamp;
+        const utcTimestamp = nowUtcSql();
+        if (!utcTimestamp) {
+            return NextResponse.json({ error: "Unable to generate a valid UTC timestamp." }, { status: 500 });
+        }
+        const manilaTimestamp = utcTimestamp;
+        const phtMovementTimestamp = utcTimestamp;
         const sessionUserId = await getUserIdFromSession();
 
         const body = await request.json();

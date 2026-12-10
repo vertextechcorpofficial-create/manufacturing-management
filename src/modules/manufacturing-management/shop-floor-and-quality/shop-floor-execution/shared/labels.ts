@@ -32,15 +32,12 @@ export function formatZoneDateTime(value: unknown, timeZone: string | null | und
 }
 
 export function formatZoneDateOnly(value: unknown, timeZone: string | null | undefined): string {
-    const full = formatInZone(value, timeZone);
-    if (full === "-") {
-        // Handle pure YYYY-MM-DD dates when no timezone conversion is needed
-        if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
-            return value.trim();
-        }
-        return "-";
+    // Pure calendar dates (YYYY-MM-DD, e.g. due_date or production_date) must not shift across timezones.
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+        return value.trim();
     }
-    return full.slice(0, 10);
+    const full = formatInZone(value, timeZone);
+    return full === "-" ? "-" : full.slice(0, 10);
 }
 
 /**
@@ -102,52 +99,43 @@ export function getShiftWindowInZone(
     anchorMs: number,
     shiftOffset: number,
     timeZone: string | null | undefined
-): { windowStart: number; windowEnd: number; label: string; startDateLabel: string } {
+): { windowStart: number; windowEnd: number; label: string; startDateLabel: string } | null {
+    if (!isValidTimeZone(timeZone)) return null;
     const SHIFT_MS = 8 * 60 * 60 * 1000;
     const formatted = formatInZone(new Date(anchorMs), timeZone);
+    if (formatted === "-") return null;
 
-    let baseStartMs: number;
-    if (formatted !== "-" && isValidTimeZone(timeZone)) {
-        const datePart = formatted.slice(0, 10);
-        const hour = Number(formatted.slice(11, 13));
-        let anchorDate = datePart;
-        let startHour = 22;
+    const datePart = formatted.slice(0, 10);
+    const hour = Number(formatted.slice(11, 13));
+    let anchorDate = datePart;
+    let startHour = 22;
 
-        if (hour >= 6 && hour < 14) {
-            startHour = 6;
-        } else if (hour >= 14 && hour < 22) {
-            startHour = 14;
-        } else {
-            startHour = 22;
-            if (hour < 6) {
-                const prevDayUtc = parseUtc(`${datePart} 00:00:00`);
-                if (prevDayUtc) {
-                    const prev = new Date(prevDayUtc.getTime() - 24 * 60 * 60 * 1000);
-                    anchorDate = nowUtcSql(prev).slice(0, 10);
-                }
+    if (hour >= 6 && hour < 14) {
+        startHour = 6;
+    } else if (hour >= 14 && hour < 22) {
+        startHour = 14;
+    } else {
+        startHour = 22;
+        if (hour < 6) {
+            const prevDayUtc = parseUtc(`${datePart} 00:00:00`);
+            if (prevDayUtc) {
+                const prev = new Date(prevDayUtc.getTime() - 24 * 60 * 60 * 1000);
+                anchorDate = nowUtcSql(prev).slice(0, 10);
             }
         }
-
-        const wall = `${anchorDate}T${String(startHour).padStart(2, "0")}:00`;
-        const utcSql = zonedDateTimeLocalToUtcSql(wall, timeZone);
-        baseStartMs = parseUtc(utcSql)?.getTime() ?? anchorMs;
-    } else {
-        // Fallback alignment only until timezone finishes loading
-        const d = new Date(anchorMs);
-        const hour = d.getHours();
-        const startHour = hour >= 6 && hour < 14 ? 6 : hour >= 14 && hour < 22 ? 14 : 22;
-        const base = new Date(d);
-        if (hour < 6) base.setDate(base.getDate() - 1);
-        base.setHours(startHour, 0, 0, 0);
-        baseStartMs = base.getTime();
     }
+
+    const wall = `${anchorDate}T${String(startHour).padStart(2, "0")}:00`;
+    const utcSql = zonedDateTimeLocalToUtcSql(wall, timeZone);
+    const baseStartMs = parseUtc(utcSql)?.getTime();
+    if (baseStartMs === undefined) return null;
 
     const windowStart = baseStartMs + shiftOffset * SHIFT_MS;
     const windowEnd = windowStart + SHIFT_MS;
     const startFormatted = formatInZone(new Date(windowStart), timeZone);
-    const startHourInZone =
-        startFormatted !== "-" ? Number(startFormatted.slice(11, 13)) : new Date(windowStart).getHours();
+    if (startFormatted === "-") return null;
 
+    const startHourInZone = Number(startFormatted.slice(11, 13));
     const label =
         startHourInZone === 6
             ? "Shift 1 — Day (06:00–14:00)"
@@ -159,7 +147,7 @@ export function getShiftWindowInZone(
         windowStart,
         windowEnd,
         label,
-        startDateLabel: startFormatted !== "-" ? startFormatted.slice(0, 10) : "-",
+        startDateLabel: startFormatted.slice(0, 10),
     };
 }
 

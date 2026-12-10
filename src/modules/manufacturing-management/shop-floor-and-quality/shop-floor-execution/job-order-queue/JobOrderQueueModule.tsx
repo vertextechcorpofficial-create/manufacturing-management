@@ -37,8 +37,8 @@ import {
     isCancellableJobOrderStatus,
     isJobOrderStatus,
     JOB_ORDER_STATUS,
-} from "@/modules/manufacturing-management/job-order-status";
-import { JobOrderStatusBadge } from "@/modules/manufacturing-management/shared/components/JobOrderStatusBadge";
+} from "../shared/job-order-status";
+import { JobOrderStatusBadge } from "../shared/components/JobOrderStatusBadge";
 import {
     MotionCollapsible,
     MotionList,

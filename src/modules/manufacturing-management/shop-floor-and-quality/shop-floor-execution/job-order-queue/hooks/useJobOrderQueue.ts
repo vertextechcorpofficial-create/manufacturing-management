@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import { fetchProductionQueue, runOrderWorkflowAction } from "../../shared/services/terminal-api";
 import type { BranchOption, QueueJobOrderItem } from "../../shared/types";
 import { dash } from "../../shared/labels";
@@ -10,13 +11,13 @@ import {
     isJobOrderStatus,
     JOB_ORDER_STATUS,
     SHOP_FLOOR_QUEUE_STATUSES,
-} from "@/modules/manufacturing-management/job-order-status";
+} from "../../shared/job-order-status";
 
 export function useJobOrderQueue(initialSearch = "") {
+    const { timeZone } = useTimeZone();
     const [queue, setQueue] = useState<QueueJobOrderItem[]>([]);
     const [branches, setBranches] = useState<BranchOption[]>([]);
     const [activeOperatorCount, setActiveOperatorCount] = useState<number | null>(null);
-    const [timeZone, setTimeZone] = useState<string | null>(null);
 
     const [isInitialLoading, setIsInitialLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -48,7 +49,6 @@ export function useJobOrderQueue(initialSearch = "") {
             setQueue(res.queue || []);
             setBranches(res.branches || []);
             setActiveOperatorCount(Number.isFinite(res.activeOperatorCount) ? res.activeOperatorCount : null);
-            setTimeZone(res.timeZone ?? null);
         } catch (err) {
             if (controller.signal.aborted) return;
             if (!silent) {
@@ -124,31 +124,40 @@ export function useJobOrderQueue(initialSearch = "") {
 
     const filteredQueue = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
-        return queue.filter((jo) => {
-            if (statusFilter !== "All" && !isJobOrderStatus(jo.status, statusFilter as never)) return false;
-            if (productFilter !== "All" && String(jo.product_id) !== productFilter) return false;
-            if (branchFilter !== "All" && String(jo.branch_id ?? "") !== branchFilter) return false;
-            if (customerFilter !== "All") {
-                const matchesCustomer = (jo.sales_orders || []).some(
-                    (so) => String(so.customer_code || "").trim() === customerFilter
-                );
-                if (!matchesCustomer) return false;
-            }
-            if (q) {
-                const hay = [
-                    jo.job_order_no,
-                    jo.jo_id,
-                    jo.product_description || "",
-                    jo.version_name || "",
-                    jo.status || "",
-                    ...(jo.sales_orders || []).map((so) => `${so.order_no} ${so.customer_name || ""}`),
-                ]
-                    .join(" ")
-                    .toLowerCase();
-                if (!hay.includes(q)) return false;
-            }
-            return true;
-        });
+        return queue
+            .filter((jo) => {
+                if (statusFilter !== "All" && !isJobOrderStatus(jo.status, statusFilter as never)) return false;
+                if (productFilter !== "All" && String(jo.product_id) !== productFilter) return false;
+                if (branchFilter !== "All" && String(jo.branch_id ?? "") !== branchFilter) return false;
+                if (customerFilter !== "All") {
+                    const matchesCustomer = (jo.sales_orders || []).some(
+                        (so) => String(so.customer_code || "").trim() === customerFilter
+                    );
+                    if (!matchesCustomer) return false;
+                }
+                if (q) {
+                    const hay = [
+                        jo.job_order_no,
+                        jo.jo_id,
+                        jo.product_description || "",
+                        jo.version_name || "",
+                        jo.status || "",
+                        ...(jo.sales_orders || []).map((so) => `${so.order_no} ${so.customer_name || ""}`),
+                    ]
+                        .join(" ")
+                        .toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            })
+            .sort((a, b) => {
+                const aTime = a.created_at ? Date.parse(a.created_at.replace(" ", "T")) : Number.NaN;
+                const bTime = b.created_at ? Date.parse(b.created_at.replace(" ", "T")) : Number.NaN;
+                if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+                    return bTime - aTime;
+                }
+                return Number(b.job_order_id || b.order_id || 0) - Number(a.job_order_id || a.order_id || 0);
+            });
     }, [queue, searchQuery, statusFilter, productFilter, customerFilter, branchFilter]);
 
     const secondaryFilterCount = [

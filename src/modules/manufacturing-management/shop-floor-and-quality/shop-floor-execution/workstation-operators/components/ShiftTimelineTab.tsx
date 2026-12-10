@@ -43,15 +43,32 @@ export function ShiftTimelineTab({
         return () => window.clearInterval(timer);
     }, []);
 
-    const { windowStart, windowEnd, label: shiftWindowLabel, startDateLabel: windowDateLabel } = useMemo(
+    const shiftWindow = useMemo(
         () => getShiftWindowInZone(nowMs, shiftOffset, timeZone),
         [nowMs, shiftOffset, timeZone]
     );
+    const windowStart = shiftWindow?.windowStart ?? 0;
+    const windowEnd = shiftWindow?.windowEnd ?? 0;
+    const shiftWindowLabel = shiftWindow?.label ?? "-";
+    const windowDateLabel = shiftWindow?.startDateLabel ?? "-";
 
     const pctOf = (ts: number) =>
         Math.max(0, Math.min(100, ((ts - windowStart) / SHIFT_DURATION_MS) * 100));
 
     const summary = useMemo(() => {
+        if (!shiftWindow) {
+            const completedCount = steps.filter((s) =>
+                ["completed", "done", "closed"].includes(String(s.status || "").trim().toLowerCase())
+            ).length;
+            return {
+                staffedHours: 0,
+                breakdownMinutes: 0,
+                mttrMin: null as number | null,
+                completedCount,
+                goodInShift: 0,
+            };
+        }
+
         let staffedMs = 0;
         let breakdownMs = 0;
         let resolvedBreakdowns = 0;
@@ -102,9 +119,10 @@ export function ShiftTimelineTab({
             completedCount,
             goodInShift,
         };
-    }, [operators, breakdownTickets, shiftSessions, steps, windowStart, windowEnd, nowMs]);
+    }, [shiftWindow, operators, breakdownTickets, shiftSessions, steps, windowStart, windowEnd, nowMs]);
 
     const axisLabels = useMemo(() => {
+        if (!shiftWindow) return [];
         const marks: Array<{ pct: number; label: string }> = [];
         for (let h = 0; h <= 8; h += 2) {
             const ts = windowStart + h * 3600000;
@@ -113,7 +131,15 @@ export function ShiftTimelineTab({
             marks.push({ pct: (h / 8) * 100, label: hm });
         }
         return marks;
-    }, [windowStart, timeZone]);
+    }, [shiftWindow, windowStart, timeZone]);
+
+    if (!shiftWindow) {
+        return (
+            <div className="rounded-2xl border border-border/80 bg-card p-6 text-center text-sm text-muted-foreground">
+                Waiting for configured timezone from General Settings (<span className="font-mono">-</span>).
+            </div>
+        );
+    }
 
     return (
         <div className="space-y-4">

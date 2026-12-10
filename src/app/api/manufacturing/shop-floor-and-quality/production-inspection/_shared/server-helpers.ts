@@ -830,7 +830,7 @@ export async function loadProductionInspectionQueue(options: {
 
     const joParams = new URLSearchParams({
         fields: "job_order_id,job_order_no,status,product_id,branch_id,target_quantity,actual_quantity_produced,completed_quantity,start_date,end_date,primary_work_center_id,uom_id,created_at,modified_at",
-        sort: "-job_order_id",
+        sort: "-created_at,-job_order_id",
         limit: "-1",
     });
 

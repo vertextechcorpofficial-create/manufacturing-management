@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     fetchJobOrderDetail,
     fetchProductionQueue,
@@ -17,13 +18,14 @@ import type {
     TraceabilityBatchRecord,
 } from "../../shared/types";
 import { buildTerminalHref, TERMINAL_ROUTES } from "../../shared/labels";
-import { isJobOrderStatus, JOB_ORDER_STATUS } from "@/modules/manufacturing-management/job-order-status";
+import { isJobOrderStatus, JOB_ORDER_STATUS } from "../../shared/job-order-status";
 
 export function useTraceabilityHistory(
     initialJobOrderId: number | null,
     initialJobOrderNo: string | null
 ) {
     const router = useRouter();
+    const { timeZone } = useTimeZone();
     const [queue, setQueue] = useState<QueueJobOrderItem[]>([]);
     const [selectedJoId, setSelectedJoId] = useState<number | null>(initialJobOrderId);
     const [detail, setDetail] = useState<JobOrderDetail | null>(null);
@@ -31,7 +33,6 @@ export function useTraceabilityHistory(
     const [genealogy, setGenealogy] = useState<TraceabilityBatchRecord[]>([]);
     const [movements, setMovements] = useState<StockMovementRecord[]>([]);
     const [statusHistory, setStatusHistory] = useState<StatusHistoryItem[]>([]);
-    const [timeZone, setTimeZone] = useState<string | null>(null);
 
     const [isInitialLoading, setIsInitialLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -69,7 +70,6 @@ export function useTraceabilityHistory(
 
                 const nextQueue = queueRes.queue || [];
                 setQueue(nextQueue);
-                setTimeZone(queueRes.timeZone ?? null);
 
                 let resolvedId = targetJoId;
                 if (!resolvedId && nextQueue.length > 0) {
@@ -102,13 +102,11 @@ export function useTraceabilityHistory(
                     hasLoadedRef.current = true;
                     setDetail(detailRes.jobOrder);
                     setDetailMaterials(detailRes.materials || []);
-                    if (detailRes.timeZone) setTimeZone(detailRes.timeZone);
                 }
                 if (auditRes) {
                     setGenealogy(auditRes.genealogy || []);
                     setMovements(auditRes.movements || []);
                     setStatusHistory(auditRes.statusHistory || []);
-                    if (auditRes.timeZone) setTimeZone(auditRes.timeZone);
                     if (auditRes.warnings?.genealogyError) toast.warning(auditRes.warnings.genealogyError);
                     if (auditRes.warnings?.historyError) toast.warning(auditRes.warnings.historyError);
                 }
