@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     completeProductionStep,
     fetchJobOrderDetail,
@@ -23,13 +24,14 @@ import type {
     TimelineShiftSession,
 } from "../../shared/types";
 import { buildTerminalHref, TERMINAL_ROUTES } from "../../shared/labels";
-import { isJobOrderStatus, JOB_ORDER_STATUS } from "@/modules/manufacturing-management/job-order-status";
+import { isJobOrderStatus, JOB_ORDER_STATUS } from "../../shared/job-order-status";
 
 export function useWorkstationOperators(
     initialJobOrderId: number | null,
     initialJobOrderNo: string | null
 ) {
     const router = useRouter();
+    const { timeZone } = useTimeZone();
     const [queue, setQueue] = useState<QueueJobOrderItem[]>([]);
     const [selectedJoId, setSelectedJoId] = useState<number | null>(initialJobOrderId);
     const [detail, setDetail] = useState<JobOrderDetail | null>(null);
@@ -41,7 +43,6 @@ export function useWorkstationOperators(
     const [activeRunningOperators, setActiveRunningOperators] = useState<ActiveRunningOperator[]>([]);
     const [breakdownTickets, setBreakdownTickets] = useState<BreakdownTicketInfo[]>([]);
     const [shiftSessions, setShiftSessions] = useState<TimelineShiftSession[]>([]);
-    const [timeZone, setTimeZone] = useState<string | null>(null);
 
     const [isInitialLoading, setIsInitialLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -77,7 +78,6 @@ export function useWorkstationOperators(
 
                 const nextQueue = queueRes.queue || [];
                 setQueue(nextQueue);
-                setTimeZone(queueRes.timeZone ?? null);
 
                 let resolvedId = targetJoId;
                 if (!resolvedId && nextQueue.length > 0) {
@@ -118,7 +118,6 @@ export function useWorkstationOperators(
                     setActiveRunningOperators(detailRes.activeRunningOperators || []);
                     setBreakdownTickets(detailRes.breakdownTickets || []);
                     setShiftSessions(detailRes.shiftSessions || []);
-                    if (detailRes.timeZone) setTimeZone(detailRes.timeZone);
                 }
             } catch (err) {
                 if (controller.signal.aborted) return;
@@ -153,7 +152,6 @@ export function useWorkstationOperators(
             setActiveRunningOperators(detailRes.activeRunningOperators || []);
             setBreakdownTickets(detailRes.breakdownTickets || []);
             setShiftSessions(detailRes.shiftSessions || []);
-            if (detailRes.timeZone) setTimeZone(detailRes.timeZone);
         } catch {
             // Silent background poll; manual Refresh surfaces errors explicitly.
         }

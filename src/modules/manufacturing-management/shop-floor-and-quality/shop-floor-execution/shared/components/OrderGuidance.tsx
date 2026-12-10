@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertCircle, ArrowRight, CheckCircle2, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { isCancelledJobOrderStatus, isJobOrderStatus, JOB_ORDER_STATUS } from "@/modules/manufacturing-management/job-order-status";
+import { isCancelledJobOrderStatus, isJobOrderStatus, JOB_ORDER_STATUS } from "../job-order-status";
 
 interface OrderProgressStripProps {
     status: string | null | undefined;

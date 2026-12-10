@@ -29,8 +29,8 @@ import {
     isCancellableJobOrderStatus,
     isJobOrderStatus,
     JOB_ORDER_STATUS,
-} from "@/modules/manufacturing-management/job-order-status";
-import { JobOrderStatusBadge } from "@/modules/manufacturing-management/shared/components/JobOrderStatusBadge";
+} from "../shared/job-order-status";
+import { JobOrderStatusBadge } from "../shared/components/JobOrderStatusBadge";
 import { MotionTabPanel, TerminalMotionRoot } from "../shared/components/MotionPrimitives";
 import { JobOrderContextBar } from "../shared/components/JobOrderContextBar";
 import { LockedGateCard, OrderProgressStrip, WhatsNextBanner } from "../shared/components/OrderGuidance";
