@@ -4,6 +4,7 @@ import { Loader2, ArrowRight, ArrowLeft, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Branch } from "../types";
 import { toast } from "sonner";
+import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
 import { SubmittingLoadingOverlay } from "./SubmittingLoadingOverlay";
 import { calculateContainerizationMetrics } from "../utils/containerization-helper";
 import { calculateProductionMetrics } from "../utils/production-metrics";
@@ -17,7 +18,8 @@ import { Step1BasicDetails } from "./buffer-jo/Step1BasicDetails";
 import { Step2BOMReview } from "./buffer-jo/Step2BOMReview";
 import { Step3Scheduling } from "./buffer-jo/Step3Scheduling";
 import { Step4Review } from "./buffer-jo/Step4Review";
-import { addCalendarDaysToDateInput, formatPhtDate, getPhtDateInputValue } from "../../shared/pht-date";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { addDaysToDateInput, formatDateInTimeZone, getConfiguredDateInputValue } from "../../job-order-management/utils/timezone-date";
 import { getUnitOfMeasureLabel } from "../utils/unit-of-measure";
 
 interface CreateBufferJODialogProps {
@@ -29,6 +31,7 @@ interface CreateBufferJODialogProps {
     initialJobOrder?: any;
     onEditDraft?: (draft: Record<string, unknown>) => Promise<boolean>;
     onInitializeDraft?: () => Promise<boolean>;
+    step1DraftOnly?: boolean;
 }
 
 export function CreateBufferJODialog({
@@ -39,8 +42,10 @@ export function CreateBufferJODialog({
     onSuccess,
     initialJobOrder,
     onEditDraft,
-    onInitializeDraft
+    onInitializeDraft,
+    step1DraftOnly = false
 }: CreateBufferJODialogProps) {
+    const { timeZone } = useTimeZone();
     const [currentStep, setCurrentStep] = useState(1);
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [loadingDetails, setLoadingDetails] = useState(false);
@@ -209,9 +214,9 @@ export function CreateBufferJODialog({
             setJoNumber(String(draftJobOrder?.jo_id || draftJobOrder?.job_order_no || code));
 
             // Default due date to +7 days
-            const phtToday = getPhtDateInputValue();
-            setPlannedDate(String(draftJobOrder?.start_date || draftJobOrder?.plannedDate || phtToday).slice(0, 10));
-            setDueDate(String(draftJobOrder?.due_date || draftJobOrder?.end_date || addCalendarDaysToDateInput(phtToday, 7)).slice(0, 10));
+            const today = getConfiguredDateInputValue(timeZone);
+            setPlannedDate(String(draftJobOrder?.start_date || draftJobOrder?.plannedDate || today).slice(0, 10));
+            setDueDate(String(draftJobOrder?.due_date || draftJobOrder?.end_date || addDaysToDateInput(today, 7)).slice(0, 10));
             setPriority(Number(draftJobOrder?.priority ?? 0));
             setTargetQuantity(Number(draftJobOrder?.target_quantity ?? draftJobOrder?.quantity ?? 100));
             setShiftOption(resolveProductionShiftHours(draftJobOrder?.shiftOption, draftJobOrder?.shift_option).toFixed(1));
@@ -283,7 +288,7 @@ export function CreateBufferJODialog({
             void loadProducts();
 
             // Load operators
-            fetch("/api/manufacturing/planning-engineering?action=users")
+            fetch(getJobOrderApiUrl({ action: "users" }))
                 .then((r) => r.json())
                 .then((data) => setOperators(Array.isArray(data) ? data : []))
                 .catch((err) => console.error("Failed to fetch operators:", err));
@@ -432,7 +437,16 @@ export function CreateBufferJODialog({
             controller = new AbortController();
             const timeoutId = window.setTimeout(() => controller?.abort(), 25000);
             try {
-                const url = `/api/manufacturing/planning-engineering?action=wizard-step-2&productId=${selectedProductId}&bomId=${selectedVersionId}&branchId=${branchId}&isBuffer=true&reservationAware=true&requestedQuantity=${encodeURIComponent(targetQuantity)}&plannedQuantity=${encodeURIComponent(productionTargetQuantity)}`;
+                const url = getJobOrderApiUrl({
+                    action: "wizard-step-2",
+                    productId: selectedProductId,
+                    bomId: selectedVersionId,
+                    branchId,
+                    isBuffer: true,
+                    reservationAware: true,
+                    requestedQuantity: targetQuantity,
+                    plannedQuantity: productionTargetQuantity
+                });
                 const res = await fetch(url, { signal: controller.signal });
                 const data = await res.json().catch(() => null);
                 if (!res.ok) {
@@ -504,7 +518,12 @@ export function CreateBufferJODialog({
         setSelectedSubAssemblyVersions(prev => ({ ...prev, [subProdId]: versionId }));
         setLoadingSubVersion(prev => ({ ...prev, [subProdId]: true }));
         try {
-            const url = `/api/manufacturing/planning-engineering?action=sub-assembly-version-details&productId=${subProdId}&versionId=${versionId}&branchId=${branchId}`;
+            const url = getJobOrderApiUrl({
+                action: "sub-assembly-version-details",
+                productId: subProdId,
+                versionId,
+                branchId
+            });
             const res = await fetch(url);
             if (res.ok) {
                 const data = await res.json();
@@ -810,7 +829,7 @@ export function CreateBufferJODialog({
         const printWindow = window.open("", "_blank");
         if (!printWindow) return;
 
-        const dateStr = formatPhtDate(new Date());
+        const dateStr = formatDateInTimeZone(new Date(), timeZone);
         const branchName = selectedBranch?.branch_name || "Main Branch";
 
         let tableRowsHtml = "";
@@ -1094,7 +1113,7 @@ export function CreateBufferJODialog({
                 return;
             }
 
-            const res = await fetch("/api/manufacturing/planning-engineering", {
+            const res = await fetch(getJobOrderApiUrl(), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload)
@@ -1140,9 +1159,11 @@ export function CreateBufferJODialog({
                 <header className="border-b border-border pb-3">
                     <div className="flex items-center justify-between gap-4">
                         <h1 className="text-lg font-bold text-foreground">{isEditingDraft ? "Edit Buffer Job Order" : "Create Buffer Job Order"}</h1>
-                        <span className="text-xs bg-primary/20 text-primary border border-primary/30 px-2.5 py-0.5 rounded-full font-semibold">
-                            Step {currentStep} of 4
-                        </span>
+                        {!step1DraftOnly && (
+                            <span className="text-xs bg-primary/20 text-primary border border-primary/30 px-2.5 py-0.5 rounded-full font-semibold">
+                                Step {currentStep} of 4
+                            </span>
+                        )}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                         {isEditingDraft
@@ -1155,6 +1176,7 @@ export function CreateBufferJODialog({
                 </header>
 
                 {/* Progress Indicators */}
+                {!step1DraftOnly && (
                 <div className="flex items-center gap-1.5 px-1 py-1">
                     {[1, 2, 3, 4].map((s) => (
                         <div
@@ -1165,6 +1187,7 @@ export function CreateBufferJODialog({
                         />
                     ))}
                 </div>
+                )}
 
                 <div className="min-h-0 flex-1 overflow-y-auto px-1 py-4">
                     {currentStep === 1 && (
@@ -1285,7 +1308,7 @@ export function CreateBufferJODialog({
                                 <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back
                             </Button>
                         )}
-                        {currentStep < 4 && (
+                        {!step1DraftOnly && currentStep < 4 && (
                             <Button
                                 size="sm"
                                 onClick={handleNextStep}
@@ -1306,7 +1329,7 @@ export function CreateBufferJODialog({
                         >
                             Back to Planning
                         </Button>
-                        {currentStep === 4 && (
+                        {!step1DraftOnly && currentStep === 4 && (
                             <Button
                                 size="sm"
                                 variant="outline"
@@ -1318,16 +1341,20 @@ export function CreateBufferJODialog({
                             </Button>
                         )}
                         <Button
-                                variant="outline"
+                                variant={step1DraftOnly ? "default" : "outline"}
                                 size="sm"
                                 onClick={() => handleConfirmRelease(false)}
-                                disabled={submitting || loadingDetails || !hasLoadedDetails || !!detailsError || !!productionMetricsError}
-                                className="border-primary/30 text-primary hover:bg-primary/5 h-8 font-semibold"
+                                disabled={step1DraftOnly
+                                    ? (submitting || !joNumber || productionTargetQuantity <= 0 || !selectedProductId || !selectedVersionId)
+                                    : (submitting || loadingDetails || !hasLoadedDetails || !!detailsError || !!productionMetricsError)}
+                                className={step1DraftOnly
+                                    ? "bg-primary hover:bg-primary/90 text-white h-8 font-semibold shadow-lg shadow-primary/20"
+                                    : "border-primary/30 text-primary hover:bg-primary/5 h-8 font-semibold"}
                             >
                                 {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                                Save as Draft
+                                {step1DraftOnly ? "Save Draft & Continue to Material check" : "Save as Draft"}
                         </Button>
-                        {currentStep === 4 && (
+                        {!step1DraftOnly && currentStep === 4 && (
                         <Button
                                 size="sm"
                                 onClick={() => handleConfirmRelease(true)}

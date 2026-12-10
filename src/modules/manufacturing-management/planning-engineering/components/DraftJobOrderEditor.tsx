@@ -7,6 +7,7 @@ import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Branch, SalesOrderDetail } from "../types";
 import { CreateBufferJODialog } from "./CreateBufferJODialog";
+import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
 import { ReleaseJODialog } from "./ReleaseJODialog";
 import { buildSalesOrderReleaseGroups } from "../utils/demand-groups";
 import { resolveProductionShiftHours } from "../utils/production-timing";
@@ -108,7 +109,7 @@ export function DraftJobOrderEditor({ jobOrder, branches, onBack, onSaved, onIni
         }
         setSaving(true);
         try {
-            const response = await fetch("/api/manufacturing/planning-engineering", {
+            const response = await fetch(getJobOrderApiUrl(), {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ action: "save-draft", joId: jobOrderId, draft })

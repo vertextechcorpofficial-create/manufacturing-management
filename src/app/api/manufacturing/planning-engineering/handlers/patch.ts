@@ -1,8 +1,10 @@
 /* eslint-disable */
 import { NextResponse } from "next/server";
 import { updateJobOrder } from "../planning-helper";
-import { DIRECTUS_URL, headers, formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { isCancelledJobOrderStatus, isJobOrderStatus, JOB_ORDER_STATUS, normalizeJobOrderStatus } from "@/modules/manufacturing-management/job-order-status";
+import { isStageUnlocked, normalizePlanningStage, planningStageIndex } from "@/modules/manufacturing-management/job-order-management/stage-config";
 import { executeJobOrderWorkflow } from "../../job-orders/_workflow-service";
 import {
     deleteJobOrderWorkflowEvidence,
@@ -88,7 +90,7 @@ async function stopRouteOperatorTimers(routeId: number): Promise<number | NextRe
         if (!Number.isFinite(loggedHours) || loggedHours < 0) loggedHours = 0;
 
         if (timer.started_at && !timer.stopped_at) {
-            const stoppedAt = formatPhtDateTime();
+            const stoppedAt = nowUtcSql();
             const elapsedSeconds = elapsedSecondsBetween(timer.started_at, stoppedAt);
             if (elapsedSeconds === null) {
                 return NextResponse.json({
@@ -190,8 +192,6 @@ async function handleSaveDraft(body: any): Promise<NextResponse> {
         nextProductId !== Number(jobOrder.product_id)
         || nextVersionId !== Number(jobOrder.version_id)
         || nextBranchId !== Number(jobOrder.branch_id)
-        || (draft.subAssemblyVersionMap !== undefined
-            && canonicalVersionMap(draft.subAssemblyVersionMap) !== canonicalVersionMap(jobOrder.sub_assembly_version_map))
     );
     if (changesSalesOrderIdentity) {
         return NextResponse.json({ error: "Sales Order-linked Drafts must keep their product, branch, and recipe unchanged." }, { status: 409 });
@@ -239,9 +239,93 @@ async function handleSaveDraft(body: any): Promise<NextResponse> {
         version_id: nextVersionId,
         branch_id: nextBranchId,
         uom_id: draft.uomId === undefined ? jobOrder.uom_id : positiveInteger(draft.uomId) || null,
-        sub_assembly_version_map: draft.subAssemblyVersionMap ?? undefined
+        sub_assembly_version_map: draft.subAssemblyVersionMap ?? undefined,
+        ...(draft.planningStage !== undefined ? { planning_stage: draft.planningStage } : {}),
+        ...(draft.planningBatchId !== undefined ? { planning_batch_id: draft.planningBatchId } : {})
     });
     return NextResponse.json({ success: true, data: result });
+}
+
+async function handleSavePlanningStage(body: any): Promise<NextResponse> {
+    const jobOrderId = positiveInteger(body.joId ?? body.jobOrderId);
+    const targetStage = normalizePlanningStage(body.stage);
+    if (!jobOrderId || !targetStage) {
+        return NextResponse.json({ error: "A valid Draft Job Order ID and planning stage are required." }, { status: 400 });
+    }
+
+    const jobOrderResponse = await fetch(
+        `${DIRECTUS_URL}/items/manufacturing_job_orders/${jobOrderId}?fields=job_order_id,job_order_no,status,planning_stage`,
+        { headers, cache: "no-store" }
+    );
+    let jobOrder: any = null;
+    if (jobOrderResponse.status === 404) {
+        return NextResponse.json({ error: `Job Order ${jobOrderId} was not found.` }, { status: 404 });
+    }
+    if (jobOrderResponse.ok) {
+        jobOrder = (await jobOrderResponse.json().catch(() => ({}))).data;
+    } else {
+        // Fallback if planning_stage column has not been synced in Directus yet
+        const fallbackRes = await fetch(
+            `${DIRECTUS_URL}/items/manufacturing_job_orders/${jobOrderId}?fields=job_order_id,job_order_no,status`,
+            { headers, cache: "no-store" }
+        );
+        if (!fallbackRes.ok) {
+            return NextResponse.json({ error: "The Job Order could not be verified for stage progression." }, { status: 502 });
+        }
+        jobOrder = (await fallbackRes.json().catch(() => ({}))).data;
+    }
+
+    if (String(jobOrder?.status || "").trim().toLowerCase() !== "draft") {
+        return NextResponse.json({ error: "Only Draft Job Orders can advance through planning stages." }, { status: 409 });
+    }
+
+    const currentStage = normalizePlanningStage(jobOrder?.planning_stage);
+    if (!isStageUnlocked(currentStage, targetStage)) {
+        return NextResponse.json({
+            error: `Cannot skip ahead to ${targetStage.replace(/_/g, " ")}. Complete the preceding planning stage first.`,
+            code: "PLANNING_STAGE_LOCKED",
+            currentStage
+        }, { status: 409 });
+    }
+
+    // Never regress the highest completed stage when revisiting an earlier stage
+    const nextCompletedStage = currentStage && planningStageIndex(currentStage) > planningStageIndex(targetStage)
+        ? currentStage
+        : targetStage;
+
+    const patchPayload: Record<string, any> = {
+        planning_stage: nextCompletedStage
+    };
+    const stageData = body.data && typeof body.data === "object" ? body.data : {};
+    if (stageData.subAssemblyVersionMap !== undefined) {
+        patchPayload.sub_assembly_version_map = stageData.subAssemblyVersionMap;
+    }
+    if (stageData.assignedPersonnel !== undefined) {
+        patchPayload.assigned_personnel = stageData.assignedPersonnel;
+    }
+    if (stageData.shiftOption !== undefined) {
+        const parsedShift = Number(stageData.shiftOption);
+        if (Number.isFinite(parsedShift) && parsedShift > 0 && parsedShift <= 24) {
+            patchPayload.shift_option = parsedShift.toFixed(1);
+        }
+    }
+    if (stageData.plannedDate !== undefined) patchPayload.start_date = stageData.plannedDate || null;
+    if (stageData.dueDate !== undefined) patchPayload.due_date = stageData.dueDate || null;
+    if (stageData.priority !== undefined) patchPayload.priority = Number(stageData.priority) || 0;
+    if (stageData.remarks !== undefined) patchPayload.remarks = String(stageData.remarks || "");
+    if (stageData.targetQuantity !== undefined && Number(stageData.targetQuantity) > 0) {
+        patchPayload.quantity = Number(stageData.targetQuantity);
+    }
+
+    const result = await updateJobOrder(String(jobOrderId), patchPayload);
+    return NextResponse.json({
+        success: true,
+        data: {
+            ...result,
+            job_order_id: jobOrderId,
+            planning_stage: nextCompletedStage
+        }
+    });
 }
 
 async function handleRouteWorkCenterAssignment(body: any): Promise<NextResponse> {
@@ -432,6 +516,10 @@ export async function handlePATCH(request: Request) {
 
         if (body.action === "save-draft") {
             return handleSaveDraft(body);
+        }
+
+        if (body.action === "save-planning-stage") {
+            return handleSavePlanningStage(body);
         }
 
         if (body.action === "assign-route-workcenters") {
@@ -779,7 +867,7 @@ export async function handlePATCH(request: Request) {
                     value_boolean: isPassed,
                     is_passed: isPassed,
                     inspected_by: moduleUser.userId,
-                    inspected_at: formatPhtDateTime(),
+                    inspected_at: nowUtcSql(),
                     remarks: qaLog.comments || ""
                 };
                 
@@ -807,7 +895,7 @@ export async function handlePATCH(request: Request) {
                     actual_quantity: actual,
                     deviation_quantity: deviation,
                     qa_status: overallPassed && !criticalFailed ? "Passed" : "Failed",
-                    recorded_at: formatPhtDateTime(),
+                    recorded_at: nowUtcSql(),
                     comments: qaLog.comments || "",
                     photos: qaLog.photos || null
                 };

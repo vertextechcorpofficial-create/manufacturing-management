@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { createJobOrder, deleteJobOrder } from "../planning-helper";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { getActiveVersionForProduct } from "../../finished-goods/versions/versions-helper";
-import { formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { fetchMmInventoryMovements, MmInventoryMovementError } from "../../services/mm-inventory-movements.service";
 import { getAvailableInventoryLots } from "../helpers/inventory-helper";
 import {
@@ -122,7 +122,23 @@ async function resolveEffectiveBomVersionIds(
         const customerId = customerIdsByCode.get(customerCode);
         const productId = relationId(detail.product_id);
         const activeVersion = await getActiveVersionForProduct(productId, customerId);
-        const versionId = Number(activeVersion.version?.version_id || 0);
+        let versionId = Number(activeVersion.version?.version_id || 0);
+        if (!Number.isInteger(versionId) || versionId <= 0) {
+            // Self-contained fallback: query active product_manufacturing_version directly
+            // when getActiveVersionForProduct returns null due to its internal visitedProducts guard.
+            const verFilter = encodeURIComponent(JSON.stringify({ product_id: { _eq: productId } }));
+            const verRes = await fetchWithTimeout(
+                `${DIRECTUS_URL}/items/product_manufacturing_version?filter=${verFilter}&fields=version_id,status,is_primary&limit=-1`,
+                { headers, cache: "no-store" }
+            );
+            if (verRes.ok) {
+                const rows = ((await verRes.json()).data || []) as Array<{ version_id?: number; status?: string; is_primary?: number | boolean }>;
+                const activeRows = rows.filter((r) => String(r.status || "").trim().toLowerCase() === "active");
+                const pool = activeRows.length > 0 ? activeRows : rows;
+                const picked = pool.find((r) => r.is_primary === true || Number(r.is_primary) === 1) || pool[0];
+                versionId = Number(picked?.version_id || 0);
+            }
+        }
         if (Number.isInteger(versionId) && versionId > 0) {
             effectiveVersionIds.set(detailId, versionId);
         }
@@ -276,7 +292,11 @@ async function validateSalesOrderScheduling(
             .filter((versionId) => versionId > 0)
     );
     if (selectedVersionIds.size !== 1 || effectiveVersionIds.size !== detailIds.length) {
-        throw new PlanningConflictError("Every selected Sales Order detail must resolve to the same active BOM version before consolidation.");
+        const resolvedList = [...selectedVersionIds];
+        const productLabel = String(jo.product_name || `Product #${requestedProductId}`);
+        throw new PlanningConflictError(
+            `Selected Sales Order items for ${productLabel} cannot be combined because they use different recipes or one is missing an active recipe (details: ${detailIds.join(", ")}; resolved versions: ${resolvedList.length > 0 ? resolvedList.join(", ") : "none"}).`
+        );
     }
     const effectiveBomVersionId = [...selectedVersionIds][0];
     if (requestedRecipeVersionId > 0 && requestedRecipeVersionId !== effectiveBomVersionId) {
@@ -615,13 +635,20 @@ async function handleReleaseMultiple(body: Record<string, any>, encoderId: numbe
     const createdJobOrderNos: string[] = [];
     const createdResults: any[] = [];
     try {
+        const batchId = typeof body.planningBatchId === "string" && body.planningBatchId.trim()
+            ? body.planningBatchId.trim()
+            : `BATCH-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
         for (const validation of validationResults) {
-            const dbPayload = buildSchedulingDbPayload(
-                validation.job,
-                validation.schedulingPlan,
-                encoderId,
-                formatPhtDateTime()
-            );
+            const dbPayload = {
+                ...buildSchedulingDbPayload(
+                    validation.job,
+                    validation.schedulingPlan,
+                    encoderId,
+                    nowUtcSql()
+                ),
+                planning_stage: shouldInitialize ? "release_approval" : (body.planningStage || "job_order_request"),
+                planning_batch_id: batchId
+            };
             const result = await createJobOrder(
                 dbPayload,
                 validation.parentOrderIds,
@@ -823,7 +850,7 @@ export async function handlePOST(request: Request) {
                             jo_material_id: mat.jo_material_id || mat.id,
                             reserved_quantity: alloc.allocated,
                             actual_used_quantity: 0,
-                            created_at: formatPhtDateTime(),
+                            created_at: nowUtcSql(),
                             created_by: joData.created_by ? Number(joData.created_by) : null,
                             reservation_status: "SOFT",
                             uom_id: Number(mat.uom_id || 0) || null,
@@ -1099,7 +1126,7 @@ export async function handlePOST(request: Request) {
                 uom_id: productUomId,
                 expiry_date: selectedLot.expiryDate || null,
                 source_event_key: reservationEventKey,
-                created_at: formatPhtDateTime()
+                created_at: nowUtcSql()
             };
             const res = await fetch(reservationUrl, {
                 method: "POST",
@@ -1614,7 +1641,7 @@ export async function handlePOST(request: Request) {
             shift_option: String(resolveProductionShiftHours(jo.shiftOption)),
             daily_breakdown: jo.dailyBreakdown || null,
             remarks: jo.remarks || null,
-            created_at: formatPhtDateTime(),
+            created_at: nowUtcSql(),
             created_by: encoderId,
             parent_job_order_id: jo.parentJobOrderId || jo.parent_job_order_id || null,
             sub_assembly_version_map: jo.subAssemblyVersionMap || jo.sub_assembly_version_map || null,
@@ -1645,7 +1672,9 @@ export async function handlePOST(request: Request) {
                     components: p.components || null,
                     routings: p.routings || null,
                     allocation_results: p.allocationResults || null
-                })) : null)
+                })) : null),
+            planning_stage: body.initialize === true ? "release_approval" : (body.planningStage || jo.planning_stage || "job_order_request"),
+            planning_batch_id: body.planningBatchId || jo.planning_batch_id || null
         };
 
         const result = await createJobOrder(

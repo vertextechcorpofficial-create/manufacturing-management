@@ -1,6 +1,7 @@
 /* eslint-disable */
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
 import { toast } from "sonner";
 import { isJobOrderStatus, JOB_ORDER_STATUS, normalizeJobOrderStatus } from "../../job-order-status";
 import { Branch, SalesOrder, SalesOrderDetail, NetRequirementItem } from "../types";
@@ -8,7 +9,8 @@ import { cancelPendingSalesOrderRequests, fetchBranches, fetchSalesOrders, fetch
 import { buildSalesOrderDemandGroups, buildSalesOrderReleaseGroups, canCreateReplacementJobOrder, isPlanningDemandSalesOrder, isSchedulableSalesOrderLine, remainingQuantity } from "../utils/demand-groups";
 import { DEFAULT_PRODUCTION_SHIFT_HOURS, normalizeProductionOutputQuantity } from "../utils/production-timing";
 import { createInventoryRefreshScheduler, isRelevantInventoryMovement } from "../utils/inventory-movement-refresh";
-import { addCalendarDaysToDateInput, getPhtDateInputValue } from "../../shared/pht-date";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { addDaysToDateInput, getConfiguredDateInputValue } from "../../job-order-management/utils/timezone-date";
 
 function salesOrderDateValue(value: string | undefined): number {
     const timestamp = Date.parse(value || "");
@@ -47,7 +49,9 @@ function splitJobOrderQueues(data: any[]) {
 }
 
 export function usePlanningEngineering() {
+    const pathname = usePathname();
     const router = useRouter();
+    const { timeZone } = useTimeZone();
     const searchParams = useSearchParams();
     const requestedDeepLinkJo = searchParams.get("jo");
 
@@ -99,7 +103,7 @@ export function usePlanningEngineering() {
     // Release Modal state
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [targetQuantity, setTargetQuantity] = useState<number>(0);
-    const [plannedDate, setPlannedDate] = useState<string>(getPhtDateInputValue());
+    const [plannedDate, setPlannedDate] = useState<string>(() => getConfiguredDateInputValue(timeZone));
     const [dueDate, setDueDate] = useState<string>("");
     const [shiftOption, setShiftOption] = useState<string>(String(DEFAULT_PRODUCTION_SHIFT_HOURS));
     const [priority, setPriority] = useState<number>(0);
@@ -198,7 +202,7 @@ export function usePlanningEngineering() {
         setLoadingJobs(true);
         setJobOrdersError(null);
         try {
-            const res = await fetch("/api/manufacturing/planning-engineering", { cache: "no-store" });
+            const res = await fetch(getJobOrderApiUrl(), { cache: "no-store" });
             const payload = await res.json().catch(() => null);
             if (!res.ok) {
                 throw new Error(typeof payload?.error === "string" ? payload.error : "Failed to load Job Order queue.");
@@ -224,7 +228,7 @@ export function usePlanningEngineering() {
     const handleReleaseDraftFromPlanning = async (joId: string | number): Promise<boolean> => {
         setReleasingDraftId(String(joId));
         try {
-            const res = await fetch("/api/manufacturing/planning-engineering", {
+            const res = await fetch(getJobOrderApiUrl(), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -245,7 +249,7 @@ export function usePlanningEngineering() {
                     return false;
                 }
                 if (window.confirm(`${errorMsg}\n\nDo you want to forcibly release this Job Order anyway?`)) {
-                    const forceRes = await fetch("/api/manufacturing/planning-engineering", {
+                    const forceRes = await fetch(getJobOrderApiUrl(), {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
@@ -334,7 +338,7 @@ export function usePlanningEngineering() {
         await loadInitialData();
         setDeepLinkNotice(null);
         setPendingDeepLinkJo(normalizedJobOrderNo);
-        router.replace(`/mm/planning-engineering?jo=${encodeURIComponent(normalizedJobOrderNo)}`, { scroll: false });
+        router.replace(`${pathname}?jo=${encodeURIComponent(normalizedJobOrderNo)}`, { scroll: false });
     };
 
     // Deep link support: /mm/planning-engineering?jo=JO-XXXX selects the
@@ -563,7 +567,7 @@ export function usePlanningEngineering() {
             try {
                 const productIds = encodeURIComponent(uniqueProductIds.join(","));
                 const response = await fetch(
-                    `/api/manufacturing/planning-engineering?action=sub-assembly-bom-components&productIds=${productIds}`,
+                    getJobOrderApiUrl({ action: "sub-assembly-bom-components", productIds: uniqueProductIds.join(",") }),
                     { signal: controller.signal }
                 );
                 if (!response.ok) {
@@ -975,9 +979,9 @@ export function usePlanningEngineering() {
 
         setTargetQuantity(totalRemaining);
         setJoNumber(code);
-        const phtToday = getPhtDateInputValue();
-        setPlannedDate(phtToday);
-        setDueDate(addCalendarDaysToDateInput(phtToday, 7));
+        const today = getConfiguredDateInputValue(timeZone);
+        setPlannedDate(today);
+        setDueDate(addDaysToDateInput(today, 7));
         setShiftOption(String(DEFAULT_PRODUCTION_SHIFT_HOURS));
         setPriority(0);
         setRemarks(`${isReplacement ? "Replacement production run" : "Production run"} for: ${linesToRelease.map(l => l.order_no).join(", ")}`);
@@ -1141,8 +1145,8 @@ export function usePlanningEngineering() {
             // can open the newly created JO and select its persisted branch.
             await openCreatedJobOrder(createdJobOrderNo);
         } catch (err: any) {
-            console.error("Error releasing job order:", err);
-            toast.error(err.message || "An error occurred during Job Order explosion & release.");
+            console.warn("Job Order release rejected:", err?.message || err);
+            toast.error(err?.message || "An error occurred during Job Order explosion & release.");
         } finally {
             setReleasingJO(false);
         }
@@ -1237,7 +1241,7 @@ export function usePlanningEngineering() {
         const fetchVersionStock = async () => {
             setLoadingVersionStock(true);
             try {
-                const res = await fetch(`/api/manufacturing/planning-engineering?action=version-stock&productId=${pId}&branchId=${selectedBranchId}`);
+                const res = await fetch(getJobOrderApiUrl({ action: "version-stock", productId: pId, branchId: selectedBranchId }));
                 if (res.ok) {
                     const stockMap = await res.json();
                     const stock = stockMap[versionId] || 0;
@@ -1303,7 +1307,7 @@ export function usePlanningEngineering() {
         closeJobOrderEditor: () => {
             setPendingDeepLinkJo(null);
             setDeepLinkJo(null);
-            router.replace("/mm/planning-engineering", { scroll: false });
+            router.replace(pathname, { scroll: false });
         },
         deepLinkNotice,
         setDeepLinkNotice,

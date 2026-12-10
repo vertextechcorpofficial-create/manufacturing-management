@@ -31,7 +31,9 @@ import { getUnitOfMeasureLabel } from "../utils/unit-of-measure";
 import { resolveSalesOrderTargetSellingPrice } from "../utils/sales-order-pricing";
 import { calculateAggregateRunHours, calculateFullBatchTarget, calculatePerUnitMaterialRequirement, calculateReleaseMaterialRequirementPlan, calculateRequiredBatchCount, convergeToFullBatch, DEFAULT_PRODUCTION_SHIFT_HOURS, formatProductionValue, isPieceProductionUom, normalizeProductionOutputQuantity, readUomId, resolveProductionShiftHours, resolveRecipeBatchSizeDisplay, sanitizeQuantityDraft } from "../utils/production-timing";
 import { buildReleaseSummaryHtml, type ReleaseSummaryComponent, type ReleaseSummaryFinancials, type ReleaseSummaryRoutingStep } from "../utils/release-summary-print";
-import { formatPhtDate } from "../../shared/pht-date";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { formatDateInTimeZone } from "../../job-order-management/utils/timezone-date";
+import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
 
 interface ReleaseJODialogProps {
     isConfirmOpen: boolean;
@@ -70,6 +72,7 @@ interface ReleaseJODialogProps {
     lockSubAssemblyVersions?: boolean;
     onEditDraft?: (draft: Record<string, unknown>, initialize: boolean) => Promise<boolean> | boolean;
     initialSubAssemblyVersions?: Record<number, number>;
+    step1DraftOnly?: boolean;
 }
 
 export function ReleaseJODialog({
@@ -100,8 +103,10 @@ export function ReleaseJODialog({
     isEditingDraft = false,
     lockSubAssemblyVersions = false,
     onEditDraft,
-    initialSubAssemblyVersions = {}
+    initialSubAssemblyVersions = {},
+    step1DraftOnly = false
 }: ReleaseJODialogProps) {
+    const { timeZone } = useTimeZone();
     const [currentStep, setCurrentStep] = useState(1);
     const [loadingDetails, setLoadingDetails] = useState(false);
     const [hasLoadedDetails, setHasLoadedDetails] = useState(false);
@@ -311,7 +316,7 @@ export function ReleaseJODialog({
     // Fetch master operators list once dialog opens
     useEffect(() => {
         if (isConfirmOpen) {
-            fetch("/api/manufacturing/planning-engineering?action=users")
+            fetch(getJobOrderApiUrl({ action: "users" }))
                 .then((r) => r.json())
                 .then((data) => setOperators(Array.isArray(data) ? data : []))
                 .catch((err) => console.error("Failed to fetch operators:", err));
@@ -327,13 +332,24 @@ export function ReleaseJODialog({
                 setLoadingDetails(true);
                 setDetailsLoadError("");
                 try {
-                    const branchId = parseValidBranchId(selectedBranchId) || 1;
+                    const branchId = parseValidBranchId(selectedBranchId);
+                    if (branchId === null) {
+                        throw new Error("Please select a valid Target Branch before loading recipe details.");
+                    }
                     const groupsToLoad = isMultiRelease ? normalizedReleaseGroups : [activeReleaseGroup];
                     const loadedGroups = await Promise.all(groupsToLoad.map(async (group) => {
                         if (groupDetailsByKey[group.key]) return [group.key, groupDetailsByKey[group.key]] as const;
 
                         if (!group.lines[0]) throw new Error(`No Sales Order lines were found for ${group.productName}.`);
-                        const url = `/api/manufacturing/planning-engineering?action=wizard-step-2&productId=${group.productId}&bomId=${group.bomVersionId || ""}&branchId=${branchId}&usePhysicalOnHand=true&reservationAware=true&requestedQuantity=${encodeURIComponent(group.totalRemainingQuantity)}`;
+                        const url = getJobOrderApiUrl({
+                            action: "wizard-step-2",
+                            productId: group.productId,
+                            bomId: group.bomVersionId || "",
+                            branchId,
+                            usePhysicalOnHand: true,
+                            reservationAware: true,
+                            requestedQuantity: group.totalRemainingQuantity
+                        });
                         const res = await fetch(url);
                         if (!res.ok) throw new Error(`Recipe details could not be loaded for ${group.productName}.`);
                         const data = await res.json();
@@ -416,7 +432,12 @@ export function ReleaseJODialog({
         setSelectedSubAssemblyVersions(prev => ({ ...prev, [subProdId]: versionId }));
         setLoadingSubVersion(prev => ({ ...prev, [subProdId]: true }));
         try {
-            const url = `/api/manufacturing/planning-engineering?action=sub-assembly-version-details&productId=${subProdId}&versionId=${versionId}&branchId=${branchId}`;
+            const url = getJobOrderApiUrl({
+                action: "sub-assembly-version-details",
+                productId: subProdId,
+                versionId,
+                branchId
+            });
             const res = await fetch(url);
             if (res.ok) {
                 const data = await res.json();
@@ -805,7 +826,7 @@ export function ReleaseJODialog({
         const printWindow = window.open("", "_blank");
         if (!printWindow) return;
 
-        const dateStr = formatPhtDate(new Date());
+        const dateStr = formatDateInTimeZone(new Date(), timeZone);
         const branchName = selectedBranch?.branch_name || "Main Branch";
 
         let tableRowsHtml = "";
@@ -981,10 +1002,12 @@ export function ReleaseJODialog({
         <section className="mx-auto flex min-h-[calc(100vh-2rem)] w-full max-w-7xl flex-col overflow-hidden rounded-2xl border border-border bg-background p-4 text-foreground shadow-sm sm:p-6">
                 <header className="border-b border-border pb-3">
                     <div className="flex items-center justify-between gap-4">
-                        <h1 className="text-lg font-bold text-foreground">{isEditingDraft ? "Edit Draft Job Order" : "Release Production Run"}</h1>
-                        <span className="text-xs bg-primary/20 text-primary border border-primary/30 px-2.5 py-0.5 rounded-full font-semibold">
-                            Step {currentStep} of 4
-                        </span>
+                        <h1 className="text-lg font-bold text-foreground">{isEditingDraft ? "Edit Draft Job Order" : step1DraftOnly ? "Job Order Request" : "Release Production Run"}</h1>
+                        {!step1DraftOnly && (
+                            <span className="text-xs bg-primary/20 text-primary border border-primary/30 px-2.5 py-0.5 rounded-full font-semibold">
+                                Step {currentStep} of 4
+                            </span>
+                        )}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                         Configure targets, verify component sufficiency, and dispatch tasks to operators.
@@ -995,6 +1018,7 @@ export function ReleaseJODialog({
                 </header>
 
                 {/* Progress Indicators */}
+                {!step1DraftOnly && (
                 <div className="flex items-center gap-2 px-1 py-1">
                     {[
                         { step: 1, label: "Header" },
@@ -1019,6 +1043,7 @@ export function ReleaseJODialog({
                         </div>
                     ))}
                 </div>
+                )}
 
                 {isMultiRelease && (
                     <div className="flex flex-wrap gap-2 rounded-lg border border-primary/20 bg-primary/[0.03] p-2">
@@ -2034,7 +2059,7 @@ export function ReleaseJODialog({
                                 <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back
                             </Button>
                         )}
-                        {currentStep < 4 && (
+                        {!step1DraftOnly && currentStep < 4 && (
                             <Button
                                 size="sm"
                                 onClick={() => setCurrentStep((prev) => prev + 1)}
@@ -2055,7 +2080,7 @@ export function ReleaseJODialog({
                         >
                             Back to Planning
                         </Button>
-                        {currentStep === 4 && (
+                        {!step1DraftOnly && currentStep === 4 && (
                                 <Button
                                     size="sm"
                                     variant="outline"
@@ -2068,15 +2093,17 @@ export function ReleaseJODialog({
                         )}
                         <Button
                                     size="sm"
-                                    variant="outline"
+                                    variant={step1DraftOnly ? "default" : "outline"}
                                     onClick={() => submitRelease(false)}
                                     disabled={releasingJO || loadingDetails || !hasLoadedDetails || !allGroupTargetsResolved || !!detailsLoadError || !!productionMetricsError}
-                                    className="border-primary/30 text-primary hover:bg-primary/5 h-8 font-semibold"
+                                    className={step1DraftOnly
+                                        ? "bg-primary hover:bg-primary/90 text-white h-8 font-semibold shadow-lg shadow-primary/20"
+                                        : "border-primary/30 text-primary hover:bg-primary/5 h-8 font-semibold"}
                                 >
                                     {releasingJO ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                                    Save as Draft
+                                    {step1DraftOnly ? "Save Draft & Continue to Material check" : "Save as Draft"}
                         </Button>
-                        {currentStep === 4 && (
+                        {!step1DraftOnly && currentStep === 4 && (
                         <Button
                                     variant="outline"
                                     size="sm"

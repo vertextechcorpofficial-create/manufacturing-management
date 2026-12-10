@@ -1,8 +1,7 @@
 /* eslint-disable */
 import { DIRECTUS_URL, headers, DirectusJobOrder, getUomCountForProduct } from "./shared";
 import { getBOMDetailsForVersion, getActiveVersionForProduct } from "../../finished-goods/versions/versions-helper";
-import { formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
-import { getPhtDateInputValue } from "@/modules/manufacturing-management/shared/pht-date";
+import { nowUtcSql } from "@/lib/datetime";
 import { getAvailableInventoryLots } from "./inventory-helper";
 import {
     isCancelledJobOrderStatus,
@@ -319,7 +318,7 @@ export async function createJobOrder(
     const createdReplacementCreditIds: number[] = [];
     const movedReservationRestorations: Array<{ id: number; previousJoMaterialId: number }> = [];
     try {
-        const todayStr = getPhtDateInputValue();
+        const todayStr = nowUtcSql().slice(0, 10);
         let productsList = schedulingPlan
             ? [{
                 product_id: schedulingPlan.productId,
@@ -661,7 +660,13 @@ export async function createJobOrder(
         }
 
         // 3. Insert header
-        const headerPayload = {
+        const requestedPlanningStage = typeof (joData as any).planning_stage === "string" && (joData as any).planning_stage.trim()
+            ? (joData as any).planning_stage.trim()
+            : (shouldInitialize ? "release_approval" : "job_order_request");
+        const requestedPlanningBatchId = typeof (joData as any).planning_batch_id === "string" && (joData as any).planning_batch_id.trim()
+            ? (joData as any).planning_batch_id.trim()
+            : null;
+        const headerPayload: Record<string, any> = {
             job_order_no: joData.jo_id || `JO-${Math.floor(100000 + Math.random() * 900000)}`,
             parent_job_order_id: joData.parent_job_order_id ? Number(joData.parent_job_order_id) : null,
             product_id: firstProd.product_id,
@@ -673,6 +678,8 @@ export async function createJobOrder(
             start_date: joData.start_date || (joData as any).planned_date || todayStr,
             end_date: joData.due_date || null,
             status: initialStatus,
+            planning_stage: requestedPlanningStage,
+            planning_batch_id: requestedPlanningBatchId,
             uom_id: targetUomId,
             priority: numericPriority,
             primary_work_center_id: (joData as any).primary_work_center_id ? Number((joData as any).primary_work_center_id) : null,
@@ -685,16 +692,31 @@ export async function createJobOrder(
                 : ((joData as any).subAssemblyVersionMap ? JSON.stringify((joData as any).subAssemblyVersionMap) : null),
             branch_id: numericBranchId,
             created_by: joData.created_by ? Number(joData.created_by) : null,
-            created_at: formatPhtDateTime(),
+            created_at: nowUtcSql(),
             modified_at: null,
             remarks: (joData.remarks || `Consolidated production run. Shift: ${resolveProductionShiftHours(joData.shift_option)}`) + forcedDraftRemarks
         };
 
-        const headerRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders`, {
+        let headerRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders`, {
             method: "POST",
             headers,
             body: JSON.stringify(headerPayload)
         });
+        if (!headerRes.ok && (headerRes.status === 400 || headerRes.status === 403)) {
+            const firstErrTxt = await headerRes.text();
+            if (/planning_stage|planning_batch_id|unknown field|invalid field|does not exist|permission/i.test(firstErrTxt)) {
+                const legacyHeaderPayload = { ...headerPayload };
+                delete legacyHeaderPayload.planning_stage;
+                delete legacyHeaderPayload.planning_batch_id;
+                headerRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify(legacyHeaderPayload)
+                });
+            } else {
+                throw new Error(`Failed to create job_order header: ${headerRes.status} - ${firstErrTxt}`);
+            }
+        }
         if (!headerRes.ok) {
             const txt = await headerRes.text();
             throw new Error(`Failed to create job_order header: ${headerRes.status} - ${txt}`);
@@ -717,7 +739,7 @@ export async function createJobOrder(
                 event_key: `create:${joNoStr}`,
                 remarks: "Initial Job Order Creation",
                 changed_by: joData.created_by ? Number(joData.created_by) : null,
-                changed_at: formatPhtDateTime()
+                changed_at: nowUtcSql()
             })
         });
         if (!historyRes.ok) {
@@ -1062,7 +1084,7 @@ export async function createJobOrder(
                     reservation_status: "SOFT",
                     uom_id: uomId || null,
                     source_event_key: `jo:${joIdInt}:reserve:${joMaterialId}:${materialReservationSequence}:${allocation.purchase_order_product_id || 0}:${allocation.mm_lot_id || 0}:${allocation.batch_no || ""}`,
-                    created_at: formatPhtDateTime(),
+                    created_at: nowUtcSql(),
                     created_by: joData.created_by ? Number(joData.created_by) : null
                 };
                 if (allocation.purchase_order_product_id > 0) {
@@ -1246,7 +1268,7 @@ export async function createJobOrder(
                         sales_order_detail_id: detailId,
                         allocated_quantity: allocationQuantity,
                         reservation_type: "SOFT",
-                        created_at: formatPhtDateTime(),
+                        created_at: nowUtcSql(),
                         created_by: joData.created_by ? Number(joData.created_by) : null
                     })
                 });
@@ -1278,7 +1300,7 @@ export async function createJobOrder(
                             sales_order_detail_id: detailId,
                             credited_quantity: cappedByPredecessor.get(attribution.predecessorJobOrderId) || 0,
                             credit_key: creditKey,
-                            created_at: formatPhtDateTime()
+                            created_at: nowUtcSql()
                         })
                     });
                     if (!response.ok) {

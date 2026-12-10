@@ -1,6 +1,6 @@
 /* eslint-disable */
 import { DIRECTUS_URL, headers, getJobOrderIdByNo, getUomCountForProduct } from "./shared";
-import { formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { normalizeOperatorAssignments, synchronizeJobOrderOperatorAssignments } from "../../job-orders/_operator-assignment-service";
 import { getBOMDetailsForVersion } from "../../finished-goods/versions/versions-helper";
 import { calculateProductionMetrics } from "@/modules/manufacturing-management/planning-engineering/utils/production-metrics";
@@ -181,7 +181,7 @@ async function rebuildDraftWorkplan(
     const dailyBaseQuantity = Math.floor(scaledTarget / numDays);
     const dailyRemainder = scaledTarget % numDays;
     const dailyBreakdown = Array.from({ length: numDays }, (_, index) => {
-        const date = new Date(`${String(patchData.start_date ?? current.start_date ?? formatPhtDateTime().slice(0, 10)).slice(0, 10)}T00:00:00`);
+        const date = new Date(`${String(patchData.start_date ?? current.start_date ?? nowUtcSql().slice(0, 10)).slice(0, 10)}T00:00:00`);
         date.setDate(date.getDate() + index);
         return {
             day: index + 1,
@@ -342,7 +342,7 @@ async function rebuildDraftWorkplan(
             daily_breakdown: dailyBreakdown,
             start_date: patchData.start_date ?? current.start_date ?? null,
             end_date: patchData.due_date ?? patchData.end_date ?? current.end_date ?? null,
-            modified_at: formatPhtDateTime()
+            modified_at: nowUtcSql()
         };
         for (const field of ["start_date", "end_date", "priority", "shift_option", "remarks", "sub_assembly_version_map"]) {
             if (patchData[field] !== undefined) headerPatch[field] = patchData[field];
@@ -388,10 +388,11 @@ export async function modifyJobOrder(joId: string, patchData: Record<string, any
         }
         const current = (await currentResponse.json().catch(() => ({}))).data || {};
 
+        // Only product, recipe version, or branch changes require rebuilding the Draft workplan.
+        // Updating `sub_assembly_version_map` during Draft Material Check is safe to patch directly.
         const identityChanged = ["product_id", "version_id", "branch_id"].some((field) =>
             patchData[field] !== undefined && Number(patchData[field]) !== Number(current[field])
-        ) || (patchData.sub_assembly_version_map !== undefined
-            && canonicalVersionMap(patchData.sub_assembly_version_map) !== canonicalVersionMap(current.sub_assembly_version_map));
+        );
         if (identityChanged) {
             if (String(current.status || "").trim().toLowerCase() !== "draft") {
                 throw new Error("Product, branch, and recipe can only be changed while the Job Order is in Draft status.");
@@ -426,6 +427,8 @@ export async function modifyJobOrder(joId: string, patchData: Record<string, any
         if (patchData.branch_id !== undefined) headerPatch.branch_id = Number(patchData.branch_id);
         if (patchData.uom_id !== undefined) headerPatch.uom_id = patchData.uom_id ? Number(patchData.uom_id) : null;
         if (patchData.sub_assembly_version_map !== undefined) headerPatch.sub_assembly_version_map = patchData.sub_assembly_version_map;
+        if (patchData.planning_stage !== undefined) headerPatch.planning_stage = patchData.planning_stage;
+        if (patchData.planning_batch_id !== undefined) headerPatch.planning_batch_id = patchData.planning_batch_id;
         if (patchData.created_by !== undefined) headerPatch.created_by = Number(patchData.created_by);
 
         if (patchData.assigned_personnel !== undefined) {
@@ -476,7 +479,7 @@ export async function modifyJobOrder(joId: string, patchData: Record<string, any
                             await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders/${cJo.job_order_id}`, {
                                 method: "PATCH",
                                 headers,
-                                body: JSON.stringify({ target_quantity: cNewQty, modified_at: formatPhtDateTime() })
+                                body: JSON.stringify({ target_quantity: cNewQty, modified_at: nowUtcSql() })
                             });
                             const cMatRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_materials?filter[job_order_id][_eq]=${cJo.job_order_id}`, { headers });
                             if (cMatRes.ok) {
@@ -499,12 +502,27 @@ export async function modifyJobOrder(joId: string, patchData: Record<string, any
         
         // Patch header
         if (Object.keys(headerPatch).length > 0) {
-            headerPatch.modified_at = formatPhtDateTime();
-            const res = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders/${joIdInt}`, {
+            headerPatch.modified_at = nowUtcSql();
+            let res = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders/${joIdInt}`, {
                 method: "PATCH",
                 headers,
                 body: JSON.stringify(headerPatch)
             });
+            if (!res.ok && (res.status === 400 || res.status === 403) && (headerPatch.planning_stage !== undefined || headerPatch.planning_batch_id !== undefined)) {
+                const errText = await res.text();
+                if (/planning_stage|planning_batch_id|unknown field|invalid field|does not exist|permission/i.test(errText)) {
+                    const legacyPatch = { ...headerPatch };
+                    delete legacyPatch.planning_stage;
+                    delete legacyPatch.planning_batch_id;
+                    res = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_orders/${joIdInt}`, {
+                        method: "PATCH",
+                        headers,
+                        body: JSON.stringify(legacyPatch)
+                    });
+                } else {
+                    throw new Error(`Failed to patch job_order header: ${res.status} - ${errText}`);
+                }
+            }
             if (!res.ok) throw new Error(`Failed to patch job_order header: ${res.status}`);
         }
 

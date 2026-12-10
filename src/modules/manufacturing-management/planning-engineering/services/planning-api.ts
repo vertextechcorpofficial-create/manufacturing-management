@@ -1,5 +1,6 @@
 /* eslint-disable */
 import type { Branch, JobOrderMaterial, SalesOrder, SalesOrderDetail } from "../types";
+import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
 
 export async function fetchBranches(): Promise<Branch[]> {
     const branchRes = await fetch("/api/manufacturing/branches", { cache: "no-store" });
@@ -157,7 +158,7 @@ export function fetchSalesOrders(
 export async function fetchNetRequirementsRaw(productIds: number[], branchId: number, signal?: AbortSignal): Promise<any[]> {
     const productIdsStr = productIds.join(",");
     const res = await fetch(
-        `/api/manufacturing/planning-engineering?action=net-requirements&productIds=${productIdsStr}&branchId=${branchId}`,
+        getJobOrderApiUrl({ action: "net-requirements", productIds: productIdsStr, branchId }),
         { signal }
     );
     if (!res.ok) {
@@ -227,7 +228,7 @@ export async function fetchJobMaterials(
             }
 
             const res = await fetch(
-                `/api/manufacturing/planning-engineering?action=job-materials&joId=${encodeURIComponent(String(joId))}`,
+                getJobOrderApiUrl({ action: "job-materials", joId: String(joId) }),
                 { cache: "no-store", signal: options.signal }
             );
             const payload = await res.json().catch(() => null);
@@ -364,7 +365,7 @@ export interface ReleaseMultipleResult {
 }
 
 export async function releaseJobOrder(payload: ReleaseJOPayload): Promise<ReleaseJOResult> {
-    const res = await fetch("/api/manufacturing/planning-engineering", {
+    const res = await fetch(getJobOrderApiUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
@@ -378,7 +379,7 @@ export async function releaseJobOrder(payload: ReleaseJOPayload): Promise<Releas
 }
 
 export async function releaseMultipleJobOrders(payload: ReleaseMultiplePayload): Promise<ReleaseMultipleResult> {
-    const res = await fetch("/api/manufacturing/planning-engineering", {
+    const res = await fetch(getJobOrderApiUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
@@ -396,7 +397,7 @@ export async function directAllocate(payload: {
     recipeVersionId: number;
     lines: Array<{ detail_id: number; ordered_quantity: number }>;
 }): Promise<void> {
-    const res = await fetch("/api/manufacturing/planning-engineering", {
+    const res = await fetch(getJobOrderApiUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

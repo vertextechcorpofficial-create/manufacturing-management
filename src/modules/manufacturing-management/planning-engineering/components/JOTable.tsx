@@ -1,6 +1,7 @@
 /* eslint-disable */
 import React, { useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, Layers } from "lucide-react";
+import { AlertTriangle, ArrowRight, ChevronDown, ChevronRight, Layers } from "lucide-react";
+import { getStageMeta, resolveNextPlanningStage } from "../../job-order-management/stage-config";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { resolveJobOrderJourney } from "../../shared/job-order-journey";
@@ -25,6 +26,7 @@ export interface JOTableProps {
     loadingJobs: boolean;
     handleOpenDetails: (jo: any) => void;
     handleEditDraft: (jo: any) => void;
+    onContinuePlanningStage?: (jo: any) => void;
     emptyMessage?: string;
     readOnly?: boolean;
 }
@@ -94,6 +96,7 @@ function JobOrderResponsiveCard({
     jobOrder,
     handleOpenDetails,
     handleEditDraft,
+    onContinuePlanningStage,
     readOnly,
     roleLabel,
     detailActionLabel = "View Details",
@@ -102,6 +105,7 @@ function JobOrderResponsiveCard({
     jobOrder: any;
     handleOpenDetails: (jobOrder: any) => void;
     handleEditDraft: (jobOrder: any) => void;
+    onContinuePlanningStage?: (jobOrder: any) => void;
     readOnly: boolean;
     roleLabel?: string;
     detailActionLabel?: string;
@@ -175,7 +179,23 @@ function JobOrderResponsiveCard({
                 <WorkflowGuidance jobOrder={jobOrder} journey={journey} readOnly={readOnly} />
             </div>
 
-            <div className="mt-3 flex flex-wrap gap-2 border-t pt-3">
+            <div className="mt-3 space-y-2 border-t pt-3">
+                {!readOnly && !child && onContinuePlanningStage && isJobOrderStatus(jobOrder.status, JOB_ORDER_STATUS.DRAFT) && (() => {
+                    const nextMeta = getStageMeta(resolveNextPlanningStage(jobOrder.planning_stage));
+                    return (
+                        <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => onContinuePlanningStage(jobOrder)}
+                            title={`Continue to ${nextMeta.label}`}
+                            className="min-h-10 w-full text-xs font-semibold"
+                        >
+                            Next: {nextMeta.shortLabel}
+                            <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                        </Button>
+                    );
+                })()}
+                <div className="flex flex-wrap gap-2">
                 {!readOnly && isJobOrderStatus(jobOrder.status, JOB_ORDER_STATUS.DRAFT) && (
                     <Button
                         size="sm"
@@ -196,6 +216,7 @@ function JobOrderResponsiveCard({
                 >
                     {detailActionLabel}
                 </Button>
+                </div>
             </div>
         </article>
     );
@@ -260,6 +281,7 @@ export function JOTable({
     loadingJobs,
     handleOpenDetails,
     handleEditDraft,
+    onContinuePlanningStage,
     emptyMessage = "No Job Orders match the current queue view.",
     readOnly = false
 }: JOTableProps) {
@@ -347,6 +369,7 @@ export function JOTable({
                                 jobOrder={familyGroup.parentJo}
                                 handleOpenDetails={handleOpenDetails}
                                 handleEditDraft={handleEditDraft}
+                                onContinuePlanningStage={onContinuePlanningStage}
                                 readOnly={readOnly}
                             />
                         );
@@ -393,6 +416,7 @@ export function JOTable({
                                 jobOrder={familyGroup.parentJo}
                                 handleOpenDetails={handleOpenDetails}
                                 handleEditDraft={handleEditDraft}
+                                onContinuePlanningStage={onContinuePlanningStage}
                                 readOnly={readOnly}
                                 roleLabel="Parent JO"
                                 detailActionLabel={readOnly || isJobOrderStatus(familyGroup.parentJo.status, JOB_ORDER_STATUS.DRAFT) ? "View Details" : "Manage Family"}
@@ -488,30 +512,59 @@ export function JOTable({
                                         </div>
                                     </td>
                                     <td className="px-2 py-3 text-center">
-                                        <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                            {!readOnly && isJobOrderStatus(jo.status, JOB_ORDER_STATUS.DRAFT) && (
+                                        {!readOnly && isJobOrderStatus(jo.status, JOB_ORDER_STATUS.DRAFT) ? (
+                                            <div className="mx-auto flex w-full max-w-[170px] flex-col gap-1.5">
+                                                {onContinuePlanningStage && (() => {
+                                                    const nextMeta = getStageMeta(resolveNextPlanningStage(jo.planning_stage));
+                                                    return (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="default"
+                                                            onClick={() => onContinuePlanningStage(jo)}
+                                                            title={`Continue ${jo.jo_id} to ${nextMeta.label}`}
+                                                            className="h-8 w-full whitespace-nowrap px-2.5 text-[11px] font-bold leading-tight"
+                                                        >
+                                                            Next: {nextMeta.shortLabel}
+                                                            <ArrowRight className="ml-1 h-3 w-3" />
+                                                        </Button>
+                                                    );
+                                                })()}
+                                                <div className="grid grid-cols-2 gap-1.5">
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => handleEditDraft(jo)}
+                                                        title="Edit this Draft Job Order."
+                                                        className="h-8 w-full whitespace-nowrap border-amber-500/30 px-2 text-[11px] font-bold leading-tight text-amber-700 transition-all duration-200 hover:border-amber-500 hover:bg-amber-500/5 dark:text-amber-400"
+                                                    >
+                                                        Edit
+                                                    </Button>
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => handleOpenDetails(jo)}
+                                                        title={journey.nextAction?.blockedReason || journey.nextAction?.description || "View Job Order details."}
+                                                        className="h-8 w-full whitespace-nowrap border-primary/30 px-2 text-[11px] font-bold leading-tight text-primary transition-all duration-200 hover:border-primary hover:bg-primary/5"
+                                                    >
+                                                        Details
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center justify-center gap-1.5">
                                                 <Button
                                                     size="sm"
                                                     variant="outline"
-                                                    onClick={() => handleEditDraft(jo)}
-                                                    title="Edit this Draft Job Order."
-                                                    className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words border-amber-500/30 px-2 py-1 text-center text-[11px] font-bold leading-tight text-amber-700 transition-all duration-200 hover:border-amber-500 hover:bg-amber-500/5 dark:text-amber-400"
+                                                    onClick={() => handleOpenDetails(jo)}
+                                                    title={readOnly
+                                                        ? "View Job Order details."
+                                                        : journey.nextAction?.blockedReason || journey.nextAction?.description || "View Job Order details."}
+                                                    className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words border-primary/30 px-2 py-1 text-center text-[11px] font-bold leading-tight text-primary transition-all duration-200 hover:border-primary hover:bg-primary/5"
                                                 >
-                                                    Edit
+                                                    View Details
                                                 </Button>
-                                            )}
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => handleOpenDetails(jo)}
-                                                title={readOnly
-                                                    ? "View Job Order details."
-                                                    : journey.nextAction?.blockedReason || journey.nextAction?.description || "View Job Order details."}
-                                                className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words border-primary/30 px-2 py-1 text-center text-[11px] font-bold leading-tight text-primary transition-all duration-200 hover:border-primary hover:bg-primary/5"
-                                            >
-                                                View Details
-                                            </Button>
-                                        </div>
+                                            </div>
+                                        )}
                                     </td>
                                 </tr>
                             );
@@ -625,27 +678,55 @@ export function JOTable({
                                         </div>
                                     </td>
                                     <td className="px-2 py-3 text-center">
-                                        <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                            {!readOnly && isJobOrderStatus(fg.parentJo.status, JOB_ORDER_STATUS.DRAFT) && (
+                                        {!readOnly && isJobOrderStatus(fg.parentJo.status, JOB_ORDER_STATUS.DRAFT) ? (
+                                            <div className="mx-auto flex w-full max-w-[170px] flex-col gap-1.5">
+                                                {onContinuePlanningStage && (() => {
+                                                    const nextMeta = getStageMeta(resolveNextPlanningStage(fg.parentJo.planning_stage));
+                                                    return (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="default"
+                                                            onClick={() => onContinuePlanningStage(fg.parentJo)}
+                                                            title={`Continue ${fg.parentJo.jo_id} to ${nextMeta.label}`}
+                                                            className="h-8 w-full whitespace-nowrap px-2.5 text-[11px] font-bold leading-tight"
+                                                        >
+                                                            Next: {nextMeta.shortLabel}
+                                                            <ArrowRight className="ml-1 h-3 w-3" />
+                                                        </Button>
+                                                    );
+                                                })()}
+                                                <div className="grid grid-cols-2 gap-1.5">
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => handleEditDraft(fg.parentJo)}
+                                                        title="Edit this Draft Job Order."
+                                                        className="h-8 w-full whitespace-nowrap border-amber-500/30 px-2 text-[11px] font-bold leading-tight text-amber-700 transition-all duration-200 hover:border-amber-500 hover:bg-amber-500/5 dark:text-amber-400"
+                                                    >
+                                                        Edit
+                                                    </Button>
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => handleOpenDetails(fg.parentJo)}
+                                                        className="h-8 w-full whitespace-nowrap border-primary/30 px-2 text-[11px] font-bold leading-tight text-primary transition-all duration-200 hover:border-primary hover:bg-primary/5"
+                                                    >
+                                                        Details
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center justify-center gap-1.5">
                                                 <Button
                                                     size="sm"
                                                     variant="outline"
-                                                    onClick={() => handleEditDraft(fg.parentJo)}
-                                                    title="Edit this Draft Job Order."
-                                                    className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words border-amber-500/30 px-2 py-1 text-center text-[11px] font-bold leading-tight text-amber-700 transition-all duration-200 hover:border-amber-500 hover:bg-amber-500/5 dark:text-amber-400"
+                                                    onClick={() => handleOpenDetails(fg.parentJo)}
+                                                    className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words border-primary/30 px-2 py-1 text-center text-[11px] font-bold leading-tight text-primary transition-all duration-200 hover:border-primary hover:bg-primary/5"
                                                 >
-                                                    Edit
+                                                    {readOnly ? "View Details" : "Manage Family"}
                                                 </Button>
-                                            )}
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => handleOpenDetails(fg.parentJo)}
-                                                className="h-auto min-h-8 max-w-full shrink whitespace-normal break-words border-primary/30 px-2 py-1 text-center text-[11px] font-bold leading-tight text-primary transition-all duration-200 hover:border-primary hover:bg-primary/5"
-                                            >
-                                                {readOnly || isJobOrderStatus(fg.parentJo.status, JOB_ORDER_STATUS.DRAFT) ? "View Details" : "Manage Family"}
-                                            </Button>
-                                        </div>
+                                            </div>
+                                        )}
                                     </td>
                                 </tr>
 

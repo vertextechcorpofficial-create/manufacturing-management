@@ -7,7 +7,7 @@ import type {
     JobOrderOperation,
 } from "../types";
 import { displayJobOrderStatus } from "../../job-order-status";
-import { formatPhtTimestamp } from "../../shared/pht-date";
+import { formatInZone } from "@/lib/datetime";
 import { resolveProductionShiftHours } from "./production-timing";
 import { getUnitOfMeasureLabel } from "./unit-of-measure";
 
@@ -23,6 +23,7 @@ export interface TravelerSheetPrintData {
     branchName: string;
     issuedAt?: string;
     operatorNames?: OperatorNameMap;
+    timeZone?: string | null;
 }
 
 /** Operator directory: operator_id -> full display name. */
@@ -311,7 +312,7 @@ async function sheetHtml(
  * app layout, dialog stacking, and print CSS cannot suppress it.
  */
 export async function buildTravelerSheetHtml(data: TravelerSheetPrintData): Promise<string> {
-    const issuedAt = data.issuedAt || formatPhtTimestamp(new Date());
+    const issuedAt = data.issuedAt || (formatInZone(new Date(), data.timeZone) !== "-" ? formatInZone(new Date(), data.timeZone) : new Date().toISOString());
     const resolved = data.sheets.map(resolveSheet);
     const titleJoNo = resolved[0]?.joNo || "JO";
     const sheetsHtml = (await Promise.all(

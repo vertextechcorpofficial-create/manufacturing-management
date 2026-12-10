@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import Barcode from "react-barcode";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
+import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
 import { 
     Printer, 
     X, 
@@ -57,7 +58,7 @@ export function JobOrderTraveler({
     useEffect(() => {
         if (!isOpen || !jobOrder) return;
         let active = true;
-        fetch("/api/manufacturing/planning-engineering?action=users")
+        fetch(getJobOrderApiUrl({ action: "users" }))
             .then((response) => (response.ok ? response.json() : []))
             .then((data) => {
                 if (!active || !Array.isArray(data)) return;

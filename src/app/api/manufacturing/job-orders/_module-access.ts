@@ -2,26 +2,42 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import type { JobOrderWorkflowAction } from "@/modules/manufacturing-management/job-order-workflow";
 
+/**
+ * Symbolic capability keys for Job Order module authorization.
+ * Actual URLs and slugs are resolved dynamically from Directus `user_access_modules`
+ * (`module_id.base_path`, `module_id.slug`, `module_id.name`) — no hardcoded `/mm/...` routes.
+ */
 export const JOB_ORDER_MODULE_PATHS = {
-    planning: "/mm/planning-engineering",
-    staging: "/mm/material-staging",
-    production: "/mm/shop-floor-execution-terminal",
-    qualityAssurance: "/mm/manufacturing-qa",
-    inspectionQa: "/mm/manufacturing-job-order-inspection-qa",
-    calendarOfSchedule: "/mm/calendar-of-schedule",
-    costVariance: "/mm/cost-variance",
-    salesOrders: "/mm/sales-and-fulfillment/sales-order"
+    planning: "planning",
+    staging: "staging",
+    production: "production",
+    qualityAssurance: "qualityAssurance",
+    inspectionQa: "inspectionQa",
+    calendarOfSchedule: "calendarOfSchedule",
+    costVariance: "costVariance",
+    salesOrders: "salesOrders"
 } as const;
 
-export const JOB_ORDER_MODULE_SLUGS: Record<keyof typeof JOB_ORDER_MODULE_PATHS, string[]> = {
-    planning: ["planning-engineering", "planning", "master-planning"],
+export type JobOrderCapabilityKey = keyof typeof JOB_ORDER_MODULE_PATHS;
+
+const CAPABILITY_KEYWORDS: Record<JobOrderCapabilityKey, readonly string[]> = {
+    planning: [
+        "planning",
+        "job-order-management",
+        "job-order-register",
+        "job-order-request",
+        "material-check",
+        "capacity-and-schedule",
+        "standard-cost-estimate",
+        "release-approval"
+    ],
     staging: ["material-staging", "staging"],
-    production: ["shop-floor-execution-terminal", "shop-floor", "production"],
-    qualityAssurance: ["manufacturing-qa", "qa", "quality-assurance"],
-    inspectionQa: ["manufacturing-job-order-inspection-qa", "job-order-inspection-qa", "inspection-qa"],
+    production: ["shop-floor", "production", "execution-terminal"],
+    qualityAssurance: ["manufacturing-qa", "quality-assurance", "qa"],
+    inspectionQa: ["inspection-qa", "job-order-inspection"],
     calendarOfSchedule: ["calendar-of-schedule", "calendar", "schedule"],
     costVariance: ["cost-variance", "variance"],
-    salesOrders: ["sales-order", "sales-orders", "sales-and-fulfillment"]
+    salesOrders: ["sales-order", "sales-and-fulfillment"]
 };
 
 export type JobOrderModulePath = typeof JOB_ORDER_MODULE_PATHS[keyof typeof JOB_ORDER_MODULE_PATHS] | string;
@@ -176,20 +192,29 @@ export async function requireJobOrderModuleAccess(
 
     const normalizePathStr = (p?: unknown): string => {
         if (typeof p !== "string") return "";
-        return p.trim().replace(/\/+$/, "");
+        return p.trim().replace(/\/+$/, "").toLowerCase();
     };
 
     const hasModuleAccess = admin || accessRows.some((row) => {
         if (!row.module_id || typeof row.module_id !== "object") return false;
-        const rowSlug = typeof row.module_id.slug === "string" ? row.module_id.slug.trim() : "";
+        const rowSlug = normalizePathStr(row.module_id.slug);
         const rowBasePath = normalizePathStr(row.module_id.base_path);
+        const combined = `${rowSlug} ${rowBasePath}`.trim();
+        if (!combined) return false;
 
-        return requestedPaths.some((p) => {
-            const cleanTarget = normalizePathStr(p);
-            // Match slug directly if target matches
-            if (rowSlug && cleanTarget.toLowerCase().includes(rowSlug.toLowerCase())) return true;
-            // Match base path exactly or hierarchical
-            if (rowBasePath && cleanTarget) {
+        return requestedPaths.some((target) => {
+            const cleanTarget = normalizePathStr(target);
+            if (!cleanTarget) return false;
+
+            // Match capability key against dynamic Directus slug / base_path tokens
+            const capabilityKeywords = CAPABILITY_KEYWORDS[target as JobOrderCapabilityKey];
+            if (capabilityKeywords) {
+                return capabilityKeywords.some((keyword) => combined.includes(keyword));
+            }
+
+            // Fallback: direct slug or hierarchical path match
+            if (rowSlug && cleanTarget.includes(rowSlug)) return true;
+            if (rowBasePath) {
                 return cleanTarget === rowBasePath
                     || cleanTarget.startsWith(`${rowBasePath}/`)
                     || rowBasePath.startsWith(`${cleanTarget}/`);

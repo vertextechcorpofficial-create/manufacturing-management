@@ -28,13 +28,16 @@ import { PlanningDataStatus } from "./components/PlanningDataStatus";
 import { JOFilterBar, type PlanningQueueView } from "./components/JOFilterBar";
 import { JOTable } from "./components/JOTable";
 import { JobOrderTraveler } from "./components/JobOrderTraveler";
+import { SearchableSelect } from "./components/SearchableSelect";
 import { fetchJobMaterials } from "./services/planning-api";
+import { getJobOrderApiUrl } from "../job-order-management/stage-config";
 import { resolveJobOrderJourney } from "../shared/job-order-journey";
 import { JobOrderJourneyBar } from "../shared/components/JobOrderJourneyBar";
 import { JobOrderStatusBadge } from "../shared/components/JobOrderStatusBadge";
 import { NextStepCallout } from "../shared/components/NextStepCallout";
 import { StatusLegendPopover } from "../shared/components/StatusLegendPopover";
-import { formatPhtTimestamp, formatPhtTimestamp12Hour } from "../shared/pht-date";
+import { useTimeZone } from "@/providers/TimeZoneProvider";
+import { formatTimestampInTimeZone } from "../job-order-management/utils/timezone-date";
 import { isManufacturingEvidenceVideo } from "../production-workflow/services/production-yield-image";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -173,6 +176,7 @@ function matchesJobOrderSearch(jobOrder: any, searchQuery: string): boolean {
 }
 
 function JobOrderStatusHistoryPanel({ history }: { history?: any[] }) {
+    const { timeZone } = useTimeZone();
     const rows = Array.isArray(history) ? history : [];
     if (rows.length === 0) return null;
 
@@ -186,7 +190,7 @@ function JobOrderStatusHistoryPanel({ history }: { history?: any[] }) {
                 {rows.slice(0, 8).map((entry, index) => {
                     const previous = entry.old_status || entry.previous_status || "Created";
                     const next = entry.new_status || "Unknown";
-                    const changedAt = entry.changed_at ? formatPhtTimestamp12Hour(entry.changed_at) : "Time not recorded";
+                    const changedAt = entry.changed_at ? formatTimestampInTimeZone(entry.changed_at, timeZone) : "Time not recorded";
                     return (
                         <div key={entry.history_id || entry.id || `${next}-${changedAt}-${index}`} className="flex flex-col gap-1 rounded-lg border border-border/50 bg-muted/20 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                             <div className="min-w-0">
@@ -204,7 +208,24 @@ function JobOrderStatusHistoryPanel({ history }: { history?: any[] }) {
     );
 }
 
-export default function PlanningEngineeringModule() {
+export type PlanningModuleMode = "all" | "register" | "request";
+
+export default function PlanningEngineeringModule({
+    initialTab = "demand",
+    mode = "all",
+    headerTitle,
+    headerSubtitle,
+    headerPrimaryAction,
+    onContinuePlanningStage
+}: {
+    initialTab?: PlanningTabKey;
+    mode?: PlanningModuleMode;
+    headerTitle?: string;
+    headerSubtitle?: string;
+    headerPrimaryAction?: React.ReactNode;
+    onContinuePlanningStage?: (jo: any) => void;
+} = {}) {
+    const { timeZone } = useTimeZone();
     const {
         loadingBranches,
         branchesError,
@@ -319,7 +340,14 @@ export default function PlanningEngineeringModule() {
                         ? mergeValidation.reason || "Selected demand cannot be grouped into a valid Job Order."
                         : null;
 
-    const [activeMainTab, setActiveMainTab] = useState<PlanningTabKey>("demand");
+    const allowedTabsByMode: Record<PlanningModuleMode, PlanningTabKey[]> = {
+        all: ["demand", "production", "inventory", "queue", "cancelled"],
+        register: ["queue", "production", "cancelled"],
+        request: ["demand"]
+    };
+    const allowedTabs = allowedTabsByMode[mode];
+    const resolvedInitialTab: PlanningTabKey = allowedTabs.includes(initialTab) ? initialTab : allowedTabs[0];
+    const [activeMainTab, setActiveMainTab] = useState<PlanningTabKey>(resolvedInitialTab);
     const [tabPagination, setTabPagination] = useState<Record<PlanningTabKey, PlanningPageValues>>({
         demand: { page: 1, pageSize: 10 },
         production: { page: 1, pageSize: 10 },
@@ -433,6 +461,11 @@ export default function PlanningEngineeringModule() {
         productName: string;
         isSubAssembly?: boolean;
     } | null>(null);
+
+    const branchOptions = useMemo(() => branches.map((b) => ({
+        value: String(b.id),
+        label: b.branch_code ? `${b.branch_name} (${b.branch_code})` : b.branch_name
+    })), [branches]);
 
     // Queue views filter individual Job Orders before family grouping and pagination.
     const queueViewJobs = useMemo(
@@ -743,7 +776,7 @@ export default function PlanningEngineeringModule() {
         const { joId, materialId, productId, receivingId, qty, lotNo, isSubAssembly } = confirmReserveData;
         setReservingLot(true);
         try {
-            const res = await fetch("/api/manufacturing/planning-engineering", {
+            const res = await fetch(getJobOrderApiUrl(), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -787,7 +820,7 @@ export default function PlanningEngineeringModule() {
         const { joId, materialId, reservationId, qty, lotNo, isSubAssembly } = confirmUnreserveData;
         setReservingLot(true);
         try {
-            const res = await fetch("/api/manufacturing/planning-engineering", {
+            const res = await fetch(getJobOrderApiUrl(), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -908,7 +941,7 @@ export default function PlanningEngineeringModule() {
                         <div class="meta">Generated for Job Order: <strong>${activeFamilyJo.jo_id}</strong> ${isFamily ? `(Family Group)` : ''}</div>
                     </div>
                     <div style="text-align: right;" class="meta">
-                        <div>Date Printed: ${formatPhtTimestamp(new Date())}</div>
+                        <div>Date Printed: ${formatTimestampInTimeZone(new Date(), timeZone)}</div>
                         <div>Status: DRAFT ALLOCATION</div>
                     </div>
                 </div>
@@ -993,7 +1026,7 @@ export default function PlanningEngineeringModule() {
         }
 
         const worksheetBranchName = branches.find((b: any) => Number(b.id) === Number(selectedBranchId))?.branch_name || "Manufacturing Facility";
-        const worksheetPrintedAt = formatPhtTimestamp(new Date());
+        const worksheetPrintedAt = formatTimestampInTimeZone(new Date(), timeZone);
 
         const renderJoPrintBlock = async (jo: any, mats: any[], title: string, color: string) => {
             const lineDuration = calculatePipelinedLineDurationHours(jo?.routing_tasks || []);
@@ -1260,6 +1293,7 @@ export default function PlanningEngineeringModule() {
                 <ReleaseJODialog
                     isConfirmOpen={isConfirmOpen}
                     setIsConfirmOpen={setIsConfirmOpen}
+                    step1DraftOnly={mode === "request"}
                     selectedLines={selectedLines}
                     releaseGroups={releaseGroups}
                     branches={branches}
@@ -1296,6 +1330,7 @@ export default function PlanningEngineeringModule() {
                     branches={branches}
                     initialBranchId={selectedBranchId}
                     onSuccess={openCreatedJobOrder}
+                    step1DraftOnly={mode === "request"}
                 />
             </div>
         );
@@ -1408,23 +1443,38 @@ export default function PlanningEngineeringModule() {
         },
     ];
 
+    const visibleTabItems = planningTabItems.filter((tab) => allowedTabs.includes(tab.value));
+
+    const resolvedTitle = headerTitle ?? (mode === "all" ? "Job Order Planning & MRP Engine" : "");
+    const resolvedSubtitle = headerSubtitle ?? (mode === "all"
+        ? "Schedule residual For Production and In Production demand by branch, run branch-scoped Net Requirements calculations, and create Job Orders for the shop floor."
+        : "");
+
     return (
-        <div className="space-y-6 p-1 sm:p-2">
-            {/* Header banner */}
-            <div className="flex flex-col gap-4 bg-card border rounded-xl p-6 shadow-sm">
-                <div className="min-w-0 space-y-1">
-                    <h1 className="text-2xl font-bold tracking-tight">Job Order Planning & MRP Engine</h1>
-                    <p className="text-sm text-muted-foreground">
-                        Schedule residual For Production and In Production demand by branch, run branch-scoped Net Requirements calculations, and create Job Orders for the shop floor.
-                    </p>
-                </div>
-                <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-                    {/* Branch Dropdown */}
+        <div className="space-y-5 p-1 sm:p-2">
+            {/* Unified Header & Target Branch Toolbar */}
+            <div className="flex flex-col gap-4 bg-card border rounded-xl p-4 sm:p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+                {(resolvedTitle || resolvedSubtitle) && (
+                    <div className="min-w-0 space-y-1">
+                        {resolvedTitle && (
+                            <h1 className={mode === "all" ? "text-2xl font-bold tracking-tight" : "text-lg font-bold tracking-tight"}>
+                                {resolvedTitle}
+                            </h1>
+                        )}
+                        {resolvedSubtitle && (
+                            <p className={mode === "all" ? "text-sm text-muted-foreground" : "text-xs text-muted-foreground max-w-2xl"}>
+                                {resolvedSubtitle}
+                            </p>
+                        )}
+                    </div>
+                )}
+                <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-end lg:w-auto lg:shrink-0">
+                    {/* Searchable Target Branch */}
                     {loadingBranches && branches.length === 0 ? (
-                        <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-                            <span className="text-xs font-bold uppercase text-muted-foreground tracking-wider">Target Branch:</span>
+                        <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center">
+                            <span className="text-[11px] font-bold uppercase text-muted-foreground tracking-wider">Target Branch:</span>
                             <div role="status" aria-busy="true" aria-label="Loading branches" className="w-full min-w-0 sm:w-auto">
-                                <Skeleton className="h-11 w-full rounded-md sm:h-9 sm:w-[200px]" />
+                                <Skeleton className="h-9 w-full rounded-md sm:w-[220px]" />
                             </div>
                         </div>
                     ) : branchesError && branches.length === 0 ? (
@@ -1432,49 +1482,51 @@ export default function PlanningEngineeringModule() {
                             <PlanningDataStatus label="target branches" loading={loadingBranches} error={branchesError} lastUpdatedAt={branchesLastUpdatedAt} onRetry={() => { void loadBranches(); }} />
                         </div>
                     ) : (
-                        <div className="flex min-w-0 flex-col gap-2 sm:w-auto">
-                            <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
-                                <span className="text-xs font-bold uppercase text-muted-foreground tracking-wider">Target Branch:</span>
-                                <Select
+                        <div className="flex min-w-0 flex-col gap-1 sm:w-auto">
+                            <div className="flex w-full min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center">
+                                <span className="text-[11px] font-bold uppercase text-muted-foreground tracking-wider whitespace-nowrap">Target Branch:</span>
+                                <SearchableSelect
+                                    options={branchOptions}
                                     value={selectedBranchId === null ? "" : String(selectedBranchId)}
                                     onValueChange={handleTargetBranchChange}
+                                    placeholder="Search & select branch..."
                                     disabled={branches.length === 0}
-                                >
-                                    <SelectTrigger className="h-11 w-full min-w-0 font-semibold text-sm sm:h-9 sm:w-[200px]" aria-label="Target Branch" aria-required="true">
-                                        <SelectValue placeholder="Select Target Branch..." />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {branches.map((b) => (
-                                            <SelectItem key={b.id} value={String(b.id)}>
-                                                 {b.branch_name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    ariaLabel="Target Branch"
+                                    className="h-9 w-full sm:w-[230px]"
+                                />
                             </div>
-                            <PlanningDataStatus
-                                label="target branches"
-                                loading={loadingBranches}
-                                error={branchesError}
-                                lastUpdatedAt={branchesLastUpdatedAt}
-                                onRetry={() => { void loadBranches(); }}
-                            />
+                            <div className="sm:text-right">
+                                <PlanningDataStatus
+                                    label="target branches"
+                                    loading={loadingBranches}
+                                    error={branchesError}
+                                    lastUpdatedAt={branchesLastUpdatedAt}
+                                    onRetry={() => { void loadBranches(); }}
+                                />
+                            </div>
                         </div>
                     )}
 
-                    <Button variant="default" className="h-11 w-full font-semibold sm:h-9 sm:w-auto" onClick={() => setIsBufferDialogOpen(true)}>
-                        Create Buffer JO
-                    </Button>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <Button variant="outline" className="h-9 w-9 px-0 shrink-0" onClick={() => loadInitialData()} title="Reload Data" aria-label="Refresh planning data">
+                            <RefreshCw className="h-4 w-4" />
+                            <span className="sr-only">Refresh</span>
+                        </Button>
 
-                    <Button variant="outline" className="h-11 w-full sm:h-9 sm:w-9 sm:px-0" onClick={() => loadInitialData()} title="Reload Data" aria-label="Refresh planning data">
-                        <RefreshCw className="h-4 w-4" />
-                        <span className="sm:sr-only">Refresh</span>
-                    </Button>
+                        {mode !== "register" && (
+                            <Button variant="default" className="h-9 font-semibold whitespace-nowrap" onClick={() => setIsBufferDialogOpen(true)}>
+                                Create Buffer JO
+                            </Button>
+                        )}
+
+                        {headerPrimaryAction}
+                    </div>
                 </div>
             </div>
 
             {/* Summary Cards */}
-            <PlanningSummaryCards
+            {mode !== "request" && (
+                <PlanningSummaryCards
                 demandLinesCount={schedulableDemandLineCount}
                 shortfallItemsCount={shortfallCount}
                 queueJobOrdersCount={unreleasedJobs.length}
@@ -1487,8 +1539,11 @@ export default function PlanningEngineeringModule() {
                     lastUpdatedAt: currentRequirementsLastUpdatedAt
                 }}
                 queueState={{ loading: loadingJobs, error: jobOrdersError, lastUpdatedAt: jobOrdersLastUpdatedAt }}
-                onSelectTab={setActiveMainTab}
+                onSelectTab={(target) => {
+                    if (allowedTabs.includes(target)) setActiveMainTab(target);
+                }}
             />
+            )}
 
             {!loadingBranches && !branchesError && !hasValidTargetBranch && (
                 <div role="status" className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-semibold text-amber-700 dark:text-amber-400">
@@ -1555,8 +1610,9 @@ export default function PlanningEngineeringModule() {
                         </div>
                     </div>
                 )}
-                <TabsList className="flex w-full max-w-6xl flex-nowrap justify-start gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-muted/60 p-1 lg:grid lg:grid-cols-5 lg:overflow-visible">
-                        {planningTabItems.map((tab) => (
+                {visibleTabItems.length > 1 && (
+                    <TabsList className={`flex w-full max-w-6xl flex-nowrap justify-start gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-muted/60 p-1 lg:grid ${visibleTabItems.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-5"} lg:overflow-visible`}>
+                        {visibleTabItems.map((tab) => (
                             <Tooltip key={tab.value}>
                                 <TooltipTrigger asChild>
                                     <TabsTrigger
@@ -1582,7 +1638,8 @@ export default function PlanningEngineeringModule() {
                                 </TooltipContent>
                             </Tooltip>
                         ))}
-                </TabsList>
+                    </TabsList>
+                )}
 
 
                 {/* TAB 1: Demand Harvesting & Consolidation */}
@@ -1694,6 +1751,7 @@ export default function PlanningEngineeringModule() {
                             loadingJobs={loadingJobs && !jobOrdersLastUpdatedAt}
                             handleOpenDetails={handleOpenDetails}
                             handleEditDraft={handleEditDraft}
+                            onContinuePlanningStage={onContinuePlanningStage}
                             emptyMessage={branchState === "unselected" ? "Select a target branch to view its Job Orders." : "No Job Orders match this queue view and search."}
                         />
                         <PlanningPaginationControls
@@ -1970,7 +2028,7 @@ export default function PlanningEngineeringModule() {
                                     </div>
                                     {activeFamilyJo?.cancelled_at && (
                                         <time className="text-[10px] text-muted-foreground" dateTime={activeFamilyJo.cancelled_at}>
-                                            {formatPhtTimestamp12Hour(activeFamilyJo.cancelled_at)}
+                                            {formatTimestampInTimeZone(activeFamilyJo.cancelled_at, timeZone)}
                                         </time>
                                     )}
                                 </div>
