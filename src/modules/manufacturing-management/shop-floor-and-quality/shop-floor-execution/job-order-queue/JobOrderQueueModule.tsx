@@ -90,6 +90,7 @@ const STATUS_GUIDE_ITEMS = [
     { status: "In Production", desc: "Active run on the floor — clock operators in/out and log shift output." },
     { status: "On Hold", desc: "Temporarily paused (for example, due to a machine breakdown or issue)." },
     { status: "QA Hold", desc: "Held for quality review before production can resume." },
+    { status: "For QA and Reconciliation", desc: "Production finished; handed over for final quality inspection and reconciliation." },
     { status: "Production Completed", desc: "Production finished; waiting for quality check and closing." },
 ];
 
@@ -260,7 +261,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                             className="min-h-10 cursor-pointer text-emerald-700 dark:text-emerald-400"
                         >
                             <CheckCircle2 className="mr-2 h-4 w-4" />
-                            Complete &amp; Close Production
+                            Proceed to Final QA Inspection
                         </DropdownMenuItem>
                     ) : null}
 
@@ -442,7 +443,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                             ) : isInProd && tasks.length > 0 ? (
                                 <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
                                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                    {target > 0 && produced >= target ? "Ready to close" : "All steps done"}
+                                    {target > 0 && produced >= target ? "Ready for Final QA" : "All steps done"}
                                 </span>
                             ) : (
                                 <span className="text-muted-foreground">-</span>

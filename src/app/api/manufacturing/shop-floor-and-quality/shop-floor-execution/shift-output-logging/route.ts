@@ -12,6 +12,7 @@ import {
 import { loadShiftMaterialsForJobOrder, loadStatusHistory } from "../_shared/job-order-queries";
 import { loadAssignableWorkstations } from "../_shared/workstation-service";
 import {
+    discardShiftDraft,
     handleSessionRecovery,
     loadRecoverableSessions,
     loadRejectionReasons,
@@ -197,6 +198,9 @@ export async function POST(request: Request) {
         const action = cleanText(body.action);
         if (action === "save-draft") {
             return NextResponse.json(await saveShiftDraft(body, auth.user.userId));
+        }
+        if (action === "discard-draft") {
+            return NextResponse.json(await discardShiftDraft(body, auth.user.userId));
         }
         if (action === "resume-session" || action === "cancel-session") {
             return NextResponse.json(await handleSessionRecovery(body, auth.user.userId));

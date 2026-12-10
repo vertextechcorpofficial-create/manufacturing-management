@@ -242,6 +242,22 @@ export async function saveShiftDraft(input: {
     return parseJsonOrThrow(res, "Unable to save shift draft.");
 }
 
+export async function discardShiftDraft(input: {
+    jobOrderId: number;
+    sessionKey: string;
+}): Promise<{ success: boolean }> {
+    const res = await fetch(`${API_BASE}/shift-output-logging`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            action: "discard-draft",
+            jobOrderId: input.jobOrderId,
+            sessionKey: input.sessionKey,
+        }),
+    });
+    return parseJsonOrThrow(res, "Unable to discard shift draft.");
+}
+
 const fileKeyMap = new WeakMap<File, string>();
 
 export async function submitShiftOutputLog(payload: {

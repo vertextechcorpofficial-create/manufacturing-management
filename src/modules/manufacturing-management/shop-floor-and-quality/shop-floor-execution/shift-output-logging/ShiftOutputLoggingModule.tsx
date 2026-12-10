@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, ClipboardList, History, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardList, History, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ import { JobOrderStatusBadge } from "../shared/components/JobOrderStatusBadge";
 import { MotionTabPanel, TerminalMotionRoot } from "../shared/components/MotionPrimitives";
 import { JobOrderContextBar } from "../shared/components/JobOrderContextBar";
 import { LockedGateCard, OrderProgressStrip } from "../shared/components/OrderGuidance";
+import { OrderLifecycleActionModal } from "../shared/components/OrderLifecycleActionModal";
 import { ScrollQuickNav } from "../shared/components/ScrollQuickNav";
 import { buildTerminalHref, dash, formatQty, formatZoneDateTime, TERMINAL_ROUTES } from "../shared/labels";
 import type { ShiftReservationRow } from "../shared/types";
@@ -30,6 +31,7 @@ export default function ShiftOutputLoggingModule({
     const state = useShiftOutputLogging(initialJobOrderId, initialJobOrderNo);
     const [activeTab, setActiveTab] = useState<"record" | "history">(initialTab);
     const [topUpRow, setTopUpRow] = useState<ShiftReservationRow | null>(null);
+    const [qaModalOpen, setQaModalOpen] = useState(false);
 
     const joNo = state.detail?.job_order_no || state.detail?.jo_id || "";
     const isInProd = isJobOrderStatus(state.detail?.status, JOB_ORDER_STATUS.IN_PRODUCTION);
@@ -82,26 +84,45 @@ export default function ShiftOutputLoggingModule({
                         />
 
                         {/* Compact Order Context Header */}
-                        <div className="flex flex-col gap-2 rounded-2xl border border-border/80 bg-card px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="min-w-0">
+                        <div className="flex flex-col gap-4 rounded-2xl border border-border/80 bg-card p-4 shadow-2xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+                            <div className="min-w-0 space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-2">
-                                    <h2 className="text-base font-extrabold text-foreground sm:text-lg">{dash(joNo)}</h2>
+                                    <h2 className="text-lg font-extrabold tracking-tight text-foreground sm:text-xl">
+                                        {dash(joNo)}
+                                    </h2>
                                     <JobOrderStatusBadge status={state.detail.status} className="text-xs" />
                                 </div>
-                                <p className="truncate text-sm font-medium text-foreground">
+                                <p className="truncate text-sm font-semibold text-foreground">
                                     {dash(state.detail.product_description)}
                                 </p>
+                                <p className="text-xs text-muted-foreground">
+                                    Target:{" "}
+                                    <strong className="font-mono text-foreground">
+                                        {formatQty(targetQty)} {state.detail.uom_shortcut || ""}
+                                    </strong>{" "}
+                                    · Produced:{" "}
+                                    <strong className="font-mono text-emerald-700 dark:text-emerald-400">
+                                        {formatQty(producedQty)} {state.detail.uom_shortcut || ""}
+                                    </strong>{" "}
+                                    · Steps:{" "}
+                                    <strong className="text-foreground">
+                                        {completedSteps}/{state.steps.length}
+                                    </strong>
+                                </p>
                             </div>
-                            <p className="shrink-0 text-xs text-muted-foreground">
-                                Produced:{" "}
-                                <strong className="font-mono text-emerald-700 dark:text-emerald-400">
-                                    {formatQty(producedQty)}
-                                </strong>{" "}
-                                /{" "}
-                                <strong className="font-mono text-foreground">
-                                    {formatQty(targetQty)} {state.detail.uom_shortcut || ""}
-                                </strong>
-                            </p>
+                            {isInProd ? (
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <Button
+                                        type="button"
+                                        disabled={state.completingProduction}
+                                        onClick={() => setQaModalOpen(true)}
+                                        className="gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                                    >
+                                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                                        Proceed to Final QA Inspection
+                                    </Button>
+                                </div>
+                            ) : null}
                         </div>
 
                         {/* Top 2 Workspace Tabs: Record Shift Output | Submitted Shift History */}
@@ -239,16 +260,29 @@ export default function ShiftOutputLoggingModule({
                                                     {state.savedDraft.revision}).
                                                 </p>
                                             </div>
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={state.restoreSavedDraft}
-                                                className="min-h-10 gap-1.5 text-xs font-semibold"
-                                            >
-                                                <RotateCcw className="h-3.5 w-3.5" />
-                                                Restore Draft
-                                            </Button>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    disabled={state.discardingDraft}
+                                                    onClick={state.restoreSavedDraft}
+                                                    className="gap-1.5 text-xs font-semibold"
+                                                >
+                                                    <RotateCcw className="h-3.5 w-3.5" />
+                                                    Restore Draft
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    disabled={state.discardingDraft}
+                                                    onClick={() => void state.handleDiscardDraft()}
+                                                    className="gap-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                >
+                                                    {state.discardingDraft ? "Discarding..." : "Discard Draft"}
+                                                </Button>
+                                            </div>
                                         </div>
                                     ) : null}
 
@@ -308,6 +342,15 @@ export default function ShiftOutputLoggingModule({
                             material={topUpRow}
                             timeZone={state.timeZone}
                             onAdded={state.refresh}
+                        />
+
+                        <OrderLifecycleActionModal
+                            open={qaModalOpen}
+                            onOpenChange={setQaModalOpen}
+                            action="complete-production"
+                            jobOrderNo={joNo}
+                            loading={state.completingProduction}
+                            onConfirm={(input) => state.handleCompleteProduction(input)}
                         />
                     </>
                 )}

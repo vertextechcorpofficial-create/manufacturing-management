@@ -63,9 +63,21 @@ export async function loadShiftDraft(jobOrderId: number, actorUserId: number) {
     ]);
 
     const recorded = new Set(ledger.map((r) => cleanText(r.session_key)).filter((k): k is string => Boolean(k)));
-    const activeDraft = drafts.find((d) => {
+
+    // Keep only the latest revision per session_key (append-only immutable revisions)
+    const latestBySession = new Map<string, Record<string, unknown>>();
+    for (const d of drafts) {
         const key = cleanText(d.session_key);
-        return key && !recorded.has(key);
+        if (!key || recorded.has(key)) continue;
+        const prev = latestBySession.get(key);
+        if (!prev || Number(d.revision || 0) > Number(prev.revision || 0)) {
+            latestBySession.set(key, d);
+        }
+    }
+
+    const activeDraft = [...latestBySession.values()].find((d) => {
+        const payload = isRecord(d.payload) ? d.payload : null;
+        return payload?.discarded !== true;
     });
     if (!activeDraft) return null;
 
@@ -75,6 +87,41 @@ export async function loadShiftDraft(jobOrderId: number, actorUserId: number) {
         savedAt: cleanText(activeDraft.saved_at) || "",
         payload: isRecord(activeDraft.payload) ? activeDraft.payload : {},
     };
+}
+
+export async function discardShiftDraft(body: Record<string, unknown>, actorUserId: number) {
+    const jobOrderId = positiveInt(body.jobOrderId);
+    const sessionKey = cleanText(body.sessionKey);
+    if (!jobOrderId || !sessionKey) {
+        throw new TerminalApiError(400, "Job Order ID and draft session key are required.");
+    }
+
+    const existing = await directusOptionalRows(
+        DRAFT_COLLECTION,
+        { "filter[session_key][_eq]": sessionKey, sort: "-revision", limit: "1" },
+        "Check latest draft revision before discard"
+    );
+    const latest = existing[0];
+    const nextRevision = Number(latest?.revision ?? 0) + 1;
+    const savedAt = new Date().toISOString();
+    const prevPayload = latest && isRecord(latest.payload) ? latest.payload : {};
+
+    // Immutable soft-discard: append a discarded revision instead of deleting rows.
+    await directusPost(
+        DRAFT_COLLECTION,
+        {
+            id: `${sessionKey}:${nextRevision}`,
+            session_key: sessionKey,
+            job_order_id: jobOrderId,
+            operator_id: actorUserId,
+            revision: nextRevision,
+            saved_at: savedAt,
+            payload: { ...prevPayload, discarded: true, discardedAt: savedAt },
+        },
+        "Discard shift draft"
+    );
+
+    return { success: true, sessionKey, revision: nextRevision };
 }
 
 export async function saveShiftDraft(body: Record<string, unknown>, actorUserId: number) {

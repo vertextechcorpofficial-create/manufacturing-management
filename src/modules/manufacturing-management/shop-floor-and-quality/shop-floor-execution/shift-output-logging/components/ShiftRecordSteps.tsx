@@ -618,16 +618,31 @@ export function ShiftRecordSteps({
                         />
 
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                disabled={savingDraft || submittedSuccess}
-                                onClick={onSaveDraft}
-                                className="gap-2 px-4 text-xs font-semibold"
-                            >
-                                <Save className="h-4 w-4" aria-hidden="true" />
-                                {savingDraft ? "Saving Draft..." : "Save Draft"}
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={savingDraft || submittedSuccess}
+                                    onClick={onSaveDraft}
+                                    className="gap-2 px-4 text-xs font-semibold"
+                                >
+                                    <Save className="h-4 w-4" aria-hidden="true" />
+                                    {savingDraft ? "Saving Draft..." : "Save Draft"}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    disabled={savingDraft || submittedSuccess}
+                                    onClick={() => {
+                                        onStartNewShift();
+                                        setStep1Errors({});
+                                    }}
+                                    className="gap-1.5 px-3 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                                >
+                                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Clear Form
+                                </Button>
+                            </div>
                             <Button
                                 type="button"
                                 onClick={() => goToStep(2)}

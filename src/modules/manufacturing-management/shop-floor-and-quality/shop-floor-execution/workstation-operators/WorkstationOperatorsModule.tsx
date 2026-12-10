@@ -186,6 +186,20 @@ export default function WorkstationOperatorsModule({
                 actionLabel: "Open Breakdown Tracker",
             };
         }
+        if (
+            isInProd &&
+            targetQty > 0 &&
+            producedQty >= targetQty &&
+            completedSteps === sortedSteps.length &&
+            sortedSteps.length > 0
+        ) {
+            return {
+                title: "Ready for Final QA Inspection",
+                description:
+                    "All steps and target output are complete. Use Proceed to Final QA Inspection above to move this order to For QA and Reconciliation.",
+                tone: "success" as const,
+            };
+        }
         if (isInProd && hasCompletedTimer) {
             return {
                 title: "Ready to record shift output",
@@ -196,7 +210,24 @@ export default function WorkstationOperatorsModule({
             };
         }
         return null;
-    }, [detail, isForPicking, isPicked, stepCrewReadiness, openStepBreakdown, isInProd, hasCompletedTimer, joNo, selectedJoId]);
+    }, [
+        detail,
+        isForPicking,
+        isPicked,
+        stepCrewReadiness,
+        openStepBreakdown,
+        isInProd,
+        hasCompletedTimer,
+        targetQty,
+        producedQty,
+        completedSteps,
+        sortedSteps.length,
+        joNo,
+        selectedJoId,
+    ]);
+
+    const showPrimaryFinalQa =
+        isInProd && targetQty > 0 && producedQty >= targetQty && completedSteps === sortedSteps.length && sortedSteps.length > 0;
 
     const renderPrimaryHeaderAction = () => {
         if (!detail) return null;
@@ -235,7 +266,7 @@ export default function WorkstationOperatorsModule({
                 </Button>
             );
         }
-        if (isInProd && targetQty > 0 && producedQty >= targetQty && completedSteps === sortedSteps.length && sortedSteps.length > 0) {
+        if (showPrimaryFinalQa) {
             return (
                 <Button
                     type="button"
@@ -244,7 +275,7 @@ export default function WorkstationOperatorsModule({
                     className="gap-1.5 bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    Complete &amp; Close Production
+                    Proceed to Final QA Inspection
                 </Button>
             );
         }
@@ -362,13 +393,13 @@ export default function WorkstationOperatorsModule({
                                                 Place on Hold
                                             </DropdownMenuItem>
                                         ) : null}
-                                        {isInProd ? (
+                                        {isInProd && !showPrimaryFinalQa ? (
                                             <DropdownMenuItem
                                                 onClick={() => setLifecycleAction("complete-production")}
                                                 className="min-h-10 cursor-pointer text-emerald-700 dark:text-emerald-400"
                                             >
                                                 <CheckCircle2 className="mr-2 h-4 w-4" />
-                                                Complete &amp; Close Production
+                                                Proceed to Final QA Inspection
                                             </DropdownMenuItem>
                                         ) : null}
                                         {isReadOnly ? (

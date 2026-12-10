@@ -7,10 +7,12 @@ import { toast } from "sonner";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
 import {
     cancelPendingShift,
+    discardShiftDraft,
     fetchJobOrderDetail,
     fetchProductionQueue,
     fetchShiftWorkspace,
     resumePendingShift,
+    runOrderWorkflowAction,
     saveShiftDraft,
     submitShiftOutputLog,
 } from "../../shared/services/terminal-api";
@@ -109,7 +111,9 @@ export function useShiftOutputLogging(
     const [isInitialLoading, setIsInitialLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [savingDraft, setSavingDraft] = useState(false);
+    const [discardingDraft, setDiscardingDraft] = useState(false);
     const [submittingShift, setSubmittingShift] = useState(false);
+    const [completingProduction, setCompletingProduction] = useState(false);
     const [recoveryBusy, setRecoveryBusy] = useState(false);
     const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
@@ -566,8 +570,27 @@ export function useShiftOutputLogging(
         setVarianceReason("");
         setApproveVariance(false);
         setEvidenceFiles([]);
+        setActualQtyMap({});
         setSubmittedSuccess(false);
     }, []);
+
+    const handleDiscardDraft = useCallback(async () => {
+        if (!selectedJoId || !savedDraft?.sessionKey) return;
+        setDiscardingDraft(true);
+        try {
+            await discardShiftDraft({
+                jobOrderId: selectedJoId,
+                sessionKey: savedDraft.sessionKey,
+            });
+            setSavedDraft(null);
+            startNewShiftEntry();
+            toast.success("Saved shift draft discarded.");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Unable to discard shift draft.");
+        } finally {
+            setDiscardingDraft(false);
+        }
+    }, [selectedJoId, savedDraft, startNewShiftEntry]);
 
     const handleResumeSession = useCallback(
         async (key: string) => {
@@ -619,6 +642,28 @@ export function useShiftOutputLogging(
         });
     }, [detailMaterials]);
 
+    const handleCompleteProduction = useCallback(
+        async (input?: { remarks?: string }): Promise<boolean> => {
+            if (!selectedJoId) return false;
+            setCompletingProduction(true);
+            try {
+                await runOrderWorkflowAction(selectedJoId, {
+                    action: "complete-production",
+                    remarks: input?.remarks,
+                });
+                toast.success("Order moved to For QA and Reconciliation.");
+                await loadWorkspace(selectedJoId, false);
+                return true;
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Unable to proceed to Final QA Inspection.");
+                return false;
+            } finally {
+                setCompletingProduction(false);
+            }
+        },
+        [selectedJoId, loadWorkspace]
+    );
+
     return {
         queue,
         selectedJoId,
@@ -640,7 +685,9 @@ export function useShiftOutputLogging(
         isInitialLoading,
         isRefreshing,
         savingDraft,
+        discardingDraft,
         submittingShift,
+        completingProduction,
         recoveryBusy,
         submittedSuccess,
         // form state
@@ -673,7 +720,9 @@ export function useShiftOutputLogging(
         resetMaterialToExpected,
         restoreSavedDraft,
         handleSaveDraft,
+        handleDiscardDraft,
         handleSubmitShift,
+        handleCompleteProduction,
         startNewShiftEntry,
         handleResumeSession,
         handleCancelSession,
