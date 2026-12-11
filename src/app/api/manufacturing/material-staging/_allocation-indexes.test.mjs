@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-    addStagedMovementQuantity,
     allocationStockIdentityKey,
     buildAllocationReservationIndexes,
     indexInventoryLotsByProduct
@@ -53,13 +52,6 @@ assert.equal(
     }, normalizeBatchNo)),
     30
 );
-
-const stagedByMovement = new Map();
-addStagedMovementQuantity(stagedByMovement, 101, -5, false);
-addStagedMovementQuantity(stagedByMovement, 101, 2, true);
-addStagedMovementQuantity(stagedByMovement, 202, 4, false);
-assert.equal(stagedByMovement.get(101), 3);
-assert.equal(stagedByMovement.get(202), 4);
 
 const inventoryLots = [
     { productId: 7, inventoryLotId: 10 },

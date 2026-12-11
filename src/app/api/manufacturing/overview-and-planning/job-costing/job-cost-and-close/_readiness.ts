@@ -20,6 +20,7 @@ export interface ReadinessEvaluationInput {
     targetQuantity: number;
     releasedUnits: number;
     committedYieldCount: number;
+    hasManualFinalCheck?: boolean;
     pendingQaYieldCount: number;
     allocationsLookupFailed: boolean;
     unresolvedDispositionCount: number;
@@ -42,28 +43,28 @@ export function evaluateCloseReadiness(
     const blockers: ClosureBlocker[] = [];
     const normalizedStatus = input.status.trim();
     const isClosed = normalizedStatus === "Closed";
-    const isEligibleStatus =
-        normalizedStatus === "For QA and Reconciliation" || isClosed;
+    const isEligibleStatus = normalizedStatus === "For Closing" || isClosed;
 
     if (!isEligibleStatus) {
         blockers.push({
             code: "INVALID_LIFECYCLE_STATUS",
-            title: "Job Not Ready for QA & Reconciliation",
-            message: `Current status is "${normalizedStatus}". Production must reach "For QA and Reconciliation" before closure.`,
+            title: "Job Not Ready for Closing",
+            message: `Current status is "${normalizedStatus}". Complete Production Inspection so the job order reaches "For Closing" before closure.`,
             remediation:
-                "Complete upstream shop floor execution and transition the job order to For QA and Reconciliation.",
+                "Complete Final Check in Production Inspection so the job order transitions to For Closing.",
         });
     }
 
-    const hasCommittedYield = input.committedYieldCount > 0;
+    const hasManualFinalCheck = Boolean(input.hasManualFinalCheck);
+    const hasCommittedYield = input.committedYieldCount > 0 || hasManualFinalCheck;
     if (!hasCommittedYield && !isClosed) {
         blockers.push({
             code: "QA_YIELD_REQUIRED",
-            title: "Committed Production Yield Required",
+            title: "Committed Production Yield or Manual Final Check Required",
             message:
-                "No committed shift or daily production yield has been recorded for this job order.",
+                "No committed shift production yield or manual-quantity Final Check has been recorded for this job order.",
             remediation:
-                "Commit the job's shift or daily production yield in Shop Floor Execution.",
+                "Log shift production yield in Shop Floor Execution or record a manual-quantity Final Check in Production Inspection.",
         });
     }
 
@@ -72,10 +73,10 @@ export function evaluateCloseReadiness(
     if (hasCommittedYield && input.pendingQaYieldCount > 0 && !isClosed) {
         blockers.push({
             code: "QA_OUTCOME_INCOMPLETE",
-            title: "QA Inspection Outcome Incomplete",
-            message: `${input.pendingQaYieldCount} committed yield record(s) do not yet have a Passed QA outcome.`,
+            title: "Production Inspection Final Check Incomplete",
+            message: `${input.pendingQaYieldCount} committed shift output record(s) do not yet have a completed Final Check in Production Inspection.`,
             remediation:
-                "Complete QA inspection and record a Passed outcome for every committed yield.",
+                "Complete Final Check (Accept or Reject disposition) for every committed shift output in Production Inspection.",
         });
     }
 
@@ -94,10 +95,10 @@ export function evaluateCloseReadiness(
     if (!dispositionsResolved && !isClosed) {
         blockers.push({
             code: "QA_DISPOSITIONS_UNRESOLVED",
-            title: "Unresolved QA Dispositions",
-            message: `${input.unresolvedDispositionCount} unlinked or ineligible QA disposition(s) remain open.`,
+            title: "Open QA Hold / Rework Runs",
+            message: `${input.unresolvedDispositionCount} Final Check inspection run(s) remain on Hold or Rework and re-inspect.`,
             remediation:
-                "Resolve unlinked or ineligible dispositions in Manufacturing QA. Pending route-linked dispositions resolve during closure once all yield audits pass.",
+                "Re-inspect and resolve all Hold or Rework runs in Production Inspection before closing.",
         });
     }
 
@@ -145,23 +146,30 @@ export function evaluateCloseReadiness(
             detail: isClosed
                 ? "Job order is Closed."
                 : isEligibleStatus
-                  ? "Reached For QA and Reconciliation."
+                  ? "Reached For Closing."
                   : `Currently ${normalizedStatus}.`,
         },
         {
             key: "yield",
             label: "Committed Yields",
             passed: hasCommittedYield || isClosed,
-            detail: `${input.committedYieldCount} committed yield record(s).`,
+            detail:
+                input.committedYieldCount > 0
+                    ? `${input.committedYieldCount} committed yield record(s).`
+                    : hasManualFinalCheck
+                      ? "Verified via manual-quantity Final Check."
+                      : "0 committed yield records.",
         },
         {
             key: "qa",
-            label: "QA Outcomes",
+            label: "Production Inspection",
             passed: qaOutcomeComplete || isClosed,
             detail:
-                input.pendingQaYieldCount === 0
-                    ? "All committed yields passed QA."
-                    : `${input.pendingQaYieldCount} yield(s) pending QA.`,
+                qaOutcomeComplete || isClosed
+                    ? "All Final Checks completed."
+                    : input.pendingQaYieldCount > 0
+                      ? `${input.pendingQaYieldCount} shift output(s) pending Final Check.`
+                      : "Final Check not yet completed.",
         },
         {
             key: "allocations",
@@ -173,11 +181,11 @@ export function evaluateCloseReadiness(
         },
         {
             key: "dispositions",
-            label: "QA Dispositions",
+            label: "QA Hold / Rework",
             passed: dispositionsResolved || isClosed,
             detail: dispositionsResolved
-                ? "No blocking QA dispositions."
-                : `${input.unresolvedDispositionCount} unresolved disposition(s).`,
+                ? "No open Hold or Rework runs."
+                : `${input.unresolvedDispositionCount} open Hold / Rework run(s).`,
         },
         {
             key: "wip",
@@ -215,7 +223,10 @@ export function buildProgressStrip(params: {
     const isPicking =
         params.status === "For Picking" || params.status === "Picked";
     const isInProd = params.status === "In Production";
-    const isQa = params.status === "For QA and Reconciliation";
+    const isQa =
+        params.status === "Production Completed" ||
+        params.status === "For QA and Reconciliation";
+    const isForClosing = params.status === "For Closing";
 
     return [
         {
@@ -256,12 +267,14 @@ export function buildProgressStrip(params: {
             status:
                 isDraft || isPicking || isInProd
                     ? "pending"
-                    : params.pendingQaYieldCount > 0 && !isClosed
-                      ? "blocked"
-                      : isQa || isClosed
-                        ? "completed"
-                        : "active",
-            summary: `${params.releasedUnits.toLocaleString()} released`,
+                    : isClosed || (isForClosing && params.pendingQaYieldCount === 0)
+                      ? "completed"
+                      : params.pendingQaYieldCount > 0
+                        ? "blocked"
+                        : isQa
+                          ? "active"
+                          : "completed",
+            summary: `${params.releasedUnits.toLocaleString()} good verified`,
         },
         {
             key: "costing",
@@ -270,7 +283,7 @@ export function buildProgressStrip(params: {
                 ? "completed"
                 : params.readiness === "Ready to close"
                   ? "active"
-                  : isQa
+                  : isForClosing
                     ? "blocked"
                     : "pending",
             summary: isClosed

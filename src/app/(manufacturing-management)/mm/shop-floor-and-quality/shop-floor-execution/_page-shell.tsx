@@ -60,8 +60,8 @@ export async function ShopFloorTerminalPageShell({
     const headerUser = buildHeaderUserFromToken(token);
 
     return (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b bg-background shadow-sm sm:h-16 overflow-hidden">
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip">
+            <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b bg-background shadow-sm sm:h-16 overflow-clip">
                 <div className="flex h-full min-w-0 items-center gap-2 px-3 sm:px-4 overflow-hidden">
                     <SidebarTrigger className="-ml-1 shrink-0" />
                     <Separator

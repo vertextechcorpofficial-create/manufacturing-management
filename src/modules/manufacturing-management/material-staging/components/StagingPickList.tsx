@@ -45,21 +45,7 @@ interface StagingPickListProps {
     isProcessing?: boolean;
 }
 
-interface MaterialLotBreakdownProps {
-    jobOrder: StagingJobOrder;
-    material: MaterialStagingItem;
-    onOpenTransferModal: StagingPickListProps["onOpenTransferModal"];
-    canStageMaterials: boolean;
-    isProcessing: boolean;
-}
-
-function MaterialLotBreakdown({
-    jobOrder,
-    material,
-    onOpenTransferModal,
-    canStageMaterials,
-    isProcessing
-}: MaterialLotBreakdownProps) {
+function MaterialLotBreakdown({ material }: { material: MaterialStagingItem }) {
     return (
         <div className="rounded-lg border border-border/80 bg-background/80 p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
@@ -82,20 +68,6 @@ function MaterialLotBreakdown({
                                     Exp: {lot.expiry_date}
                                 </span>
                             )}
-                        </div>
-
-                        <div className="min-w-0 text-[11px] text-muted-foreground">
-                            Allocated: <strong className="break-all font-mono text-foreground">{lot.allocated_quantity} {material.uom}</strong>
-                        </div>
-                        <div className="min-w-0 text-[11px] text-muted-foreground">
-                            Available: <strong className="break-all font-mono text-foreground">{lot.on_hand_lot_quantity} {material.uom}</strong>
-                        </div>
-
-                        <div className="col-span-2 min-w-0 text-[11px] text-muted-foreground">
-                            Bin: <code className="break-all font-mono font-semibold text-foreground">{lot.staging_bin}</code>
-                        </div>
-
-                        <div className="col-span-2 flex min-w-0 flex-col gap-2">
                             <Badge
                                 variant="outline"
                                 title={stagingStateInfo(lot.reservation_status)?.description}
@@ -106,16 +78,17 @@ function MaterialLotBreakdown({
                             >
                                 {stagingStateInfo(lot.reservation_status)?.label || lot.reservation_status}
                             </Badge>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => onOpenTransferModal(jobOrder, material, lot)}
-                                disabled={isProcessing || !canStageMaterials}
-                                title={!canStageMaterials ? "Staging is locked after production starts." : undefined}
-                                className="h-7 w-full text-[11px] px-2 text-primary hover:bg-primary/10"
-                            >
-                                Stage Lot
-                            </Button>
+                        </div>
+
+                        <div className="min-w-0 text-[11px] text-muted-foreground">
+                            Allocated: <strong className="break-all font-mono text-foreground">{lot.allocated_quantity.toLocaleString()} {material.uom}</strong>
+                        </div>
+                        <div className="min-w-0 text-[11px] text-muted-foreground">
+                            Available: <strong className="break-all font-mono text-foreground">{lot.on_hand_lot_quantity.toLocaleString()} {material.uom}</strong>
+                        </div>
+
+                        <div className="col-span-2 min-w-0 text-[11px] text-muted-foreground">
+                            Bin: <code className="break-all font-mono font-semibold text-foreground">{lot.staging_bin}</code>
                         </div>
                     </div>
                 ))}
@@ -175,7 +148,7 @@ export function StagingPickList({
     });
 
     return (
-        <div className="flex flex-col space-y-5 bg-card rounded-2xl border border-border p-5 sm:p-6 shadow-sm lg:h-full lg:min-h-0">
+        <div className="flex flex-col space-y-5 bg-card p-5 sm:p-6">
             {/* Header & Meta Summary */}
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-5 border-b border-border">
                 <div className="space-y-1">
@@ -539,13 +512,7 @@ export function StagingPickList({
                                             {isExpanded && (
                                                 <TableRow className="bg-muted/15 border-b border-border">
                                                     <TableCell colSpan={9} className="p-3 pl-12">
-                                                        <MaterialLotBreakdown
-                                                            jobOrder={jobOrder}
-                                                            material={mat}
-                                                            onOpenTransferModal={onOpenTransferModal}
-                                                            canStageMaterials={canStageMaterials}
-                                                            isProcessing={isProcessing}
-                                                        />
+                                                        <MaterialLotBreakdown material={mat} />
                                                     </TableCell>
                                                 </TableRow>
                                             )}
@@ -679,13 +646,7 @@ export function StagingPickList({
 
                                     {isExpanded && (
                                         <div id={lotDetailsId} className="mt-3">
-                                            <MaterialLotBreakdown
-                                                jobOrder={jobOrder}
-                                                material={mat}
-                                                onOpenTransferModal={onOpenTransferModal}
-                                                canStageMaterials={canStageMaterials}
-                                                isProcessing={isProcessing}
-                                            />
+                                            <MaterialLotBreakdown material={mat} />
                                         </div>
                                     )}
                                 </article>

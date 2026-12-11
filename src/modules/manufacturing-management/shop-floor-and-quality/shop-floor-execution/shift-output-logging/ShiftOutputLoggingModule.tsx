@@ -48,12 +48,10 @@ export default function ShiftOutputLoggingModule({
         <TerminalMotionRoot>
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 pb-16">
                 <JobOrderContextBar
-                    activeSection="shift"
                     title="Shift Output & Material Usage"
                     subtitle="Record what was made this shift, confirm material usage, and review submitted shift runs."
                     queueOptions={state.queue}
                     selectedJobOrderId={state.selectedJoId}
-                    selectedJobOrderNo={joNo}
                     onSelectJobOrder={state.selectJobOrder}
                     showOrderPicker
                     onRefresh={state.refresh}
