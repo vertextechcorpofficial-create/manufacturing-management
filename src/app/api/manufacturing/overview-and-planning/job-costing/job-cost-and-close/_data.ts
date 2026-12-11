@@ -25,6 +25,130 @@ function str(value: unknown, fallback = ""): string {
     return typeof value === "string" ? value : value == null ? fallback : String(value);
 }
 
+function isTruthyFlag(value: unknown): boolean {
+    if (value === true || value === 1) return true;
+    if (typeof value === "string") {
+        const norm = value.trim().toLowerCase();
+        return norm === "1" || norm === "true" || norm === "yes";
+    }
+    return false;
+}
+
+function extractStageCode(value: unknown): string {
+    if (value && typeof value === "object") {
+        return str((value as Row).type_code).trim().toLowerCase();
+    }
+    return str(value).trim().toLowerCase();
+}
+
+function summarizeProductionInspection(
+    committedYields: Row[],
+    inspectionRuns: Row[],
+    jo: Row
+): {
+    hasManualFinalCheck: boolean;
+    pendingQaYieldCount: number;
+    unresolvedDispositionCount: number;
+    releasedUnits: number;
+    rejectedUnits: number;
+    producedUnits: number;
+} {
+    const isClosed = str(jo.status).trim() === "Closed";
+
+    const activeFqcRuns = inspectionRuns
+        .filter((r) => {
+            if (!isTruthyFlag(r.is_active)) return false;
+            if (r.voided_at) return false;
+            if (posId(r.superseded_by_run_id)) return false;
+            return extractStageCode(r.inspection_type) === "fqc";
+        })
+        .sort((a, b) => {
+            const cmp = str(b.created_at).localeCompare(str(a.created_at));
+            if (cmp !== 0) return cmp;
+            return (posId(b.run_id) ?? 0) - (posId(a.run_id) ?? 0);
+        });
+
+    const latestByLedger = new Map<number, Row>();
+    const jobLevelRuns: Row[] = [];
+    for (const r of activeFqcRuns) {
+        const lid = posId(r.yield_ledger_id);
+        if (lid) {
+            if (!latestByLedger.has(lid)) latestByLedger.set(lid, r);
+        } else {
+            jobLevelRuns.push(r);
+        }
+    }
+
+    const isCompleting = (disp: string) => disp === "Accept" || disp === "Reject";
+    const isBlocking = (disp: string) => disp === "Hold" || disp === "Rework and re-inspect";
+
+    let hasManualFinalCheck = false;
+    let pendingQaYieldCount = 0;
+    let unresolvedDispositionCount = 0;
+    let verifiedGood = 0;
+    let verifiedBad = 0;
+    let completedRunCount = 0;
+
+    if (committedYields.length > 0) {
+        for (const y of committedYields) {
+            const lid = posId(y.ledger_id);
+            const run = lid ? latestByLedger.get(lid) : undefined;
+            if (!run) {
+                pendingQaYieldCount += 1;
+                continue;
+            }
+            const disp = str(run.disposition).trim();
+            if (isCompleting(disp)) {
+                completedRunCount += 1;
+                verifiedGood += num(run.good_qty);
+                verifiedBad += num(run.bad_qty);
+            } else {
+                pendingQaYieldCount += 1;
+                if (isBlocking(disp)) unresolvedDispositionCount += 1;
+            }
+        }
+        for (const r of jobLevelRuns) {
+            if (isBlocking(str(r.disposition).trim())) unresolvedDispositionCount += 1;
+        }
+    } else if (jobLevelRuns.length > 0) {
+        const latestJobRun = jobLevelRuns[0];
+        const disp = str(latestJobRun.disposition).trim();
+        if (isCompleting(disp)) {
+            hasManualFinalCheck = true;
+            completedRunCount += 1;
+            verifiedGood = num(latestJobRun.good_qty);
+            verifiedBad = num(latestJobRun.bad_qty);
+        } else {
+            pendingQaYieldCount = 1;
+            if (isBlocking(disp)) unresolvedDispositionCount += 1;
+        }
+    }
+
+    const useHistoricalClosedFallback = isClosed && completedRunCount === 0;
+    const releasedUnits = useHistoricalClosedFallback ? num(jo.actual_quantity_produced) : verifiedGood;
+    const rejectedUnits = useHistoricalClosedFallback ? num(jo.rejected_quantity) : verifiedBad;
+
+    const committedYieldTotal = committedYields.reduce(
+        (s, y) => s + num(y.yield_quantity) + num(y.rejected_quantity),
+        0
+    );
+    const producedUnits =
+        committedYields.length > 0
+            ? Math.max(committedYieldTotal, releasedUnits + rejectedUnits)
+            : hasManualFinalCheck
+              ? releasedUnits + rejectedUnits
+              : Math.max(num(jo.completed_quantity), releasedUnits + rejectedUnits);
+
+    return {
+        hasManualFinalCheck,
+        pendingQaYieldCount,
+        unresolvedDispositionCount,
+        releasedUnits,
+        rejectedUnits,
+        producedUnits,
+    };
+}
+
 async function fetchDirectus<T = Row>(
     collection: string,
     params: Record<string, string>
@@ -70,12 +194,12 @@ export async function fetchJobCostRegister(params: {
     const productIds = jobOrders.map((j) => posId(j.product_id)).filter((id): id is number => id !== null);
     const uomIds = jobOrders.map((j) => posId(j.uom_id)).filter((id): id is number => id !== null);
 
-    const [products, units, yields, materials, dispositions] = await Promise.all([
-        fetchByIds("products", "product_id", productIds, "product_id,product_name,product_code,unit_of_measurement").catch(() => []),
+    const [products, units, yields, materials, inspectionRuns] = await Promise.all([
+        fetchByIds("products", "product_id", productIds, "product_id,description,product_code,unit_of_measurement").catch(() => []),
         fetchByIds("units", "unit_id", uomIds, "unit_id,unit_name,unit_shortcut").catch(() => []),
-        fetchByIds("manufacturing_job_order_yield_ledger", "job_order_id", jobIds, "ledger_id,job_order_id,yield_quantity,qa_status,commit_status,qa_accepted_quantity").catch(() => []),
+        fetchByIds("manufacturing_job_order_yield_ledger", "job_order_id", jobIds, "ledger_id,job_order_id,yield_quantity,rejected_quantity,commit_status").catch(() => []),
         fetchByIds("manufacturing_job_order_materials", "job_order_id", jobIds, "jo_material_id,job_order_id").catch(() => []),
-        fetchByIds("manufacturing_qa_dispositions", "job_order_id", jobIds, "id,job_order_id,disposition_status,task_id").catch(() => []),
+        fetchByIds("quality_inspection_runs", "job_order_id", jobIds, "run_id,job_order_id,yield_ledger_id,inspection_type,disposition,good_qty,bad_qty,is_active,voided_at,superseded_by_run_id,created_at").catch(() => []),
     ]);
 
     const joMatIds = materials.map((m) => posId(m.jo_material_id)).filter((id): id is number => id !== null);
@@ -108,13 +232,13 @@ export async function fetchJobCostRegister(params: {
         resByJob.set(jid, arr);
     }
 
-    const dispByJob = new Map<number, Row[]>();
-    for (const d of dispositions) {
-        const jid = posId(d.job_order_id);
+    const runsByJob = new Map<number, Row[]>();
+    for (const r of inspectionRuns) {
+        const jid = posId(r.job_order_id);
         if (!jid) continue;
-        const arr = dispByJob.get(jid) ?? [];
-        arr.push(d);
-        dispByJob.set(jid, arr);
+        const arr = runsByJob.get(jid) ?? [];
+        arr.push(r);
+        runsByJob.set(jid, arr);
     }
 
     const items: JobCostRegisterItem[] = jobOrders.map((jo) => {
@@ -124,14 +248,11 @@ export async function fetchJobCostRegister(params: {
         const jobYields = (yieldsByJob.get(jobOrderId) ?? []).filter(
             (y) => str(y.commit_status, "COMMITTED").toUpperCase() === "COMMITTED"
         );
-        const pendingQaCount = jobYields.filter(
-            (y) => str(y.qa_status).toLowerCase() !== "passed"
-        ).length;
-        const releasedFromYields = jobYields
-            .filter((y) => str(y.qa_status).toLowerCase() === "passed")
-            .reduce((s, y) => s + num(y.qa_accepted_quantity ?? y.yield_quantity), 0);
-        const releasedQuantity =
-            releasedFromYields > 0 ? releasedFromYields : num(jo.actual_quantity_produced);
+        const qaSummary = summarizeProductionInspection(
+            jobYields,
+            runsByJob.get(jobOrderId) ?? [],
+            jo
+        );
 
         const jobRes = resByJob.get(jobOrderId) ?? [];
         const wipRows: MaterialReservationWipRow[] = jobRes.map((r) => {
@@ -163,19 +284,17 @@ export async function fetchJobCostRegister(params: {
         const openWipQuantity = roundHalfUp2(
             wipRows.reduce((s, r) => s + r.remainingWipQuantity, 0)
         );
-        const unresolvedDispositions = (dispByJob.get(jobOrderId) ?? []).filter(
-            (d) => str(d.disposition_status).toLowerCase() === "pending" && !posId(d.task_id)
-        ).length;
 
         const targetQuantity = num(jo.target_quantity);
         const readinessResult = evaluateCloseReadiness({
             status: str(jo.status),
             targetQuantity,
-            releasedUnits: releasedQuantity,
+            releasedUnits: qaSummary.releasedUnits,
             committedYieldCount: jobYields.length,
-            pendingQaYieldCount: pendingQaCount,
+            hasManualFinalCheck: qaSummary.hasManualFinalCheck,
+            pendingQaYieldCount: qaSummary.pendingQaYieldCount,
             allocationsLookupFailed: false,
-            unresolvedDispositionCount: unresolvedDispositions,
+            unresolvedDispositionCount: qaSummary.unresolvedDispositionCount,
             wipRows,
         });
 
@@ -183,13 +302,13 @@ export async function fetchJobCostRegister(params: {
             jobOrderId,
             jobOrderNo: str(jo.job_order_no),
             productId: posId(jo.product_id) ?? 0,
-            productName: str(product?.product_name, "Unknown Product"),
+            productName: str(product?.description).trim() || "-",
             productCode: str(product?.product_code),
             uomName: str(unit?.unit_shortcut || unit?.unit_name, "pcs"),
             status: str(jo.status),
             readiness: readinessResult.readiness,
             targetQuantity,
-            releasedQuantity: roundHalfUp2(releasedQuantity),
+            releasedQuantity: roundHalfUp2(qaSummary.releasedUnits),
             openWipQuantity,
             blockerCount: readinessResult.blockers.length,
             isShortClose: readinessResult.isShortClose,
@@ -240,20 +359,20 @@ export async function fetchJobCostDetail(jobOrderId: number): Promise<JobCostDet
         joRoutes,
         yields,
         joMaterials,
-        dispositions,
+        inspectionRuns,
         allocations,
         maintenanceRows,
         historyRows,
     ] = await Promise.all([
-        fetchByIds("products", "product_id", [productId], "product_id,product_name,product_code,unit_of_measurement").catch(() => []),
+        fetchByIds("products", "product_id", [productId], "product_id,description,product_code,unit_of_measurement").catch(() => []),
         uomId ? fetchByIds("units", "unit_id", [uomId], "unit_id,unit_name,unit_shortcut").catch(() => []) : Promise.resolve([]),
         fetchByIds("product_manufacturing_version", "version_id", [versionId], "version_id,base_quantity,custom_overhead").catch(() => []),
         fetchByIds("product_version_positions", "version_id", [versionId], "id,version_id,manpower_count,hourly_rate,hours_required,daily_rate,category,ot_hours,include_mandates,sss_amount,phic_amount,hdmf_amount").catch(() => []),
         fetchByIds("manufacturing_routes", "version_id", [versionId], "route_id,work_center_id,setup_time_hours,run_time_hours,expected_labor_cost").catch(() => []),
         fetchByIds("manufacturing_job_order_routes", "job_order_id", [jobOrderId], "jo_route_id,work_center_id,planned_setup_hours,planned_run_hours,actual_setup_hours,actual_run_hours").catch(() => []),
-        fetchByIds("manufacturing_job_order_yield_ledger", "job_order_id", [jobOrderId], "ledger_id,job_order_id,yield_quantity,rejected_quantity,scrap_quantity,qa_status,commit_status,qa_accepted_quantity,qa_rejected_quantity").catch(() => []),
+        fetchByIds("manufacturing_job_order_yield_ledger", "job_order_id", [jobOrderId], "ledger_id,job_order_id,yield_quantity,rejected_quantity,scrap_quantity,commit_status").catch(() => []),
         fetchByIds("manufacturing_job_order_materials", "job_order_id", [jobOrderId], "jo_material_id,product_id,uom_id,allocated_quantity,actual_consumed_quantity").catch(() => []),
-        fetchByIds("manufacturing_qa_dispositions", "job_order_id", [jobOrderId], "id,job_order_id,disposition_status,decision,task_id").catch(() => []),
+        fetchByIds("quality_inspection_runs", "job_order_id", [jobOrderId], "run_id,job_order_id,yield_ledger_id,inspection_type,disposition,good_qty,bad_qty,is_active,voided_at,superseded_by_run_id,created_at").catch(() => []),
         fetchByIds("manufacturing_job_order_allocations", "job_order_id", [jobOrderId], "id,sales_order_detail_id,job_order_id,allocated_quantity").catch(() => {
             allocationsLookupFailed = true;
             return [];
@@ -296,9 +415,16 @@ export async function fetchJobCostDetail(jobOrderId: number): Promise<JobCostDet
 
     const [invLots, matProducts, matUnits, branches, soDetails, users] = await Promise.all([
         fetchByIds("mm_inventory_lots", "inventory_lot_id", invLotIds, "inventory_lot_id,unit_cost,batch_no").catch(() => []),
-        fetchByIds("products", "product_id", matProductIds, "product_id,product_name,product_code").catch(() => []),
+        fetchByIds("products", "product_id", matProductIds, "product_id,description,product_code").catch(() => []),
         fetchByIds("units", "unit_id", matUomIds, "unit_id,unit_name,unit_shortcut").catch(() => []),
-        fetchByIds("branches", "id", branchIds, "id,branch_name").catch(() => []),
+        branchIds.length > 0
+            ? fetchDirectus("branches", {
+                  limit: "-1",
+                  fields: "id,branch_name,isActive",
+                  "filter[id][_in]": [...new Set(branchIds)].join(","),
+                  "filter[isActive][_eq]": "1",
+              }).catch(() => [])
+            : Promise.resolve([]),
         fetchByIds("sales_order_details", "detail_id", sodIds, "detail_id,order_id,unit_price,ordered_quantity,net_amount").catch(() => []),
         fetchByIds("user", "user_id", historyUserIds, "user_id,user_fname,user_lname").catch(() => []),
     ]);
@@ -316,25 +442,18 @@ export async function fetchJobCostDetail(jobOrderId: number): Promise<JobCostDet
     const soMap = new Map(salesOrders.map((s) => [posId(s.order_id), s]));
     const userMap = new Map(users.map((u) => [posId(u.user_id), `${str(u.user_fname)} ${str(u.user_lname)}`.trim()]));
 
-    // Yield & QA metrics
+    // Yield & Production Inspection metrics
     const committedYields = yields.filter(
         (y) => str(y.commit_status, "COMMITTED").toUpperCase() === "COMMITTED"
     );
-    const passedYields = committedYields.filter((y) => str(y.qa_status).toLowerCase() === "passed");
-    const pendingQaYieldCount = committedYields.length - passedYields.length;
-
-    const releasedUnits =
-        passedYields.length > 0
-            ? passedYields.reduce((s, y) => s + num(y.qa_accepted_quantity ?? y.yield_quantity), 0)
-            : num(jo.actual_quantity_produced);
-    const rejectedUnits =
-        committedYields.length > 0
-            ? committedYields.reduce((s, y) => s + num(y.qa_rejected_quantity ?? y.rejected_quantity), 0)
-            : num(jo.rejected_quantity);
-    const producedUnits =
-        committedYields.length > 0
-            ? committedYields.reduce((s, y) => s + num(y.yield_quantity) + num(y.rejected_quantity), 0)
-            : Math.max(num(jo.completed_quantity), releasedUnits + rejectedUnits);
+    const {
+        hasManualFinalCheck,
+        pendingQaYieldCount,
+        unresolvedDispositionCount,
+        releasedUnits,
+        rejectedUnits,
+        producedUnits,
+    } = summarizeProductionInspection(committedYields, inspectionRuns, jo);
 
     // Standard costs per good unit (based on product_manufacturing_version.base_quantity)
     const baseQty = Math.max(1, num(versions[0]?.base_quantity, 1));
@@ -439,7 +558,7 @@ export async function fetchJobCostDetail(jobOrderId: number): Promise<JobCostDet
             reservationId: posId(r.jo_materials_reservation_id) ?? 0,
             joMaterialId: posId(r.jo_material_id),
             productId: posId(r.product_id) ?? 0,
-            productName: str(prod?.product_name, "Material"),
+            productName: str(prod?.description).trim() || "-",
             productCode: str(prod?.product_code),
             batchNo: str(r.batch_no, "—"),
             uomName: str(u?.unit_shortcut || u?.unit_name, "unit"),
@@ -481,15 +600,12 @@ export async function fetchJobCostDetail(jobOrderId: number): Promise<JobCostDet
         downtimeIncidentsCount: maintenanceRows.length,
     });
 
-    const unresolvedDispositionCount = dispositions.filter(
-        (d) => str(d.disposition_status).toLowerCase() === "pending" && !posId(d.task_id)
-    ).length;
-
     const closeReadiness = evaluateCloseReadiness({
         status: str(jo.status),
         targetQuantity,
         releasedUnits,
         committedYieldCount: committedYields.length,
+        hasManualFinalCheck,
         pendingQaYieldCount,
         allocationsLookupFailed,
         unresolvedDispositionCount,
@@ -543,7 +659,7 @@ export async function fetchJobCostDetail(jobOrderId: number): Promise<JobCostDet
         jobOrderId,
         jobOrderNo: str(jo.job_order_no),
         productId,
-        productName: str(product?.product_name, "Unknown Product"),
+        productName: str(product?.description).trim() || "-",
         productCode: str(product?.product_code),
         uomName: str(unit?.unit_shortcut || unit?.unit_name, "pcs"),
         status: str(jo.status),

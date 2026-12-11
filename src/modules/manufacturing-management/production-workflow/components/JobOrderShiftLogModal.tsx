@@ -1417,21 +1417,30 @@ export function JobOrderShiftLogModal({
                                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                                         <div className="space-y-1.5">
                                             <Label htmlFor="productionDay" className="text-muted-foreground font-medium text-[11px]">Production Day</Label>
-                                            <div className="relative">
-                                                <select
+                                            {estDays <= 1 ? (
+                                                <Input
                                                     id="productionDay"
-                                                    value={productionDay}
-                                                    onChange={(e) => setProductionDay(e.target.value)}
-                                                    className="w-full h-10 rounded-xl border border-border/80 bg-background text-foreground px-3 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-200 cursor-pointer appearance-none"
-                                                >
-                                                    {Array.from({ length: estDays }).map((_, i) => (
-                                                        <option key={i + 1} value={i + 1}>Day {i + 1}</option>
-                                                    ))}
-                                                </select>
-                                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground">
-                                                    <Layers className="h-3.5 w-3.5 text-muted-foreground/60" />
+                                                    value={`Day ${productionDay}`}
+                                                    readOnly
+                                                    className="h-10 rounded-xl bg-muted/40 text-xs font-semibold"
+                                                />
+                                            ) : (
+                                                <div className="relative">
+                                                    <select
+                                                        id="productionDay"
+                                                        value={productionDay}
+                                                        onChange={(e) => setProductionDay(e.target.value)}
+                                                        className="w-full h-10 rounded-xl border border-border/80 bg-background text-foreground px-3 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-200 cursor-pointer appearance-none"
+                                                    >
+                                                        {Array.from({ length: estDays }).map((_, i) => (
+                                                            <option key={i + 1} value={i + 1}>Day {i + 1}</option>
+                                                        ))}
+                                                    </select>
+                                                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground">
+                                                        <Layers className="h-3.5 w-3.5 text-muted-foreground/60" />
+                                                    </div>
                                                 </div>
-                                            </div>
+                                            )}
                                         </div>
 
                                         <div className="space-y-1.5">
