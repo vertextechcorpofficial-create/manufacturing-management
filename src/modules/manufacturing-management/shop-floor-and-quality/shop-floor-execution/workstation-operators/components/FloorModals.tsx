@@ -24,23 +24,31 @@ import { parseUtc } from "@/lib/datetime";
 import { dash, TERMINAL_ROUTES, toDateTimeLocalInZone, zonedDateTimeLocalToUtcSql } from "../../shared/labels";
 import type { JobOrderDetail, ProductionStep, WorkCenterInfo } from "../../shared/types";
 
+const UNAVAILABLE_CONDITIONS = new Set(["under maintenance", "bad", "discontinued"]);
+
 /* --- 1. Assign Workstations per Step Modal (sm:max-w-4xl) --- */
 export function AssignWorkstationsModal({
     open,
     onOpenChange,
     jobOrder,
     steps,
+    focusStep = null,
+    runningTimerStepIds,
     onSaved,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     jobOrder: JobOrderDetail;
     steps: ProductionStep[];
+    focusStep?: ProductionStep | null;
+    runningTimerStepIds?: Set<number>;
     onSaved: () => void;
 }) {
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [workCenters, setWorkCenters] = useState<WorkCenterInfo[]>([]);
+    const [productionLines, setProductionLines] = useState<Array<{ production_line_id: number; line_name: string }>>([]);
+    const [selectedLineId, setSelectedLineId] = useState<string>("ALL");
     const [selections, setSelections] = useState<Record<number, string>>({});
 
     const jobOrderId = jobOrder.job_order_id || jobOrder.order_id || 0;
@@ -57,7 +65,32 @@ export function AssignWorkstationsModal({
 
         fetchAssignableWorkstations(jobOrderId, controller.signal)
             .then((res) => {
-                if (!controller.signal.aborted) setWorkCenters(res.data || []);
+                if (controller.signal.aborted) return;
+                const wcs = res.data || [];
+                const lines = res.productionLines || [];
+                setWorkCenters(wcs);
+                setProductionLines(lines);
+
+                // Pre-filter by the focused step's production line if available
+                let initialLine = "ALL";
+                if (focusStep) {
+                    const directLineId = focusStep.work_center?.production_line_id;
+                    if (directLineId && lines.some((l) => l.production_line_id === directLineId)) {
+                        initialLine = String(directLineId);
+                    } else if (focusStep.work_center_id) {
+                        const matchedWc = wcs.find((w) => w.work_center_id === focusStep.work_center_id);
+                        if (matchedWc?.production_line_id && lines.some((l) => l.production_line_id === matchedWc.production_line_id)) {
+                            initialLine = String(matchedWc.production_line_id);
+                        }
+                    }
+                    if (initialLine === "ALL" && focusStep.name) {
+                        const byName = lines.find(
+                            (l) => l.line_name.trim().toLowerCase() === focusStep.name.trim().toLowerCase()
+                        );
+                        if (byName) initialLine = String(byName.production_line_id);
+                    }
+                }
+                setSelectedLineId(initialLine);
             })
             .catch((err) => {
                 if (!controller.signal.aborted) {
@@ -68,37 +101,66 @@ export function AssignWorkstationsModal({
                 if (!controller.signal.aborted) setLoading(false);
             });
         return () => controller.abort();
-    }, [open, jobOrderId, steps]);
+    }, [open, jobOrderId, steps, focusStep]);
 
-    const wcOptions = useMemo(
-        () =>
-            workCenters.map((wc) => ({
+    const productionLineOptions = useMemo(
+        () => [
+            { value: "ALL", label: "All Production Lines" },
+            ...productionLines.map((pl) => ({
+                value: String(pl.production_line_id),
+                label: pl.line_name,
+            })),
+        ],
+        [productionLines]
+    );
+
+    const buildOptionsForStep = (stepCurrentValue: string) => {
+        const lineIdNum = selectedLineId !== "ALL" ? Number(selectedLineId) : null;
+        const filtered = lineIdNum
+            ? workCenters.filter(
+                (wc) =>
+                    Number(wc.production_line_id || 0) === lineIdNum ||
+                    String(wc.work_center_id) === stepCurrentValue
+            )
+            : workCenters;
+
+        return filtered.map((wc) => {
+            const cond = String(wc.asset?.condition || "").trim();
+            const isDown = UNAVAILABLE_CONDITIONS.has(cond.toLowerCase()) || wc.asset?.is_active === false;
+            return {
                 value: String(wc.work_center_id),
                 label: wc.work_center_name,
                 sublabel: [
+                    wc.production_line?.line_name ? `Line: ${wc.production_line.line_name}` : null,
                     wc.asset?.item_name || wc.asset?.item_id?.item_name,
-                    wc.asset?.condition ? `Condition: ${wc.asset.condition}` : null,
+                    cond ? `Condition: ${cond}` : null,
+                    isDown ? "Unavailable" : null,
                 ]
                     .filter(Boolean)
                     .join(" · "),
-                disabled: wc.is_active === false,
-            })),
-        [workCenters]
-    );
+                disabled: wc.is_active === false || isDown,
+            };
+        });
+    };
 
     const handleSave = async () => {
-        const editableSteps = steps.filter(
-            (s) => !["completed", "done", "closed", "ongoing", "in progress"].includes(String(s.status || "").trim().toLowerCase())
-        );
+        const editableSteps = steps.filter((s) => {
+            const isDone = ["completed", "done", "closed"].includes(String(s.status || "").trim().toLowerCase());
+            const hasTimer = Boolean(runningTimerStepIds?.has(s.id));
+            return !isDone && !hasTimer;
+        });
+
         const assignments = editableSteps
             .map((s) => ({
                 joRouteId: s.jo_route_id || s.id,
                 workCenterId: Number(selections[s.id] || 0),
+                previousWorkCenterId: Number(s.work_center_id || 0),
             }))
-            .filter((a) => a.workCenterId > 0);
+            .filter((a) => a.workCenterId > 0 && a.workCenterId !== a.previousWorkCenterId)
+            .map(({ joRouteId, workCenterId }) => ({ joRouteId, workCenterId }));
 
         if (assignments.length === 0) {
-            toast.warning("Select at least one workstation to save.");
+            toast.warning("Select a different workstation on at least one step to save.");
             return;
         }
 
@@ -119,14 +181,35 @@ export function AssignWorkstationsModal({
         <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
             <DialogContent className="w-[96vw] sm:max-w-4xl max-h-[90vh] flex flex-col p-0 overflow-hidden">
                 <DialogHeader className="border-b border-border/70 bg-muted/20 px-5 py-4">
-                    <DialogTitle className="text-base font-bold sm:text-lg">Assign Workstations per Step</DialogTitle>
+                    <DialogTitle className="text-base font-bold sm:text-lg">Assign / Change Workstations</DialogTitle>
                     <DialogDescription className="text-xs sm:text-sm">
-                        Choose which workstation runs each pending step for Order{" "}
-                        <strong className="text-foreground">{dash(jobOrder.job_order_no || jobOrder.jo_id)}</strong>. Completed or active steps stay locked.
+                        Choose or switch the machine for any open step on Order{" "}
+                        <strong className="text-foreground">{dash(jobOrder.job_order_no || jobOrder.jo_id)}</strong> (for example, after a machine breakdown). Completed steps and steps with running timers stay locked.
                     </DialogDescription>
                 </DialogHeader>
 
                 <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+                    {!loading && productionLines.length > 0 ? (
+                        <div className="flex flex-col gap-1.5 rounded-xl border border-border/70 bg-muted/20 p-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <p className="text-xs font-bold text-foreground">Filter Machines by Production Line</p>
+                                <p className="text-[11px] text-muted-foreground">
+                                    Narrow available workstations to a specific production line.
+                                </p>
+                            </div>
+                            <div className="w-full sm:w-64">
+                                <SearchableCombobox
+                                    options={productionLineOptions}
+                                    value={selectedLineId}
+                                    onValueChange={(val) => setSelectedLineId(val || "ALL")}
+                                    placeholder="All Production Lines"
+                                    searchPlaceholder="Search production line..."
+                                    ariaLabel="Filter workstations by production line"
+                                />
+                            </div>
+                        </div>
+                    ) : null}
+
                     {loading ? (
                         <div className="space-y-3">
                             {Array.from({ length: 4 }).map((_, i) => (
@@ -135,26 +218,46 @@ export function AssignWorkstationsModal({
                         </div>
                     ) : (
                         steps.map((step) => {
-                            const locked = ["completed", "done", "closed", "ongoing", "in progress"].includes(
+                            const isCompleted = ["completed", "done", "closed"].includes(
                                 String(step.status || "").trim().toLowerCase()
                             );
+                            const hasRunningTimer = Boolean(runningTimerStepIds?.has(step.id));
+                            const locked = isCompleted || hasRunningTimer;
+                            const isFocused = Boolean(focusStep && focusStep.id === step.id);
+                            const currentVal = selections[step.id] || "";
+                            const stepOptions = buildOptionsForStep(currentVal);
+                            const machineDown =
+                                Boolean(step.open_breakdown) ||
+                                UNAVAILABLE_CONDITIONS.has(String(step.work_center?.asset?.condition || "").trim().toLowerCase());
+
                             return (
                                 <div
                                     key={step.id}
-                                    className="grid grid-cols-1 items-center gap-3 rounded-xl border border-border/80 bg-card p-3.5 sm:grid-cols-[220px_minmax(0,1fr)]"
+                                    className={cn(
+                                        "grid grid-cols-1 items-center gap-3 rounded-xl border bg-card p-3.5 sm:grid-cols-[240px_minmax(0,1fr)]",
+                                        isFocused
+                                            ? "border-primary ring-2 ring-primary/15"
+                                            : machineDown
+                                                ? "border-destructive/40"
+                                                : "border-border/80"
+                                    )}
                                 >
                                     <div>
                                         <p className="text-sm font-bold text-foreground">
                                             Step {step.sequence_order}: {dash(step.name)}
                                         </p>
-                                        <p className="text-xs text-muted-foreground">Status: {dash(step.status)}</p>
+                                        <p className="text-xs text-muted-foreground">
+                                            Status: {dash(step.status)}
+                                            {hasRunningTimer ? " · Stop timer to switch" : ""}
+                                            {machineDown && !isCompleted ? " · Breakdown / Down" : ""}
+                                        </p>
                                     </div>
                                     <SearchableCombobox
-                                        options={wcOptions}
-                                        value={selections[step.id] || ""}
+                                        options={stepOptions}
+                                        value={currentVal}
                                         onValueChange={(val) => setSelections((prev) => ({ ...prev, [step.id]: val }))}
                                         placeholder="Select workstation..."
-                                        searchPlaceholder="Search workstation or machine..."
+                                        searchPlaceholder="Search workstation, line, or machine..."
                                         disabled={locked || saving}
                                     />
                                 </div>

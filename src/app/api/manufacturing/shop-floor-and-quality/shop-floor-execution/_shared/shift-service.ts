@@ -542,7 +542,7 @@ export async function topUpWipMaterial(body: Record<string, unknown>, actorUserI
     const jobOrderId = positiveInt(body.jobOrderId);
     const joMaterialId = positiveInt(body.joMaterialId);
     const productId = positiveInt(body.productId);
-    const uomId = positiveInt(body.uomId);
+    const operationKey = cleanText(body.idempotencyKey);
     const remarks = cleanText(body.remarks) || "Additional floor stock issued from Shift Output.";
     const allocations = Array.isArray(body.allocations) ? body.allocations : [];
 
@@ -552,7 +552,7 @@ export async function topUpWipMaterial(body: Record<string, unknown>, actorUserI
 
     const [jo, matRow] = await Promise.all([
         directusGetOne("manufacturing_job_orders", jobOrderId, "job_order_id,job_order_no,branch_id,status", "Load JO for WIP top-up"),
-        directusGetOne("manufacturing_job_order_materials", joMaterialId, "jo_material_id,reserved_quantity,uom_id", "Load JO material for WIP top-up"),
+        directusGetOne("manufacturing_job_order_materials", joMaterialId, "jo_material_id,job_order_id,product_id,uom_id", "Load JO material for WIP top-up"),
     ]);
     if (!jo) throw new TerminalApiError(404, `Job Order ${jobOrderId} was not found.`);
     if (!isJobOrderStatus(jo.status, JOB_ORDER_STATUS.IN_PRODUCTION)) {
@@ -561,118 +561,51 @@ export async function topUpWipMaterial(body: Record<string, unknown>, actorUserI
     const branchId = positiveInt(jo.branch_id);
     if (!branchId) throw new TerminalApiError(400, "Job Order has no branch assigned.");
 
-    const nowUtc = nowUtcSql();
-    if (!nowUtc) throw new TerminalApiError(500, "Unable to generate a valid UTC timestamp.");
-
-    // Resolve transaction_type_id for WIP issue / Material Staging
-    const txTypes = await directusOptionalRows(
-        "inventory_transaction_types",
-        { fields: "transaction_type_id,type_name" },
-        "Load inventory transaction types"
-    );
-    const stagingTx = txTypes.find((t) => /staging|wip|consum/i.test(String(t.type_name || "")));
-    const transactionTypeId = positiveInt(stagingTx?.transaction_type_id) || 1;
-
-    let totalAdded = 0;
-    for (const rawAlloc of allocations) {
-        if (!isRecord(rawAlloc)) continue;
-        const qty = round6(Number(rawAlloc.quantity ?? 0));
-        const mmLotId = positiveInt(rawAlloc.mmLotId);
-        const inventoryLotId = positiveInt(rawAlloc.inventoryLotId);
-        const batchNo = cleanText(rawAlloc.batchNo);
-        if (qty <= 0 || !mmLotId || !inventoryLotId || !batchNo) {
-            throw new TerminalApiError(422, "Each top-up line requires a valid storage lot, batch number, and positive quantity.");
-        }
-
-        const existingRes = await directusOptionalRows(
-            "manufacturing_job_order_materials_reservations",
-            {
-                "filter[jo_material_id][_eq]": String(joMaterialId),
-                "filter[mm_lot_id][_eq]": String(mmLotId),
-                "filter[batch_no][_eq]": batchNo,
-                limit: "1",
-            },
-            "Check existing WIP reservation"
-        );
-
-        if (existingRes[0]) {
-            const rid = positiveInt(existingRes[0].jo_materials_reservation_id);
-            if (rid) {
-                const staged = round6(Number(existingRes[0].staged_quantity || 0) + qty);
-                const issued = round6(Number(existingRes[0].issued_to_wip_quantity || existingRes[0].staged_quantity || 0) + qty);
-                const reserved = round6(Number(existingRes[0].reserved_quantity || 0) + qty);
-                const used = Math.max(0, Number(existingRes[0].actual_used_quantity || 0));
-                const returned = Math.max(0, Number(existingRes[0].returned_quantity || 0));
-                await directusPatch(
-                    "manufacturing_job_order_materials_reservations",
-                    rid,
-                    {
-                        reserved_quantity: reserved,
-                        staged_quantity: staged,
-                        issued_to_wip_quantity: issued,
-                        remaining_wip_quantity: round6(Math.max(0, issued - used - returned)),
-                        reservation_status: "WIP",
-                    },
-                    "Update WIP reservation with top-up"
-                );
-            }
-        } else {
-            await directusPost(
-                "manufacturing_job_order_materials_reservations",
-                {
-                    jo_material_id: joMaterialId,
-                    product_id: productId,
-                    branch_id: branchId,
-                    mm_lot_id: mmLotId,
-                    inventory_lot_id: inventoryLotId,
-                    batch_no: batchNo,
-                    uom_id: uomId || positiveInt(matRow?.uom_id),
-                    reservation_status: "WIP",
-                    reserved_quantity: qty,
-                    staged_quantity: qty,
-                    issued_to_wip_quantity: qty,
-                    actual_used_quantity: 0,
-                    returned_quantity: 0,
-                    remaining_wip_quantity: qty,
-                    created_at: nowUtc,
-                },
-                "Create WIP top-up reservation"
-            );
-        }
-
-        const eventKey = `wip-top-up:${jobOrderId}:${joMaterialId}:${mmLotId}:${Date.now()}`;
-        await directusPost(
-            "inventory_movements",
-            {
-                product_id: productId,
-                mm_lot_id: mmLotId,
-                inventory_lot_id: inventoryLotId,
-                branch_id: branchId,
-                transaction_type_id: transactionTypeId,
-                source_document_id: jobOrderId,
-                source_document_no: cleanText(jo.job_order_no) || `JO-${jobOrderId}`,
-                batch_no: batchNo,
-                quantity: -qty,
-                created_by: actorUserId,
-                created_at: nowUtc,
-                source_event_key: eventKey,
-                remarks: `[MM-MATERIAL-STAGING] [WIP-TOP-UP] jo_material_id=${joMaterialId}; JO #${cleanText(jo.job_order_no) || jobOrderId}. ${remarks}`,
-            },
-            "Create WIP top-up inventory movement"
-        );
-
-        totalAdded = round6(totalAdded + qty);
+    if (!matRow || positiveInt(matRow.job_order_id) !== jobOrderId || positiveInt(matRow.product_id) !== productId) {
+        throw new TerminalApiError(422, "The material must belong to the selected job order and product.");
+    }
+    if (!operationKey || !/^[a-zA-Z0-9_-]{1,64}$/.test(operationKey)) {
+        throw new TerminalApiError(422, "A valid top-up request identifier is required.");
     }
 
-    if (matRow) {
-        await directusPatch(
-            "manufacturing_job_order_materials",
-            joMaterialId,
-            { reserved_quantity: round6(Number(matRow.reserved_quantity || 0) + totalAdded) },
-            "Update JO material reserved total"
-        );
-    }
+    const collection = "manufacturing_job_order_material_topups";
+    const rows = allocations.map((line, index) => {
+        const qty = isRecord(line) ? round6(Number(line.quantity)) : 0;
+        if (!isRecord(line) || qty <= 0 || !positiveInt(line.mmLotId) || !cleanText(line.batchNo)) {
+            throw new TerminalApiError(422, "Each top-up needs a storage lot, batch and positive quantity.");
+        }
+        return {
+            request_key: operationKey,
+            line_no: index + 1,
+            jo_material_id: joMaterialId,
+            product_id: productId,
+            branch_id: branchId,
+            mm_lot_id: positiveInt(line.mmLotId),
+            inventory_lot_id: positiveInt(line.inventoryLotId),
+            batch_no: cleanText(line.batchNo),
+            quantity: qty,
+            created_by: actorUserId,
+            remarks,
+        };
+    });
 
+    // Directus bulk creation and the reservation trigger share one database transaction.
+    try {
+        await directusPost(collection, rows, "Issue additional floor material");
+    } catch (error) {
+        const existing = await directusRows(collection, {
+            "filter[request_key][_eq]": operationKey,
+            sort: "line_no",
+        }, "Check previously submitted top-up");
+        const sameRequest = existing.length === rows.length && rows.every((row, index) =>
+            Object.entries(row).every(([key, value]) => {
+                const saved = existing[index][key];
+                return typeof value === "number" ? Number(saved) === value : saved === value;
+            })
+        );
+        if (!sameRequest) throw error;
+    }
+    const totalAdded = round6(rows.reduce((sum, row) => sum + row.quantity, 0));
     return {
         success: true,
         message: `Added ${totalAdded} unit(s) to floor stock for this Job Order.`,

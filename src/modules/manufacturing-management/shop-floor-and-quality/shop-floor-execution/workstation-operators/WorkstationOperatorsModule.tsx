@@ -98,6 +98,7 @@ export default function WorkstationOperatorsModule({
 
     // Focused modals
     const [assignWsOpen, setAssignWsOpen] = useState(false);
+    const [assignWsFocusStep, setAssignWsFocusStep] = useState<ProductionStep | null>(null);
     const [rosterTarget, setRosterTarget] = useState<RosterModalTarget | null>(null);
     const [breakdownStep, setBreakdownStep] = useState<ProductionStep | null>(null);
     const [completeStepTarget, setCompleteStepTarget] = useState<ProductionStep | null>(null);
@@ -117,7 +118,26 @@ export default function WorkstationOperatorsModule({
         JOB_ORDER_STATUS.QA_HOLD,
         JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
         JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+        JOB_ORDER_STATUS.FOR_CLOSING,
         JOB_ORDER_STATUS.CLOSED
+    );
+    const canChangeWorkstations = !isJobOrderStatus(
+        status,
+        JOB_ORDER_STATUS.CANCELLED,
+        JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
+        JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+        JOB_ORDER_STATUS.FOR_CLOSING,
+        JOB_ORDER_STATUS.CLOSED
+    );
+    const runningTimerStepIds = useMemo(
+        () =>
+            new Set(
+                operators
+                    .filter((o) => !o.is_placeholder && o.is_active !== false && Boolean(o.started_at && !o.stopped_at))
+                    .map((o) => Number(o.task_id))
+                    .filter((id) => id > 0)
+            ),
+        [operators]
     );
 
     const completedSteps = sortedSteps.filter((s) =>
@@ -364,13 +384,16 @@ export default function WorkstationOperatorsModule({
                                         </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" className="w-56">
-                                        {!isReadOnly && sortedSteps.length > 0 ? (
+                                        {canChangeWorkstations && sortedSteps.length > 0 ? (
                                             <DropdownMenuItem
-                                                onClick={() => setAssignWsOpen(true)}
+                                                onClick={() => {
+                                                    setAssignWsFocusStep(null);
+                                                    setAssignWsOpen(true);
+                                                }}
                                                 className="min-h-10 cursor-pointer"
                                             >
                                                 <GitBranch className="mr-2 h-4 w-4" />
-                                                Assign Workstations
+                                                Assign / Change Workstations
                                             </DropdownMenuItem>
                                         ) : null}
                                         <DropdownMenuItem asChild className="min-h-10 cursor-pointer">
@@ -493,6 +516,7 @@ export default function WorkstationOperatorsModule({
                                         timeZone={timeZone}
                                         canRunTimers={isInProd}
                                         readOnly={isReadOnly}
+                                        canChangeWorkstation={canChangeWorkstations}
                                         pendingActionKey={pendingActionKey}
                                         onAssignOperator={(step, userId) =>
                                             void runOperatorMutation(
@@ -535,6 +559,10 @@ export default function WorkstationOperatorsModule({
                                         }
                                         onOpenRosterModal={setRosterTarget}
                                         onOpenBreakdown={setBreakdownStep}
+                                        onChangeWorkstation={(step) => {
+                                            setAssignWsFocusStep(step);
+                                            setAssignWsOpen(true);
+                                        }}
                                         onRequestCompleteStep={setCompleteStepTarget}
                                     />
                                 ) : activeTab === "timeline" ? (
@@ -558,9 +586,14 @@ export default function WorkstationOperatorsModule({
                         {/* Focused Modals */}
                         <AssignWorkstationsModal
                             open={assignWsOpen}
-                            onOpenChange={setAssignWsOpen}
+                            onOpenChange={(next) => {
+                                setAssignWsOpen(next);
+                                if (!next) setAssignWsFocusStep(null);
+                            }}
                             jobOrder={detail}
                             steps={sortedSteps}
+                            focusStep={assignWsFocusStep}
+                            runningTimerStepIds={runningTimerStepIds}
                             onSaved={refresh}
                         />
 

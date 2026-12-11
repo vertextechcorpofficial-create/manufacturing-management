@@ -297,7 +297,7 @@ export async function directusGetOne(
 
 export async function directusPost(
     collection: string,
-    body: Record<string, unknown>,
+    body: DirectusRow | DirectusRow[],
     label = `Create ${collection}`
 ): Promise<DirectusRow> {
     const base = getDirectusBaseUrl();

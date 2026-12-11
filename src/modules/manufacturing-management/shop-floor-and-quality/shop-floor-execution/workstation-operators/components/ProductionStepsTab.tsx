@@ -79,12 +79,14 @@ export function ProductionStepsTab({
     timeZone,
     canRunTimers,
     readOnly,
+    canChangeWorkstation,
     pendingActionKey,
     onAssignOperator,
     onStartTimer,
     onStopTimer,
     onOpenRosterModal,
     onOpenBreakdown,
+    onChangeWorkstation,
     onRequestCompleteStep,
 }: {
     detail: JobOrderDetail;
@@ -97,12 +99,14 @@ export function ProductionStepsTab({
     timeZone: string | null;
     canRunTimers: boolean;
     readOnly: boolean;
+    canChangeWorkstation: boolean;
     pendingActionKey: string | null;
     onAssignOperator: (step: ProductionStep, userId: number) => void;
     onStartTimer: (step: ProductionStep, userId: number) => void;
     onStopTimer: (step: ProductionStep, userId: number) => void;
     onOpenRosterModal: (target: RosterModalTarget) => void;
     onOpenBreakdown: (step: ProductionStep) => void;
+    onChangeWorkstation: (step: ProductionStep) => void;
     onRequestCompleteStep: (step: ProductionStep) => void;
 }) {
     const [search, setSearch] = useState("");
@@ -324,6 +328,15 @@ export function ProductionStepsTab({
                                                 <strong className="text-foreground">
                                                     {dash(step.work_center?.work_center_name || step.work_center_name)}
                                                 </strong>
+                                                {step.work_center?.production_line?.line_name ? (
+                                                    <>
+                                                        {" "}
+                                                        · Line:{" "}
+                                                        <strong className="text-foreground">
+                                                            {step.work_center.production_line.line_name}
+                                                        </strong>
+                                                    </>
+                                                ) : null}
                                                 {step.work_center?.asset?.condition ? (
                                                     <>
                                                         {" "}
@@ -344,6 +357,27 @@ export function ProductionStepsTab({
 
                                     {/* Step Actions */}
                                     <div className="flex flex-wrap items-center gap-2">
+                                        {canChangeWorkstation && !isCompleted ? (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                disabled={hasRunningTimer}
+                                                title={
+                                                    hasRunningTimer
+                                                        ? "Stop running operator timers on this step before changing its workstation."
+                                                        : "Switch this step to another workstation"
+                                                }
+                                                onClick={() => onChangeWorkstation(step)}
+                                                className={cn(
+                                                    "gap-1.5 text-xs font-semibold",
+                                                    machineDown && "border-amber-500/60 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                                                )}
+                                            >
+                                                <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                                Change Workstation
+                                            </Button>
+                                        ) : null}
                                         {bomItems.length > 0 ? (
                                             <Button
                                                 type="button"

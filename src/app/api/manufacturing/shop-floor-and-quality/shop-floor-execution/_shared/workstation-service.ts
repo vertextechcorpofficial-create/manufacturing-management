@@ -24,6 +24,8 @@ const WORK_CENTER_FIELDS = [
     "work_center_id",
     "work_center_name",
     "is_active",
+    "production_line_id.production_line_id",
+    "production_line_id.line_name",
     "asset_id.id",
     "asset_id.asset_type",
     "asset_id.item_image",
@@ -40,16 +42,38 @@ const WORK_CENTER_FIELDS = [
     "asset_id.department.department_name",
 ].join(",");
 
+const UNAVAILABLE_MACHINE_CONDITIONS = new Set(["under maintenance", "bad", "discontinued"]);
+
 export async function loadAssignableWorkstations(jobOrderId?: number | null) {
-    const wcRows = await directusRows(
-        "manufacturing_work_centers",
-        { fields: WORK_CENTER_FIELDS, sort: "work_center_name" },
-        "Load workstations"
+    const [wcRows, lineRows] = await Promise.all([
+        directusRows(
+            "manufacturing_work_centers",
+            { fields: WORK_CENTER_FIELDS, sort: "work_center_name" },
+            "Load workstations"
+        ),
+        directusOptionalRows(
+            "manufacturing_production_lines",
+            { fields: "production_line_id,line_name,is_active", sort: "line_name" },
+            "Load production lines"
+        ),
+    ]);
+
+    const productionLines = lineRows
+        .filter((row) => isActiveFlag(row.is_active))
+        .map((row) => ({
+            production_line_id: positiveInt(row.production_line_id) || 0,
+            line_name: cleanText(row.line_name) || "",
+        }))
+        .filter((row) => row.production_line_id > 0 && row.line_name.length > 0);
+
+    const lineNameById = new Map<number, string>(
+        productionLines.map((pl) => [pl.production_line_id, pl.line_name])
     );
-    const allWorkCenters = wcRows.map(normalizeWorkCenterRow);
+
+    const allWorkCenters = wcRows.map((row) => normalizeWorkCenterRow(row, lineNameById));
 
     if (!jobOrderId) {
-        return { success: true, data: allWorkCenters };
+        return { success: true, data: allWorkCenters, productionLines };
     }
 
     const [jo, joRoutes] = await Promise.all([
@@ -76,6 +100,7 @@ export async function loadAssignableWorkstations(jobOrderId?: number | null) {
     return {
         success: true,
         data: activeWorkCenters,
+        productionLines,
         applicableWorkCenterIds: activeIds,
         source: "ALL",
         routeOptions,
@@ -235,48 +260,143 @@ export async function assignRouteWorkstations(
         throw new TerminalApiError(400, "Provide at least one step workstation assignment.");
     }
 
-    const existingRoutes = await directusRows(
-        "manufacturing_job_order_routes",
-        { "filter[job_order_id][_eq]": String(jobOrderId), fields: "jo_route_id,status" },
-        "Load routes for workstation assignment"
-    );
-    const validRouteIds = new Set(existingRoutes.map((r) => positiveInt(r.jo_route_id)).filter((id): id is number => id !== null));
+    const [jo, existingRoutes] = await Promise.all([
+        directusGetOne(
+            "manufacturing_job_orders",
+            jobOrderId,
+            "job_order_id,status",
+            "Load Job Order for workstation assignment"
+        ),
+        directusRows(
+            "manufacturing_job_order_routes",
+            { "filter[job_order_id][_eq]": String(jobOrderId), fields: "jo_route_id,status,work_center_id" },
+            "Load routes for workstation assignment"
+        ),
+    ]);
+    if (!jo) throw new TerminalApiError(404, `Job Order ${jobOrderId} was not found.`);
+
+    if (
+        isJobOrderStatus(
+            jo.status,
+            JOB_ORDER_STATUS.CLOSED,
+            JOB_ORDER_STATUS.CANCELLED,
+            JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
+            JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+            JOB_ORDER_STATUS.FOR_CLOSING
+        )
+    ) {
+        throw new TerminalApiError(
+            409,
+            `Workstations cannot be changed while this Job Order is ${cleanText(jo.status) || "locked"}.`
+        );
+    }
+
+    const routeById = new Map<number, Record<string, unknown>>();
+    for (const r of existingRoutes) {
+        const rid = positiveInt(r.jo_route_id);
+        if (rid) routeById.set(rid, r);
+    }
 
     const wcIds = [...new Set(assignments.map((a) => positiveInt(a.workCenterId)).filter((id): id is number => id !== null))];
-    const wcRows = wcIds.length > 0
-        ? await directusRows(
-            "manufacturing_work_centers",
-            { "filter[work_center_id][_in]": wcIds.join(","), fields: "work_center_id,is_active" },
-            "Verify work centers"
-        )
-        : [];
-    const activeWcSet = new Set(
-        wcRows.filter((w) => isActiveFlag(w.is_active)).map((w) => positiveInt(w.work_center_id)).filter((id): id is number => id !== null)
+    const targetRouteIds = [...new Set(assignments.map((a) => positiveInt(a.joRouteId)).filter((id): id is number => id !== null))];
+
+    const [wcRows, activeTimerRows] = await Promise.all([
+        wcIds.length > 0
+            ? directusRows(
+                "manufacturing_work_centers",
+                {
+                    "filter[work_center_id][_in]": wcIds.join(","),
+                    fields: "work_center_id,work_center_name,is_active,asset_id.condition,asset_id.is_active",
+                },
+                "Verify work centers"
+            )
+            : Promise.resolve([]),
+        targetRouteIds.length > 0
+            ? directusOptionalRows(
+                "manufacturing_job_order_route_operators",
+                {
+                    "filter[jo_route_id][_in]": targetRouteIds.join(","),
+                    "filter[started_at][_nnull]": "true",
+                    "filter[stopped_at][_null]": "true",
+                    fields: "jo_route_operator_id,jo_route_id,is_active",
+                },
+                "Check active timers before reassigning workstation"
+            )
+            : Promise.resolve([]),
+    ]);
+
+    const wcById = new Map<number, Record<string, unknown>>();
+    for (const w of wcRows) {
+        const id = positiveInt(w.work_center_id);
+        if (id) wcById.set(id, w);
+    }
+
+    const runningTimerRouteIds = new Set(
+        activeTimerRows
+            .filter((t) => isActiveFlag(t.is_active))
+            .map((t) => positiveInt(t.jo_route_id))
+            .filter((id): id is number => id !== null)
     );
+
+    const changedAssignments: Array<{ joRouteId: number; workCenterId: number }> = [];
 
     for (const item of assignments) {
         const rid = positiveInt(item.joRouteId);
         const wcid = positiveInt(item.workCenterId);
-        if (!rid || !validRouteIds.has(rid)) {
+        const routeRow = rid ? routeById.get(rid) : null;
+        if (!rid || !routeRow) {
             throw new TerminalApiError(422, `Route step #${item.joRouteId} does not belong to Job Order ${jobOrderId}.`);
         }
-        if (!wcid || !activeWcSet.has(wcid)) {
+
+        const currentWcId = positiveInt(routeRow.work_center_id);
+        if (wcid && currentWcId === wcid) {
+            continue; // Unchanged — skip validation/write
+        }
+
+        const routeStatus = String(routeRow.status || "").trim().toLowerCase();
+        if (["completed", "done", "closed"].includes(routeStatus)) {
+            throw new TerminalApiError(409, `Completed step #${rid} cannot change its workstation.`);
+        }
+
+        if (runningTimerRouteIds.has(rid)) {
+            throw new TerminalApiError(
+                409,
+                "Stop all running operator timers on a step before changing its workstation."
+            );
+        }
+
+        const wcRow = wcid ? wcById.get(wcid) : null;
+        if (!wcid || !wcRow || !isActiveFlag(wcRow.is_active)) {
             throw new TerminalApiError(422, `Workstation #${item.workCenterId} is inactive or does not exist.`);
         }
+
+        const asset = isRecord(wcRow.asset_id) ? wcRow.asset_id : null;
+        const condition = String(asset?.condition || "").trim().toLowerCase();
+        if (UNAVAILABLE_MACHINE_CONDITIONS.has(condition) || (asset && !isActiveFlag(asset.is_active))) {
+            const label = cleanText(wcRow.work_center_name) || `Workstation #${wcid}`;
+            throw new TerminalApiError(
+                409,
+                `${label} is currently unavailable (${cleanText(asset?.condition) || "Inactive"}). Pick another machine.`
+            );
+        }
+
+        changedAssignments.push({ joRouteId: rid, workCenterId: wcid });
     }
 
-    await Promise.all(
-        assignments.map((item) =>
-            directusPatch(
-                "manufacturing_job_order_routes",
-                item.joRouteId,
-                { work_center_id: item.workCenterId },
-                `Assign workstation to step ${item.joRouteId}`
+    if (changedAssignments.length > 0) {
+        await Promise.all(
+            changedAssignments.map((item) =>
+                directusPatch(
+                    "manufacturing_job_order_routes",
+                    item.joRouteId,
+                    { work_center_id: item.workCenterId },
+                    `Assign workstation to step ${item.joRouteId}`
+                )
             )
-        )
-    );
+        );
+    }
 
-    return { success: true, updated: assignments.length };
+    return { success: true, updated: changedAssignments.length };
 }
 
 export async function reportWorkstationBreakdown(formData: FormData, actorUserId: number) {

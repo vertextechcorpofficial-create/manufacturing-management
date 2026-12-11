@@ -45,7 +45,7 @@ export async function GET(request: Request) {
             workCentersResult,
             yieldLedgerRows,
         ] = await Promise.all([
-            loadShiftMaterialsForJobOrder(joId, auth.user.token),
+            loadShiftMaterialsForJobOrder(joId),
             loadRejectionReasons(),
             loadShiftDraft(joId, auth.user.userId),
             loadRecoverableSessions(joId),

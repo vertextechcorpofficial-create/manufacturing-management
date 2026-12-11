@@ -62,11 +62,18 @@ export interface WorkCenterAssetInfo {
     item_id?: { id?: number; item_name?: string | null } | null;
 }
 
+export interface ProductionLineInfo {
+    production_line_id: number;
+    line_name: string;
+}
+
 export interface WorkCenterInfo {
     work_center_id: number;
     work_center_name: string;
     asset_id?: number | null;
     department_id?: number | null;
+    production_line_id?: number | null;
+    production_line?: ProductionLineInfo | null;
     is_active?: boolean;
     barcode?: string | null;
     rfid_code?: string | null;

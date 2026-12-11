@@ -13,6 +13,7 @@ import {
     directusOptionalRows,
     directusPatch,
     directusPost,
+    directusRows,
     directusUploadFile,
     fetchProductsDescriptionMap,
     localFileProxyUrl,
@@ -31,14 +32,14 @@ export async function loadCancellationPreview(jobOrderId: number) {
     if (!jo) throw new TerminalApiError(404, `Job Order ${jobOrderId} was not found.`);
 
     const status = normalizeJobOrderStatus(jo.status) || cleanText(jo.status) || JOB_ORDER_STATUS.DRAFT;
-    const matRows = await directusOptionalRows(
+    const matRows = await directusRows(
         "manufacturing_job_order_materials",
         { "filter[job_order_id][_eq]": String(jobOrderId), fields: "jo_material_id,product_id,uom_id" },
         "Load JO materials for return preview"
     );
     const joMatIds = matRows.map((m) => positiveInt(m.jo_material_id)).filter((id): id is number => id !== null);
     const reservations = joMatIds.length > 0
-        ? await directusOptionalRows(
+        ? await directusRows(
             "manufacturing_job_order_materials_reservations",
             {
                 "filter[jo_material_id][_in]": joMatIds.join(","),
@@ -172,14 +173,6 @@ export async function executeCancelOrReturn(
     const nowUtc = nowUtcSql();
     if (!nowUtc) throw new TerminalApiError(500, "Unable to generate a valid UTC timestamp.");
 
-    const txTypes = await directusOptionalRows(
-        "inventory_transaction_types",
-        { fields: "transaction_type_id,type_name" },
-        "Load inventory transaction types for return"
-    );
-    const returnTx = txTypes.find((t) => /return/i.test(String(t.type_name || "")));
-    const transactionTypeId = positiveInt(returnTx?.transaction_type_id) || 2;
-
     let uploadedImageId: string | null = null;
     try {
         if (evidenceFile) {
@@ -202,25 +195,6 @@ export async function executeCancelOrReturn(
                 `Return reservation ${line.reservationId}`
             );
 
-            await directusPost(
-                "inventory_movements",
-                {
-                    product_id: line.productId,
-                    mm_lot_id: line.mmLotId || null,
-                    inventory_lot_id: line.inventoryLotId || null,
-                    branch_id: line.branchId,
-                    transaction_type_id: transactionTypeId,
-                    source_document_id: jobOrderId,
-                    source_document_no: data.jobOrderNo,
-                    batch_no: line.batchNo,
-                    quantity: line.returnQuantity,
-                    created_by: actorUserId,
-                    created_at: nowUtc,
-                    source_event_key: `jo-return:${jobOrderId}:${line.reservationId}:${Date.now()}`,
-                    remarks: `[MM-MATERIAL-RETURN] JO #${data.jobOrderNo} (${action}). ${reason || "Unused floor material returned to warehouse."}`,
-                },
-                `Record return movement for batch ${line.batchNo}`
-            );
         }
 
         const nextStatus = action === "cancel-and-return" ? JOB_ORDER_STATUS.CANCELLED : data.status;

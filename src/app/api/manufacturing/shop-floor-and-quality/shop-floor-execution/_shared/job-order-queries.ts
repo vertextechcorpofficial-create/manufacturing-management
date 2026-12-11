@@ -76,6 +76,8 @@ const WORK_CENTER_FIELDS = [
     "work_center_id",
     "work_center_name",
     "is_active",
+    "production_line_id.production_line_id",
+    "production_line_id.line_name",
     "asset_id.id",
     "asset_id.asset_type",
     "asset_id.item_image",
@@ -111,13 +113,20 @@ export function parseAssignedPersonnel(raw: unknown): Record<string, number[]> {
     return out;
 }
 
-export function normalizeWorkCenterRow(wc: DirectusRow) {
+export function normalizeWorkCenterRow(wc: DirectusRow, lineNameById?: Map<number, string>) {
     const wcId = positiveInt(wc.work_center_id) || 0;
     const asset = isRecord(wc.asset_id) ? wc.asset_id : null;
     const assetItem = asset && isRecord(asset.item_id) ? asset.item_id : null;
     const assetDept = asset && isRecord(asset.department) ? asset.department : null;
     const wcDept = isRecord(wc.department_id) ? wc.department_id : null;
     const department = assetDept || wcDept;
+    const lineObj = isRecord(wc.production_line_id) ? wc.production_line_id : null;
+    const productionLineId = positiveInt(
+        lineObj ? lineObj.production_line_id ?? lineObj.id : wc.production_line_id
+    );
+    const productionLineName =
+        cleanText(lineObj?.line_name) ||
+        (productionLineId && lineNameById ? lineNameById.get(productionLineId) || null : null);
     const barcode =
         cleanText(asset?.barcode) ||
         cleanText(asset?.rfid_code) ||
@@ -127,6 +136,11 @@ export function normalizeWorkCenterRow(wc: DirectusRow) {
     return {
         work_center_id: wcId,
         work_center_name: cleanText(wc.work_center_name) || "-",
+        production_line_id: productionLineId,
+        production_line:
+            productionLineId && productionLineName
+                ? { production_line_id: productionLineId, line_name: productionLineName }
+                : null,
         barcode,
         rfid_code: cleanText(asset?.rfid_code),
         serial: cleanText(asset?.serial),
@@ -607,12 +621,11 @@ export async function loadTerminalJobOrderDetail(jobOrderId: number) {
             )
             : Promise.resolve([]),
         joMatIds.length > 0
-            ? directusOptionalRows(
-                "inventory_movements",
+            ? directusRows(
+                "manufacturing_job_order_material_topups",
                 {
-                    "filter[source_document_id][_eq]": String(jobOrderId),
-                    "filter[source_event_key][_starts_with]": `wip-top-up:${jobOrderId}:`,
-                    fields: "quantity,mm_lot_id,batch_no,remarks",
+                    "filter[jo_material_id][_in]": joMatIds.join(","),
+                    fields: "jo_material_id,quantity,mm_lot_id,batch_no",
                 },
                 "Load WIP top-up movements"
             )
@@ -899,9 +912,7 @@ function buildJobOrderProgress(args: {
     for (const mv of args.topUpRows) {
         const qty = Math.abs(Number(mv.quantity || 0));
         if (qty <= 0) continue;
-        const remarks = String(mv.remarks || "");
-        const match = /jo_material_id=(\d+)/.exec(remarks);
-        const matId = match ? Number(match[1]) : 0;
+        const matId = positiveInt(mv.jo_material_id) || 0;
         const lotId = positiveInt(mv.mm_lot_id);
         const batchNo = cleanText(mv.batch_no) || "";
         if (matId > 0) {
@@ -1277,7 +1288,7 @@ export async function loadStatusHistory(jobOrderId: number) {
     });
 }
 
-export async function loadShiftMaterialsForJobOrder(jobOrderId: number, bearerToken: string) {
+export async function loadShiftMaterialsForJobOrder(jobOrderId: number) {
     const [jo, matRows] = await Promise.all([
         directusGetOne("manufacturing_job_orders", jobOrderId, "job_order_id,branch_id,version_id", "Load Job Order context"),
         directusRows(
@@ -1298,7 +1309,7 @@ export async function loadShiftMaterialsForJobOrder(jobOrderId: number, bearerTo
     const joMatIds = matRows.map((m) => positiveInt(m.jo_material_id)).filter((id): id is number => id !== null);
     const productIds = [...new Set(matRows.map((m) => positiveInt(m.product_id)).filter((id): id is number => id !== null))];
 
-    const [versionRow, productDescMap, reservationRows, mmLotRows, springMovements] = await Promise.all([
+    const [versionRow, productDescMap, reservationRows, mmLotRows, batchBalances] = await Promise.all([
         versionId
             ? directusGetOne("product_manufacturing_version", versionId, "version_id,material_consumption_variance_tolerance_pct", "Load recipe tolerance").catch(() => null)
             : Promise.resolve(null),
@@ -1318,7 +1329,17 @@ export async function loadShiftMaterialsForJobOrder(jobOrderId: number, bearerTo
             { "filter[branch_id][_eq]": String(branchId), fields: "lot_id,lot_name,unit_id,is_active" },
             "Load branch storage lots"
         ),
-        fetchSpringInventoryMovements({ branch: branchId }, bearerToken).catch(() => []),
+        productIds.length > 0
+            ? directusRows(
+                "v_mm_batch_onhand",
+                {
+                    "filter[branch_id][_eq]": String(branchId),
+                    "filter[product_id][_in]": productIds.join(","),
+                    "filter[inventory_condition][_eq]": "GOOD",
+                },
+                "Load usable batch stock for shift materials"
+            )
+            : Promise.resolve([]),
     ]);
 
     const toleranceRaw = Number(versionRow?.material_consumption_variance_tolerance_pct ?? 0);
@@ -1331,39 +1352,15 @@ export async function loadShiftMaterialsForJobOrder(jobOrderId: number, bearerTo
         if (lid && name) lotNameById.set(lid, name);
     }
 
-    // Group live available on-hand quantities by product + mmLot + inventoryLot + batch from Spring Boot movements
-    const productSet = new Set(productIds);
-    const stockBuckets = new Map<
-        string,
-        {
-            productId: number;
-            mmLotId: number | null;
-            inventoryLotId: number | null;
-            batchNo: string;
-            available: number;
-            expiryDate: string | null;
-            manufacturingDate: string | null;
-        }
-    >();
-
-    for (const mv of springMovements) {
-        if (!productSet.has(mv.product_id)) continue;
-        const batchNo = mv.batch_no || "LOT-N/A";
-        const key = `${mv.product_id}:${mv.mm_lot_id ?? 0}:${mv.inventory_lot_id ?? 0}:${batchNo}`;
-        const existing = stockBuckets.get(key) || {
-            productId: mv.product_id,
-            mmLotId: mv.mm_lot_id,
-            inventoryLotId: mv.inventory_lot_id,
-            batchNo,
-            available: 0,
-            expiryDate: mv.expiry_date,
-            manufacturingDate: mv.manufacturing_date,
-        };
-        existing.available = round6(existing.available + mv.quantity);
-        if (!existing.expiryDate && mv.expiry_date) existing.expiryDate = mv.expiry_date;
-        if (!existing.manufacturingDate && mv.manufacturing_date) existing.manufacturingDate = mv.manufacturing_date;
-        stockBuckets.set(key, existing);
-    }
+    const stockBuckets = batchBalances.map((row) => ({
+        productId: positiveInt(row.product_id),
+        mmLotId: positiveInt(row.mm_lot_id ?? row.lot_id),
+        inventoryLotId: positiveInt(row.inventory_lot_id),
+        batchNo: cleanText(row.batch_no) || "LOT-N/A",
+        available: round6(Number(row.onhand_quantity)),
+        expiryDate: cleanText(row.expiration_date ?? row.expiry_date),
+        manufacturingDate: cleanText(row.manufacturing_date),
+    }));
 
     return matRows.map((m) => {
         const joMatId = positiveInt(m.jo_material_id) || 0;
@@ -1410,7 +1407,7 @@ export async function loadShiftMaterialsForJobOrder(jobOrderId: number, bearerTo
                 };
             });
 
-        const candidateLots = [...stockBuckets.values()]
+        const candidateLots = stockBuckets
             .filter((b) => b.productId === pid && b.available > 0)
             .sort((a, b) => {
                 if (policy === "FIFO") {
