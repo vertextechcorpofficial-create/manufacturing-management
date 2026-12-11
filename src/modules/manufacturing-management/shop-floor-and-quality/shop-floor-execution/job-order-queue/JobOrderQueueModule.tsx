@@ -493,7 +493,6 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
         <TerminalMotionRoot>
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 pb-16">
                 <JobOrderContextBar
-                    activeSection="queue"
                     title="Production Queue"
                     subtitle="See which orders are ready to start, currently running on the floor, or need attention."
                     onRefresh={refreshQueue}

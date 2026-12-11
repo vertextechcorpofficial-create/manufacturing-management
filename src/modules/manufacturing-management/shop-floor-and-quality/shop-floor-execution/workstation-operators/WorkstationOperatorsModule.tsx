@@ -286,12 +286,10 @@ export default function WorkstationOperatorsModule({
         <TerminalMotionRoot>
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 pb-16">
                 <JobOrderContextBar
-                    activeSection="floor"
                     title="Floor Execution"
                     subtitle="Run production steps, clock operators in and out, and track live workstation progress."
                     queueOptions={queue}
                     selectedJobOrderId={selectedJoId}
-                    selectedJobOrderNo={joNo}
                     onSelectJobOrder={selectJobOrder}
                     showOrderPicker
                     onRefresh={refresh}

@@ -244,12 +244,28 @@ export function ShiftTimelineTab({
         setIsDragging(false);
     };
 
+    const timelineSteps = steps.map((step) => {
+        const byOperator = new Map<number, StepOperatorRecord[]>();
+        for (const log of operators) {
+            if (log.is_placeholder || !log.started_at || Number(log.task_id) !== Number(step.id)) continue;
+            const sessions = byOperator.get(log.user_id);
+            if (sessions) sessions.push(log);
+            else byOperator.set(log.user_id, [log]);
+        }
+        return { step, lanes: Array.from(byOperator.values()) };
+    });
+
     if (!currentShiftWindow || !timelineBounds) {
         return (
             <div className="rounded-2xl border border-border/80 bg-card p-6 text-center text-sm text-muted-foreground">
                 Waiting for configured timezone from General Settings (<span className="font-mono">-</span>).
             </div>
         );
+    }
+
+    function stepHeight(step: (typeof steps)[number], operatorCount: number) {
+        const eventHeight = step.completed_at || step.breakdown_tickets?.length ? 16 : 0;
+        return Math.max(48, operatorCount * 28 + eventHeight);
     }
 
     return (
@@ -324,15 +340,18 @@ export function ShiftTimelineTab({
                                 Production Step
                             </div>
                             <div className="divide-y divide-border/60">
-                                {steps.map((step) => (
-                                    <div key={step.id} className="flex h-12 flex-col justify-center px-3">
-                                        <p className="truncate text-xs font-bold text-foreground sm:text-sm">
-                                            {step.sequence_order}. {dash(step.name)}
-                                        </p>
-                                        <p className="truncate text-[11px] text-muted-foreground">
-                                            {dash(step.work_center?.work_center_name || step.work_center_name)} ·{" "}
-                                            <span className="font-semibold text-foreground">{dash(step.status)}</span>
-                                        </p>
+                                {timelineSteps.map(({ step, lanes }) => (
+                                    <div key={step.id} className="px-3" style={{ minHeight: stepHeight(step, lanes.length) }}>
+                                        <div className="flex h-12 flex-col justify-center">
+                                            <p className="truncate text-xs font-bold text-foreground sm:text-sm">
+                                                {step.sequence_order}. {dash(step.name)}
+                                            </p>
+                                            <p className="truncate text-[11px] text-muted-foreground">
+                                                {dash(step.work_center?.work_center_name || step.work_center_name)} ·{" "}
+                                                <span className="font-semibold text-foreground">{dash(step.status)}</span>
+                                            </p>
+                                        </div>
+
                                     </div>
                                 ))}
                             </div>
@@ -382,60 +401,67 @@ export function ShiftTimelineTab({
                                         ))}
                                     </div>
 
-                                    {steps.map((step) => {
-                                        const stepLogs = operators.filter(
-                                            (o) => !o.is_placeholder && Number(o.task_id) === Number(step.id) && o.started_at
-                                        );
+                                    {timelineSteps.map(({ step, lanes }) => {
                                         const completedTs = step.completed_at ? parseUtc(step.completed_at)?.getTime() : null;
                                         const stepBreakdowns = step.breakdown_tickets || [];
 
                                         return (
-                                            <div key={step.id} className="relative h-12 bg-muted/15">
-                                                {stepLogs.map((log, idx) => {
-                                                    const s = parseUtc(log.started_at)?.getTime();
-                                                    const e = log.stopped_at ? parseUtc(log.stopped_at)?.getTime() : nowMs;
-                                                    if (!s || !e) return null;
-                                                    const a = Math.max(s, timelineBounds.spanStart);
-                                                    const b = Math.min(e, timelineBounds.spanEnd);
-                                                    if (b <= a) return null;
-                                                    const left = xPxOf(a);
-                                                    const width = Math.max(6, xPxOf(b) - left);
-                                                    return (
-                                                        <div
-                                                            key={`op-${log.id}-${idx}`}
-                                                            title={`${log.user_name || "Operator"}: ${formatZoneDateTime(log.started_at, timeZone)} -> ${log.stopped_at ? formatZoneDateTime(log.stopped_at, timeZone) : "Running"}`}
-                                                            className="absolute inset-y-2 rounded-sm bg-primary/55"
-                                                            style={{ left: `${left}px`, width: `${width}px` }}
-                                                        />
-                                                    );
-                                                })}
+                                            <div key={step.id} className="relative bg-muted/15" style={{ minHeight: stepHeight(step, lanes.length) }}>
+                                                <div className="absolute inset-0">
+                                                    {stepBreakdowns.map((bd) => {
+                                                        const s = parseUtc(bd.reportedAt)?.getTime();
+                                                        const e = bd.resolvedAt ? parseUtc(bd.resolvedAt)?.getTime() : nowMs;
+                                                        if (!s || !e) return null;
+                                                        const a = Math.max(s, timelineBounds.spanStart);
+                                                        const b = Math.min(e, timelineBounds.spanEnd);
+                                                        if (b <= a) return null;
+                                                        const left = xPxOf(a);
+                                                        const width = Math.max(8, xPxOf(b) - left);
+                                                        return (
+                                                            <div
+                                                                key={`bd-${bd.id}`}
+                                                                title={`Breakdown ${bd.ticketNo} (${bd.category}): ${bd.description}`}
+                                                                className="absolute inset-y-0 bg-destructive/85"
+                                                                style={{ left: `${left}px`, width: `${width}px` }}
+                                                            />
+                                                        );
+                                                    })}
 
-                                                {stepBreakdowns.map((bd) => {
-                                                    const s = parseUtc(bd.reportedAt)?.getTime();
-                                                    const e = bd.resolvedAt ? parseUtc(bd.resolvedAt)?.getTime() : nowMs;
-                                                    if (!s || !e) return null;
-                                                    const a = Math.max(s, timelineBounds.spanStart);
-                                                    const b = Math.min(e, timelineBounds.spanEnd);
-                                                    if (b <= a) return null;
-                                                    const left = xPxOf(a);
-                                                    const width = Math.max(8, xPxOf(b) - left);
-                                                    return (
+                                                    {completedTs && completedTs >= timelineBounds.spanStart && completedTs <= timelineBounds.spanEnd ? (
                                                         <div
-                                                            key={`bd-${bd.id}`}
-                                                            title={`Breakdown ${bd.ticketNo} (${bd.category}): ${bd.description}`}
-                                                            className="absolute inset-y-1 rounded-sm bg-destructive/85"
-                                                            style={{ left: `${left}px`, width: `${width}px` }}
+                                                            title={`Completed at ${formatZoneDateTime(step.completed_at, timeZone)}`}
+                                                            className="absolute inset-y-0 z-10 w-1 bg-emerald-600"
+                                                            style={{ left: `${xPxOf(completedTs)}px` }}
                                                         />
-                                                    );
-                                                })}
-
-                                                {completedTs && completedTs >= timelineBounds.spanStart && completedTs <= timelineBounds.spanEnd ? (
-                                                    <div
-                                                        title={`Completed at ${formatZoneDateTime(step.completed_at, timeZone)}`}
-                                                        className="absolute inset-y-0 w-1 bg-emerald-600"
-                                                        style={{ left: `${xPxOf(completedTs)}px` }}
-                                                    />
-                                                ) : null}
+                                                    ) : null}
+                                                </div>
+                                                {(Boolean(completedTs) || stepBreakdowns.length > 0) && <div aria-hidden="true" className="h-4" />}
+                                                {lanes.map((sessions) => (
+                                                    <div key={sessions[0].user_id} className="relative h-7">
+                                                        {sessions.map((log, idx) => {
+                                                            const s = parseUtc(log.started_at)?.getTime();
+                                                            const e = log.stopped_at ? parseUtc(log.stopped_at)?.getTime() : nowMs;
+                                                            if (!s || !e) return null;
+                                                            const a = Math.max(s, timelineBounds.spanStart);
+                                                            const b = Math.min(e, timelineBounds.spanEnd);
+                                                            if (b <= a) return null;
+                                                            const left = xPxOf(a);
+                                                            const width = Math.max(6, xPxOf(b) - left);
+                                                            return (
+                                                                <div
+                                                                    key={`op-${log.id}-${idx}`}
+                                                                    title={`${log.user_name || `Operator #${log.user_id}`}: ${formatZoneDateTime(log.started_at, timeZone)} -> ${log.stopped_at ? formatZoneDateTime(log.stopped_at, timeZone) : "Running"}`}
+                                                                    className="absolute inset-y-1 flex items-center justify-center overflow-hidden rounded-sm bg-primary text-primary-foreground"
+                                                                    style={{ left: `${left}px`, width: `${width}px` }}
+                                                                >
+                                                                    <span className="truncate px-1.5 text-[11px] font-semibold">
+                                                                        {log.user_name || `Operator #${log.user_id}`}
+                                                                    </span>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                ))}
                                             </div>
                                         );
                                     })}
@@ -443,7 +469,7 @@ export function ShiftTimelineTab({
                                     {nowMs >= timelineBounds.spanStart && nowMs <= timelineBounds.spanEnd ? (
                                         <div
                                             title="Current time"
-                                            className="pointer-events-none absolute inset-y-0 w-0.5 bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.8)]"
+                                            className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.8)]"
                                             style={{ left: `${xPxOf(nowMs)}px` }}
                                         />
                                     ) : null}
@@ -457,8 +483,8 @@ export function ShiftTimelineTab({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3 text-xs text-muted-foreground">
                     <div className="flex flex-wrap items-center gap-4">
                         <span className="inline-flex items-center gap-1.5">
-                            <i className="inline-block h-3 w-4 rounded-xs bg-primary/55" />
-                            Operator Timer (darker = multiple operators)
+                            <i className="inline-block h-3 w-4 rounded-xs bg-primary" />
+                            Operator Timer
                         </span>
                         <span className="inline-flex items-center gap-1.5">
                             <i className="inline-block h-3 w-4 rounded-xs bg-destructive/85" />

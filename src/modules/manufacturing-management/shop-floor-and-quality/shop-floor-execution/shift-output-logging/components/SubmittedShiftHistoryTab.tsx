@@ -183,38 +183,54 @@ export function SubmittedShiftHistoryTab({
 
             {/* Evidence Preview Dialog */}
             <Dialog open={Boolean(previewShift)} onOpenChange={(open) => !open && setPreviewShift(null)}>
-                <DialogContent className="w-[95vw] sm:max-w-2xl max-h-[88vh] flex flex-col p-0 overflow-hidden">
-                    <DialogHeader className="border-b border-border/70 bg-muted/20 px-5 py-4">
-                        <DialogTitle className="text-base font-bold">
+                <DialogContent className="w-[95vw] sm:max-w-5xl max-h-[92vh] flex flex-col p-0 overflow-hidden">
+                    <DialogHeader className="border-b border-border/70 bg-muted/20 px-6 py-4">
+                        <DialogTitle className="text-base font-bold sm:text-lg">
                             Shift Evidence — {dash(previewShift?.sessionKey.slice(0, 12))}
                         </DialogTitle>
-                        <DialogDescription className="text-xs">
+                        <DialogDescription className="text-xs sm:text-sm">
                             {dash(previewShift?.shiftName)} · {formatZoneDateOnly(previewShift?.productionDate, timeZone)}
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="flex-1 overflow-y-auto p-5">
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                            {(previewShift?.evidenceFiles || []).map((file, idx) => {
-                                const isVid = isEvidenceVideo(file.mimeType, file.fileName);
-                                return (
-                                    <div key={`${file.fileId}-${idx}`} className="overflow-hidden rounded-xl border border-border bg-muted/20">
-                                        {isVid ? (
-                                            <video src={file.url} controls playsInline preload="metadata" className="max-h-64 w-full bg-black" />
-                                        ) : (
-                                            // eslint-disable-next-line @next/next/no-img-element
-                                            <img
-                                                src={file.url}
-                                                alt={file.fileName || `Shift photo ${idx + 1}`}
-                                                className="h-52 w-full object-cover"
-                                            />
-                                        )}
-                                        <p className="truncate px-3 py-2 text-xs text-muted-foreground">
-                                            {dash(file.fileName || `Attachment ${idx + 1}`)}
-                                        </p>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                    <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+                        {(() => {
+                            const files = previewShift?.evidenceFiles || [];
+                            const isSingle = files.length === 1;
+                            return (
+                                <div className={isSingle ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 gap-4 md:grid-cols-2"}>
+                                    {files.map((file, idx) => {
+                                        const isVid = isEvidenceVideo(file.mimeType, file.fileName);
+                                        return (
+                                            <div key={`${file.fileId}-${idx}`} className="overflow-hidden rounded-xl border border-border bg-muted/20">
+                                                {isVid ? (
+                                                    <video
+                                                        src={file.url}
+                                                        controls
+                                                        playsInline
+                                                        preload="metadata"
+                                                        className={isSingle ? "max-h-[70vh] w-full bg-black" : "max-h-[420px] w-full bg-black"}
+                                                    />
+                                                ) : (
+                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                    <img
+                                                        src={file.url}
+                                                        alt={file.fileName || `Shift photo ${idx + 1}`}
+                                                        className={
+                                                            isSingle
+                                                                ? "max-h-[70vh] w-full bg-muted/30 object-contain"
+                                                                : "max-h-[420px] w-full bg-muted/30 object-contain"
+                                                        }
+                                                    />
+                                                )}
+                                                <p className="truncate border-t border-border/60 bg-card px-4 py-2.5 text-xs font-medium text-muted-foreground">
+                                                    {dash(file.fileName || `Attachment ${idx + 1}`)}
+                                                </p>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            );
+                        })()}
                     </div>
                 </DialogContent>
             </Dialog>

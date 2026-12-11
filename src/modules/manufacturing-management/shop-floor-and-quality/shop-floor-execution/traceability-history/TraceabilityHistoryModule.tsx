@@ -302,12 +302,10 @@ export default function TraceabilityHistoryModule({
         <TerminalMotionRoot>
             <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 pb-16">
                 <JobOrderContextBar
-                    activeSection="traceability"
                     title="Traceability & Activity History"
                     subtitle="Review which material batches went into this order and every recorded status change."
                     queueOptions={queue}
                     selectedJobOrderId={selectedJoId}
-                    selectedJobOrderNo={joNo}
                     onSelectJobOrder={selectJobOrder}
                     showOrderPicker
                     onRefresh={refresh}

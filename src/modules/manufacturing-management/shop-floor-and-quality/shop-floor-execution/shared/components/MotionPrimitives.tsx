@@ -1,9 +1,25 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 
 export function TerminalMotionRoot({ children }: { children: React.ReactNode }) {
+    useEffect(() => {
+        const inset = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]');
+        if (!inset) return;
+
+        const resetInsetScroll = () => {
+            if (inset.scrollTop !== 0) inset.scrollTop = 0;
+            if (inset.scrollLeft !== 0) inset.scrollLeft = 0;
+        };
+
+        resetInsetScroll();
+        inset.addEventListener("scroll", resetInsetScroll, { passive: true });
+        return () => {
+            inset.removeEventListener("scroll", resetInsetScroll);
+        };
+    }, []);
+
     return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
 }
 
