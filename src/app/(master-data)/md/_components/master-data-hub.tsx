@@ -14,6 +14,7 @@ import {
     Package,
     Scale,
     Search,
+    Settings,
     Truck,
     UserPlus,
     Users,
@@ -193,6 +194,18 @@ const MODULE_META_BY_KEY: Record<string, ModuleVisualMeta> = {
         hoverBorderClass: "hover:border-lime-500/40",
         watermarkClass: "text-lime-500/[0.06] dark:text-lime-400/[0.07]",
     },
+    "work-stations": {
+        icon: Settings,
+        description:
+            "Configure manufacturing work stations, production lines, machinery links, and hourly capacity.",
+        highlights: ["Work Centers", "Production Lines", "Capacity"],
+        topBarClass: "from-sky-500 via-cyan-500 to-teal-500",
+        glowClass: "from-sky-500/15 via-cyan-500/5 to-transparent",
+        iconBoxClass:
+            "bg-gradient-to-br from-sky-500/20 to-cyan-500/10 text-sky-600 dark:text-sky-400 ring-sky-500/25",
+        hoverBorderClass: "hover:border-sky-500/40",
+        watermarkClass: "text-sky-500/[0.06] dark:text-sky-400/[0.07]",
+    },
 };
 
 const DEFAULT_META: ModuleVisualMeta = {
@@ -238,6 +251,14 @@ function resolveModuleMeta(item: NavItem): ModuleVisualMeta {
     }
     if (titleKey.includes("lot")) return MODULE_META_BY_KEY["lot-registry"];
     if (titleKey.includes("raw material")) return MODULE_META_BY_KEY["raw-materials"];
+    if (
+        slugKey === "work-station" ||
+        urlLastSegment === "work-station" ||
+        titleKey.includes("work station") ||
+        titleKey.includes("workstation")
+    ) {
+        return MODULE_META_BY_KEY["work-stations"];
+    }
 
     return DEFAULT_META;
 }

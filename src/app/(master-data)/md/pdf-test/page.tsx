@@ -75,7 +75,7 @@ export default function PdfTestPage() {
 
             const doc = await PdfEngine.generateWithFrame(selectedTemplateName, companyData, (doc, startY, config) => {
                 const margins = config.margins || { top: 10, bottom: 10, left: 10, right: 10 };
-                
+
                 // Calculate dynamic bottom margin based on Body End indicator
                 const baseSize = config.paperSize === 'Custom' ? config.customSize : (PAPER_SIZES[config.paperSize] || PAPER_SIZES.A4);
                 const paperHeight = config.orientation === 'landscape' ? baseSize.width : baseSize.height;
@@ -120,11 +120,11 @@ export default function PdfTestPage() {
                     </h1>
                     <p className="text-slate-500 mt-2 font-medium">Testing cross-module reusability with shared templates.</p>
                 </div>
-                
+
                 <div className="flex items-center gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex flex-col gap-1">
                         <label className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Select Layout</label>
-                        <select 
+                        <select
                             className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-100 outline-none min-w-[200px]"
                             value={selectedTemplateName}
                             onChange={(e) => setSelectedTemplateName(e.target.value)}
@@ -135,8 +135,8 @@ export default function PdfTestPage() {
                             ))}
                         </select>
                     </div>
-                    
-                    <button 
+
+                    <button
                         onClick={handlePrint}
                         disabled={isGenerating || !companyData}
                         className={`mt-auto flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold transition-all transform active:scale-95 shadow-lg
@@ -180,9 +180,8 @@ export default function PdfTestPage() {
                                     <td className="p-4 text-sm text-slate-500">{emp.position}</td>
                                     <td className="p-4 text-sm text-slate-500">{emp.department}</td>
                                     <td className="p-4 text-sm text-center">
-                                        <span className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-tighter ${
-                                            emp.status === 'Active' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
-                                        }`}>
+                                        <span className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-tighter ${emp.status === 'Active' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
+                                            }`}>
                                             {emp.status}
                                         </span>
                                     </td>
@@ -207,7 +206,7 @@ export default function PdfTestPage() {
                                 <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">Print Preview</h3>
                                 <p className="text-xs text-slate-400 font-medium mt-1">Template: <span className="text-blue-600 font-bold">{selectedTemplateName}</span></p>
                             </div>
-                            <button 
+                            <button
                                 onClick={() => setIsPreviewOpen(false)}
                                 className="p-2 hover:bg-slate-100 rounded-2xl transition-all text-slate-400 hover:text-red-500"
                             >
@@ -216,8 +215,8 @@ export default function PdfTestPage() {
                         </div>
                         <div className="flex-1 bg-slate-100 p-8 flex items-center justify-center relative">
                             {pdfUrl ? (
-                                <iframe 
-                                    src={pdfUrl} 
+                                <iframe
+                                    src={pdfUrl}
                                     className="w-full h-full rounded-2xl border border-slate-200 shadow-xl bg-white"
                                     title="PDF Preview"
                                 />
