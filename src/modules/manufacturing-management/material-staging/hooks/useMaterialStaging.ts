@@ -145,17 +145,9 @@ export function useMaterialStaging() {
         shortageAlertJobs: filteredJobOrders.filter(jobOrder => jobOrder.has_shortage).length
     }), [filteredJobOrders]);
 
-    useEffect(() => {
-        // A pending deep link owns the initial selection.
-        if (pendingDeepLinkJo) return;
-        const visible = selectedJobOrderId !== null && filteredJobOrders.some(jobOrder => jobOrder.job_order_id === selectedJobOrderId);
-        const nextId = visible ? selectedJobOrderId : filteredJobOrders[0]?.job_order_id ?? null;
-        if (nextId !== selectedJobOrderId) setSelectedJobOrderId(nextId);
-    }, [filteredJobOrders, selectedJobOrderId, pendingDeepLinkJo]);
-
     const selectedJobOrder = useMemo(
-        () => filteredJobOrders.find(jobOrder => jobOrder.job_order_id === selectedJobOrderId) || filteredJobOrders[0] || null,
-        [filteredJobOrders, selectedJobOrderId]
+        () => jobOrders.find(jobOrder => jobOrder.job_order_id === selectedJobOrderId) ?? null,
+        [jobOrders, selectedJobOrderId]
     );
 
     const handleDismissBatchStageResult = useCallback(() => {
@@ -193,7 +185,6 @@ export function useMaterialStaging() {
             const isFullyStaged = result.data.all_materials_staged === true || refreshedJobOrder?.all_staged === true;
             if (isFullyStaged) {
                 setSelectedStatusFilter("all");
-                setSelectedJobOrderId(result.data.job_order_id);
             }
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Material staging failed.");
@@ -269,7 +260,6 @@ export function useMaterialStaging() {
             const isFullyStaged = result.data.all_materials_staged === true || refreshedJobOrder?.all_staged === true;
             if (isFullyStaged) {
                 setSelectedStatusFilter("all");
-                setSelectedJobOrderId(jobOrder.job_order_id);
             }
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Batch staging failed.");
@@ -288,10 +278,7 @@ export function useMaterialStaging() {
             setMarkingPicked(true);
             await markJobOrderPicked(jobOrder.job_order_id);
             toast.success(`Job Order ${jobOrder.job_order_no} marked as Picked.`);
-            const refreshed = await loadData(false);
-            if (refreshed && refreshed.some(jo => jo.job_order_id === jobOrder.job_order_id)) {
-                setSelectedJobOrderId(jobOrder.job_order_id);
-            }
+            await loadData(false);
         } catch (error) {
             const message = error instanceof Error ? error.message : "Failed to mark Job Order as Picked.";
             toast.error(message);

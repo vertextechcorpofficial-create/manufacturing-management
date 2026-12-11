@@ -1,23 +1,16 @@
 import { NextResponse } from "next/server";
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import {
-    buildStagingMovementIndexes,
     getAllocationsForMaterialGroup,
     groupMaterialsByJobOrder,
-    indexAllocationsByMaterial,
-    stagingMovementExactKey,
-    stagingMovementLotBatchKey
+    indexAllocationsByMaterial
 } from "./_assembly-indexes";
 import {
-    canonicalTypeName,
     branchProductBatchKey,
     branchProductKey,
     branchProductLotBatchKey,
-    mergeMaterialStagingOnHandMovements,
     normalizeBatchNo,
-    normalizeDirectusStagingMovement,
-    sumMovementQuantitiesByBranchProduct,
-    type MaterialStagingStockMovement
+    sumMovementQuantitiesByBranchProduct
 } from "./_stock";
 import { fetchMmInventoryMovements, MmInventoryMovementError } from "../services/mm-inventory-movements.service";
 import { loadMmLots, mmLotId } from "../services/mm-lots.service";
@@ -113,16 +106,6 @@ export async function GET(request: Request) {
         const branchFilter = searchParams.get("branchId");
         const statusFilter = searchParams.get("status");
         const search = searchParams.get("search")?.toLowerCase().trim();
-        const stagingMovementFilter = encodeURIComponent(JSON.stringify(
-            branchFilter && branchFilter !== "all" && Number.isInteger(Number(branchFilter))
-                ? {
-                    _and: [
-                        { branch_id: { _eq: Number(branchFilter) } },
-                        { remarks: { _contains: "[MM-MATERIAL-STAGING]" } }
-                    ]
-                }
-                : { remarks: { _contains: "[MM-MATERIAL-STAGING]" } }
-        ));
 
         // 1. Fetch data concurrently
         const [
@@ -133,7 +116,6 @@ export async function GET(request: Request) {
             workCentersRes,
             branchesRes,
             movementsRes,
-            stagingMovementsRes,
             receivingRes,
             yieldsRes
         ] = await Promise.all([
@@ -146,7 +128,6 @@ export async function GET(request: Request) {
             fetchMmInventoryMovements({
                 branch: branchFilter && branchFilter !== "all" ? Number(branchFilter) : null
             }),
-            fetch(`${DIRECTUS_URL}/items/inventory_movements?filter=${stagingMovementFilter}&limit=-1&fields=*`, { headers, cache: "no-store" }).catch(() => null),
             fetch(`${DIRECTUS_URL}/items/purchase_order_receiving?limit=-1&fields=purchase_order_product_id,product_id,batch_no,lot_no,qa_status,expiry_date,received_quantity`, { headers, cache: "no-store" }).catch(() => null),
             fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_yield_ledger?limit=-1&fields=*,job_order_id.product_id,job_order_id.job_order_no`, { headers, cache: "no-store" }).catch(() => null)
         ]);
@@ -190,10 +171,7 @@ export async function GET(request: Request) {
         const rawProducts = productsRes.ok ? (await productsRes.json()).data || [] : [];
         const rawWorkCenters = workCentersRes && workCentersRes.ok ? (await workCentersRes.json()).data || [] : [];
         const rawBranches = branchesRes && branchesRes.ok ? (await branchesRes.json()).data || [] : [];
-        const rawStagingMovements: MaterialStagingStockMovement[] = stagingMovementsRes && stagingMovementsRes.ok
-            ? ((await stagingMovementsRes.json()).data || []).map((movement: Record<string, unknown>) => normalizeDirectusStagingMovement(movement))
-            : [];
-        const rawMovements = mergeMaterialStagingOnHandMovements(movementsRes, rawStagingMovements);
+        const rawMovements = movementsRes;
         const rawReceiving = receivingRes && receivingRes.ok ? (await receivingRes.json()).data || [] : [];
         const rawYields = yieldsRes && yieldsRes.ok ? (await yieldsRes.json()).data || [] : [];
 
@@ -293,36 +271,6 @@ export async function GET(request: Request) {
             }
         });
 
-        // Recover the actual destination for staged transfers from the movement audit trail.
-        // Older rows may contain FLOOR-STAGING-WC01, so only explicit audit formats are
-        // trusted as an override of the resolved Job Order destination: either the
-        // work-center-scoped bin (FLOOR-STAGING-{id} with matching work_center_id) or the
-        // generic floor bin (FLOOR-STAGING) written when no work center is selected.
-        const stagedDestinationByMaterialBatch = new Map<string, string>();
-        rawMovements.forEach((m) => {
-            if (Number(m.quantity || 0) === 0) return;
-            const remarks = String(m.remarks || "");
-            const workCenterMatch = remarks.match(/work_center_id=(\d*)/i);
-            const targetBinMatch = remarks.match(/target_bin=([^;]+)/i);
-            const materialMatch = remarks.match(/jo_material_id=(\d+)/i);
-            const stagingMarker = remarks.includes("[MM-MATERIAL-STAGING]") || remarks.includes("[MM-MATERIAL-STAGING-RETURN]");
-            if (!stagingMarker || !workCenterMatch || !targetBinMatch || !materialMatch) return;
-
-            const workCenterId = Number(workCenterMatch[1]);
-            const targetBin = targetBinMatch[1].trim();
-            const isGenericBin = targetBin === "FLOOR-STAGING";
-            const isScopedBin = Number.isSafeInteger(workCenterId) && workCenterId > 0
-                && targetBin === `FLOOR-STAGING-${workCenterId}`;
-            if (!isGenericBin && !isScopedBin) return;
-
-            const batchNo = String(m.batch_no || "").trim();
-            if (!batchNo) return;
-            const key = `${Number(materialMatch[1])}:${normalizeBatchNo(batchNo)}`;
-            if (!stagedDestinationByMaterialBatch.has(key)) {
-                stagedDestinationByMaterialBatch.set(key, targetBin);
-            }
-        });
-
         const resolveUniqueLot = (branchId: number, productId: number, batchNo: string) => {
             const batchKey = branchProductBatchKey(branchId, productId, batchNo);
             const lotIds = [...(lotIdsByBranchProductBatch.get(batchKey) || [])];
@@ -382,15 +330,8 @@ export async function GET(request: Request) {
             if (materialId) materialById.set(materialId, material);
         });
 
-        const stagingMovementIndexes = buildStagingMovementIndexes(
-            rawMovements,
-            normalizeBatchNo,
-            canonicalTypeName
-        );
-
-        // Combine reservations and allocations
+        // Combine reservations and allocations strictly from reservation records
         const allAllocationsByJo = new Map<number, DirectusAllocation[]>();
-        const assignedStagingQuantityByBatch = new Map<string, number>();
         rawReservations.forEach((res: {
             jo_materials_reservation_id?: number;
             id?: number;
@@ -404,6 +345,7 @@ export async function GET(request: Request) {
             reserved_quantity?: number;
             staged_quantity?: number;
             staging_bin?: string;
+            exception_reason?: string | null;
             created_at?: string;
         }) => {
             const materialId = numericRelationId(res.jo_material_id, ["jo_material_id", "id"]);
@@ -415,35 +357,14 @@ export async function GET(request: Request) {
             const normalizedBatchNo = normalizeBatchNo(batchNo);
             const reservationLotId = numericRelationId(res.mm_lot_id, ["lot_id", "mm_lot_id", "id"]);
             const reservationInventoryLotId = numericRelationId(res.inventory_lot_id, ["inventory_lot_id", "id"]);
-            const movementIdentity = {
-                jobOrderId: joId,
-                branchId,
-                productId,
-                lotId: reservationLotId,
-                inventoryLotId: reservationInventoryLotId,
-                normalizedBatchNo
-            };
-            const stagingMovement = stagingMovementIndexes.byExactIdentity.get(stagingMovementExactKey(movementIdentity))
-                || stagingMovementIndexes.firstByLotBatch.get(stagingMovementLotBatchKey(movementIdentity));
             const lot = reservationLotId > 0
                 ? stockByBranchProductBatchLot.get(
                     branchProductLotBatchKey(branchId, productId, reservationLotId, normalizedBatchNo)
                 )
                 : resolveUniqueLot(branchId, productId, normalizedBatchNo);
-            const stagingKey = `${joId}:${branchId}:${productId}:${reservationLotId}:${reservationInventoryLotId}:${normalizedBatchNo}`;
-            const stagingQuantity = Number(stagingMovement?.quantity || 0);
-            const previouslyAssignedQuantity = assignedStagingQuantityByBatch.get(stagingKey) || 0;
             const reservedQuantity = Math.max(0, Number(res.reserved_quantity || 0));
-            const movementStagedQuantity = Math.min(
-                Math.max(0, stagingQuantity - previouslyAssignedQuantity),
-                reservedQuantity
-            );
-            const persistedStagedQuantity = Math.min(
-                Math.max(0, Number(res.staged_quantity || 0)),
-                reservedQuantity
-            );
-            const stagedQuantity = persistedStagedQuantity > 0 ? persistedStagedQuantity : movementStagedQuantity;
-            assignedStagingQuantityByBatch.set(stagingKey, previouslyAssignedQuantity + stagedQuantity);
+            const persistedStagedQuantity = Math.max(0, Number(res.staged_quantity || 0));
+            const stagedQuantity = Math.min(persistedStagedQuantity, reservedQuantity);
             const isHard = stagedQuantity + 0.000001 >= reservedQuantity && reservedQuantity > 0;
             if (joId) {
                 const list = allAllocationsByJo.get(joId) || [];
@@ -453,16 +374,16 @@ export async function GET(request: Request) {
                     branch_id: branchId,
                     jo_material_id: materialId,
                     product_id: productId,
-                    mm_lot_id: stagingMovement?.lotId || reservationLotId || lot?.lotId || 0,
-                    lot_id: stagingMovement?.lotId || reservationLotId || lot?.lotId || 0,
+                    mm_lot_id: reservationLotId || lot?.lotId || 0,
+                    lot_id: reservationLotId || lot?.lotId || 0,
                     batch_no: batchNo,
                     allocated_quantity: Number(res.reserved_quantity || 0),
                     reserved_quantity: Number(res.reserved_quantity || 0),
-                    inventory_lot_id: stagingMovement?.inventoryLotId || reservationInventoryLotId || 0,
-                    staged_quantity: Number(res.staged_quantity || 0) || stagedQuantity,
-                    staging_bin: stagedQuantity > 0 ? res.staging_bin || stagingMovement?.stagingBin || "MAIN-STORE" : res.staging_bin || "MAIN-STORE",
+                    inventory_lot_id: reservationInventoryLotId || 0,
+                    staged_quantity: persistedStagedQuantity,
+                    staging_bin: res.staging_bin?.trim() || undefined,
                     reservation_status: isHard ? "HARD" : "SOFT",
-                    override_negative: stagedQuantity > 0 && Boolean(stagingMovement?.negativeOverride),
+                    override_negative: stagedQuantity > 0 && Boolean(res.exception_reason),
                     created_at: res.created_at
                 });
                 allAllocationsByJo.set(joId, list);
@@ -591,7 +512,6 @@ export async function GET(request: Request) {
                     const resStatus = effectiveStagedQty >= allocQty && allocQty > 0 ? "HARD" : "SOFT";
                     const isStaged = effectiveStagedQty > 0;
                     const allocationStagingBin = al.staging_bin?.trim();
-                    const movementStagingBin = stagedDestinationByMaterialBatch.get(`${allocationMaterialId}:${normalizeBatchNo(lotNo)}`);
 
                     return {
                         allocation_id: al.allocation_id || al.id,
@@ -607,7 +527,7 @@ export async function GET(request: Request) {
                         qa_status: lotMeta?.qa_status || "Passed",
                         reservation_status: resStatus as "SOFT" | "HARD",
                         staging_bin: isStaged
-                            ? movementStagingBin || suggestedStagingBin || allocationStagingBin || "MAIN-STORE"
+                            ? allocationStagingBin || suggestedStagingBin || "MAIN-STORE"
                             : allocationStagingBin || "MAIN-STORE",
                         source_bin: "MAIN-STORE",
                         on_hand_lot_quantity: Math.max(0, onHandLotQty),

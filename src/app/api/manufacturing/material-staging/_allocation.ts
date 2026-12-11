@@ -14,14 +14,10 @@ import {
 } from "../services/mm-lots.service";
 import {
     branchProductKey,
-    mergeMaterialStagingMovements,
-    mergeMaterialStagingOnHandMovements,
     normalizeBatchNo,
-    normalizeDirectusStagingMovement,
     isValidQaStatus,
     isExpired,
-    sumMovementQuantitiesByBranchProduct,
-    type MaterialStagingStockMovement
+    sumMovementQuantitiesByBranchProduct
 } from "./_stock";
 import type {
     AllocationCandidate,
@@ -46,7 +42,6 @@ import {
     getRemainingAllocationQuantity
 } from "@/modules/manufacturing-management/material-staging/utils/allocation-quantity";
 import {
-    addStagedMovementQuantity,
     allocationStockIdentityKey,
     buildAllocationReservationIndexes,
     indexInventoryLotsByProduct
@@ -54,7 +49,6 @@ import {
 
 const QUANTITY_EPSILON = ALLOCATION_QUANTITY_EPSILON;
 const PREVIEW_TOKEN_VERSION = 2;
-const SOURCE_BIN = "MAIN-STORE";
 
 
 
@@ -129,7 +123,6 @@ interface PreviewTokenPayload {
 }
 
 interface MutationState {
-    createdMovementIds: number[];
     createdReservationIds: number[];
     patchedReservations: Array<{ id: number; snapshot: DirectusRecord }>;
 }
@@ -163,7 +156,7 @@ function text(value: unknown): string {
 }
 
 function recordId(row: DirectusRecord): number {
-    return numericId(row.jo_materials_reservation_id ?? row.inventory_lot_id ?? row.movement_id ?? row.id);
+    return numericId(row.jo_materials_reservation_id ?? row.inventory_lot_id ?? row.id);
 }
 
 function directusMessage(payload: unknown, fallback: string): string {
@@ -221,36 +214,28 @@ function canonicalTypeName(value: unknown): string {
         .replace(/^_+|_+$/g, "");
 }
 
-function movementQuantity(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): number {
-    return quantity((movement as NormalizedMmInventoryMovement).quantity ?? (movement as MaterialStagingStockMovement).quantity);
+function movementQuantity(movement: NormalizedMmInventoryMovement): number {
+    return quantity(movement.quantity);
 }
 
-function movementProductId(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): number {
-    return numericId((movement as NormalizedMmInventoryMovement).product_id ?? (movement as MaterialStagingStockMovement).product_id);
+function movementProductId(movement: NormalizedMmInventoryMovement): number {
+    return numericId(movement.product_id);
 }
 
-function movementLotId(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): number {
-    return numericId((movement as NormalizedMmInventoryMovement).mm_lot_id ?? (movement as MaterialStagingStockMovement).mm_lot_id);
+function movementLotId(movement: NormalizedMmInventoryMovement): number {
+    return numericId(movement.mm_lot_id);
 }
 
-function movementInventoryLotId(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): number {
-    return numericId((movement as NormalizedMmInventoryMovement).inventory_lot_id ?? (movement as MaterialStagingStockMovement).inventory_lot_id);
+function movementInventoryLotId(movement: NormalizedMmInventoryMovement): number {
+    return numericId(movement.inventory_lot_id);
 }
 
-function movementBranchId(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): number {
-    return numericId((movement as NormalizedMmInventoryMovement).branch_id ?? (movement as MaterialStagingStockMovement).branch_id);
+function movementBranchId(movement: NormalizedMmInventoryMovement): number {
+    return numericId(movement.branch_id);
 }
 
-function movementSourceId(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): number {
-    return numericId((movement as NormalizedMmInventoryMovement).source_document_id ?? (movement as MaterialStagingStockMovement).source_document_id);
-}
-
-function movementBatch(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): string {
-    return text((movement as NormalizedMmInventoryMovement).batch_no ?? (movement as MaterialStagingStockMovement).batch_no);
-}
-
-function movementRemarks(movement: NormalizedMmInventoryMovement | MaterialStagingStockMovement): string {
-    return text((movement as NormalizedMmInventoryMovement).remarks ?? (movement as MaterialStagingStockMovement).remarks);
+function movementBatch(movement: NormalizedMmInventoryMovement): string {
+    return text(movement.batch_no);
 }
 
 function reservationId(row: DirectusRecord): number {
@@ -460,32 +445,10 @@ async function loadAllocationContext(payload: AllocationPreviewPayload): Promise
         loadMmInventoryLots({ branchId, onlyActive: true }),
         fetchMmInventoryMovements({ branch: branchId })
     ]);
-    // Spring is the canonical on-hand ledger used by Lot Management. Directus
-    // is only queried for staging audit movements so staged quantities can be
-    // reconstructed without adding legacy consumption rows a second time.
-    const directusMovementFilter = encodeURIComponent(JSON.stringify({
-        _and: [
-            { branch_id: { _eq: branchId } },
-            {
-                _or: [
-                    { remarks: { _contains: "[MM-MATERIAL-STAGING]" } },
-                    { remarks: { _contains: "[MM-MATERIAL-STAGING-RETURN]" } }
-                ]
-            }
-        ]
-    }));
-    const directusMovementRows = await directusRows(
-        `/items/inventory_movements?filter=${directusMovementFilter}&fields=*&limit=-1`,
-        "Load inventory movements"
-    );
-    const directusMovements = directusMovementRows.map(normalizeDirectusStagingMovement);
-    type AllocationMovement = NormalizedMmInventoryMovement | MaterialStagingStockMovement;
-    const movements = mergeMaterialStagingMovements<AllocationMovement>(springMovements, directusMovements);
-    const mainStoreMovements = mergeMaterialStagingOnHandMovements(springMovements, directusMovements);
 
-    const stockByBranchProduct = sumMovementQuantitiesByBranchProduct(mainStoreMovements);
+    const stockByBranchProduct = sumMovementQuantitiesByBranchProduct(springMovements);
     const stockByInventoryLotBatch = new Map<string, number>();
-    mainStoreMovements.forEach(movement => {
+    springMovements.forEach(movement => {
         const movementBranch = movementBranchId(movement);
         const productId = movementProductId(movement);
         const lotId = movementLotId(movement);
@@ -495,29 +458,6 @@ async function loadAllocationContext(payload: AllocationPreviewPayload): Promise
         if (inventoryLotId > 0) {
             const inventoryKey = `${productId}:${lotId}:${inventoryLotId}:${normalizeBatchNo(batchNo)}`;
             stockByInventoryLotBatch.set(inventoryKey, (stockByInventoryLotBatch.get(inventoryKey) || 0) + movementQuantity(movement));
-        }
-    });
-
-    const stagedMovementQuantityByMaterialId = new Map<number, number>();
-    movements.forEach(movement => {
-        const movementBranch = movementBranchId(movement);
-        const productId = movementProductId(movement);
-        const lotId = movementLotId(movement);
-        const batchNo = movementBatch(movement);
-        if (movementBranch !== branchId || !productId || !lotId || !batchNo) return;
-        const remarks = movementRemarks(movement);
-        const isStagingMovement = remarks.includes("[MM-MATERIAL-STAGING]");
-        const isReturnMovement = remarks.includes("[MM-MATERIAL-STAGING-RETURN]");
-        if (movementSourceId(movement) === jobOrderId && (isStagingMovement || isReturnMovement)) {
-            const materialMatch = remarks.match(/jo_material_id=(\d+)/i);
-            if (materialMatch) {
-                addStagedMovementQuantity(
-                    stagedMovementQuantityByMaterialId,
-                    Number(materialMatch[1]),
-                    movementQuantity(movement),
-                    isReturnMovement
-                );
-            }
         }
     });
 
@@ -557,11 +497,10 @@ async function loadAllocationContext(payload: AllocationPreviewPayload): Promise
         } satisfies MaterialContext;
     }).filter(material => material.id > 0 && material.productId > 0);
 
-    const materials = productMaterials.map(material => {
-        const currentStagedFromReservations = reservationIndexes.stagedByMaterialId.get(material.id) || 0;
-        const currentStagedFromMovements = stagedMovementQuantityByMaterialId.get(material.id) || 0;
-        return { ...material, stagedQuantity: roundQuantity(Math.max(currentStagedFromReservations, currentStagedFromMovements)) };
-    });
+    const materials = productMaterials.map(material => ({
+        ...material,
+        stagedQuantity: roundQuantity(reservationIndexes.stagedByMaterialId.get(material.id) || 0)
+    }));
 
     const candidatesByMaterial = new Map<number, AllocationCandidate[]>();
     for (const material of materials) {
@@ -812,31 +751,6 @@ export async function prepareAllocationPreview(payload: AllocationPreviewPayload
     };
 }
 
-async function resolveTransactionTypeId(typeName: string): Promise<number> {
-    const rows = await directusRows(
-        `/items/inventory_transaction_types?fields=transaction_type_id,type_name,direction,origin_table&limit=-1`,
-        "Load inventory transaction types"
-    );
-    const wanted = canonicalTypeName(typeName);
-    const found = rows.find(row => canonicalTypeName(row.type_name ?? row.name ?? row.code) === wanted);
-    const foundId = numericId(found?.transaction_type_id ?? found?.id);
-    if (foundId) return foundId;
-
-    const created = await directusRequest<DirectusRecord>(
-        "/items/inventory_transaction_types",
-        {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ type_name: typeName, direction: "OUT", origin_table: "inventory_movements" })
-        },
-        `Create ${typeName} transaction type`,
-        true
-    );
-    const createdId = numericId(created.transaction_type_id ?? created.id);
-    if (!createdId) throw new MaterialStagingAllocationError(`The ${typeName} transaction type could not be resolved.`, 503, "TRANSACTION_TYPE_UNAVAILABLE");
-    return createdId;
-}
-
 function reservationSnapshot(row: DirectusRecord): DirectusRecord {
     const fields = [
         "reserved_quantity",
@@ -873,13 +787,6 @@ function reservationSnapshot(row: DirectusRecord): DirectusRecord {
 
 async function rollbackMutations(state: MutationState): Promise<string[]> {
     const failures: string[] = [];
-    for (const movementId of [...state.createdMovementIds].reverse()) {
-        try {
-            await directusRequest(`/items/inventory_movements/${movementId}`, { method: "DELETE", headers }, `Rollback staging movement ${movementId}`);
-        } catch (error) {
-            failures.push(error instanceof Error ? error.message : `Rollback staging movement ${movementId} failed.`);
-        }
-    }
     for (const reservationId of [...state.createdReservationIds].reverse()) {
         try {
             await directusRequest(`/items/manufacturing_job_order_materials_reservations/${reservationId}`, { method: "DELETE", headers }, `Rollback staging reservation ${reservationId}`);
@@ -901,69 +808,72 @@ async function rollbackMutations(state: MutationState): Promise<string[]> {
     return failures;
 }
 
-async function existingOperation(operationId: string, expectedFingerprint: string): Promise<StagingCommitResponse | null> {
-    const rows = await directusRows(
-        `/items/inventory_movements?filter[staging_operation_id][_eq]=${encodeURIComponent(operationId)}&fields=movement_id,source_document_id,source_document_no,product_id,mm_lot_id,inventory_lot_id,batch_no,quantity,remarks,staging_allocation_line_id&limit=-1`,
-        "Check staging operation idempotency"
-    );
-    if (rows.length === 0) return null;
-    const first = rows[0];
-    const persistedFingerprint = text(first.remarks).match(/preview_fingerprint=([^;|]+)/i)?.[1]?.trim();
-    if (!persistedFingerprint) {
-        throw new MaterialStagingAllocationError(
-            "The staging operation has movement data without a verifiable preview fingerprint. Reconciliation is required before retrying.",
-            503,
-            "STAGING_RECONCILIATION_REQUIRED"
-        );
-    }
-    if (persistedFingerprint !== expectedFingerprint) {
-        throw new MaterialStagingAllocationError("This operation ID is already committed with a different allocation payload.", 409, "OPERATION_ID_CONFLICT");
-    }
+async function existingOperation(
+    operationId: string,
+    expectedJobOrderId: number,
+    expectedJobOrderNo: string,
+    expectedTargetBin: string,
+    expectedLines: AllocationLine[]
+): Promise<StagingCommitResponse | null> {
     const reservationRows = await directusRows(
-        `/items/manufacturing_job_order_materials_reservations?filter[staging_operation_id][_eq]=${encodeURIComponent(operationId)}&fields=jo_materials_reservation_id,staging_allocation_line_id&limit=-1`,
+        `/items/manufacturing_job_order_materials_reservations?filter[staging_operation_id][_eq]=${encodeURIComponent(operationId)}&fields=jo_materials_reservation_id,jo_material_id,product_id,mm_lot_id,inventory_lot_id,batch_no,staged_quantity,staging_bin,staging_allocation_line_id,jo_material_id.job_order_id&limit=-1`,
         "Check staging reservation idempotency"
     );
-    const reservationByLine = new Map(
-        reservationRows
-            .map(row => [
-                text(row.staging_allocation_line_id),
-                numericId(row.jo_materials_reservation_id ?? row.id)
-            ] as const)
-            .filter(([lineId, reservationId]) => Boolean(lineId) && reservationId > 0)
-    );
-    const lines = rows.map(row => ({
-        allocation_line_id: text(row.staging_allocation_line_id) || `movement-${numericId(row.movement_id ?? row.id)}`,
-        jo_material_id: Number(text(row.remarks).match(/jo_material_id=(\d+)/i)?.[1] || 0),
-        product_id: numericId(row.product_id, ["product_id", "id"]),
-        mm_lot_id: numericId(row.mm_lot_id, ["lot_id", "id"]),
-        inventory_lot_id: numericId(row.inventory_lot_id, ["inventory_lot_id", "id"]),
+    if (reservationRows.length === 0) return null;
+
+    const lines: AllocationLine[] = reservationRows.map(row => ({
+        allocation_line_id: text(row.staging_allocation_line_id) || `reservation-${reservationId(row)}`,
+        jo_material_id: relationId(row.jo_material_id, ["jo_material_id", "id"]),
+        product_id: relationId(row.product_id, ["product_id", "id"]),
+        mm_lot_id: relationId(row.mm_lot_id, ["lot_id", "id"]),
+        inventory_lot_id: relationId(row.inventory_lot_id, ["inventory_lot_id", "id"]),
         lot_name: "",
         batch_no: text(row.batch_no),
-        quantity: Math.abs(quantity(row.quantity))
+        quantity: roundQuantity(quantity(row.staged_quantity))
     }));
-    const movementLineIds = lines.map(line => line.allocation_line_id);
-    const missingReservationLines = movementLineIds.filter(lineId => !reservationByLine.has(lineId));
-    const duplicateMovementLines = movementLineIds.filter((lineId, index) => movementLineIds.indexOf(lineId) !== index);
-    if (missingReservationLines.length > 0 || duplicateMovementLines.length > 0) {
+    const committedJobOrderIds = [...new Set(
+        reservationRows
+            .map(row => {
+                const mat = row.jo_material_id;
+                return mat && typeof mat === "object"
+                    ? numericId((mat as DirectusRecord).job_order_id, ["job_order_id", "id"])
+                    : 0;
+            })
+            .filter(id => id > 0)
+    )];
+    if (committedJobOrderIds.some(id => id !== expectedJobOrderId)) {
         throw new MaterialStagingAllocationError(
-            "The staging operation does not have a complete one-to-one reservation and movement record. Reconciliation is required before retrying.",
-            503,
-            "STAGING_RECONCILIATION_REQUIRED",
-            { operation_id: operationId, missing_reservation_lines: missingReservationLines, duplicate_movement_lines: duplicateMovementLines }
+            "This operation ID is already committed for a different Job Order.",
+            409,
+            "OPERATION_ID_CONFLICT"
         );
     }
+    const lineSignature = (line: Pick<AllocationLine, "allocation_line_id" | "jo_material_id" | "product_id" | "mm_lot_id" | "inventory_lot_id" | "batch_no">) =>
+        `${line.allocation_line_id}|${line.jo_material_id}|${line.product_id}|${line.mm_lot_id}|${line.inventory_lot_id}|${normalizeBatchNo(line.batch_no)}`;
+    const committedSignatures = lines.map(lineSignature).sort();
+    const expectedSignatures = expectedLines.map(lineSignature).sort();
+    const samePayload = committedSignatures.length === expectedSignatures.length
+        && committedSignatures.every((signature, index) => signature === expectedSignatures[index]);
+    if (!samePayload) {
+        throw new MaterialStagingAllocationError(
+            "This operation ID is already committed with a different allocation payload.",
+            409,
+            "OPERATION_ID_CONFLICT"
+        );
+    }
+    const targetBin = text(reservationRows[0]?.staging_bin) || expectedTargetBin;
     return {
         success: true,
         idempotent: true,
         message: "This material staging operation was already committed.",
         data: {
-            job_order_id: numericId(first.source_document_id),
-            job_order_no: text(first.source_document_no),
-            target_bin: text(first.remarks).match(/target_bin=([^;|]+)/i)?.[1]?.trim() || "",
+            job_order_id: expectedJobOrderId,
+            job_order_no: expectedJobOrderNo,
+            target_bin: targetBin,
             operation_id: operationId,
             lines,
-            movement_ids: rows.map(row => numericId(row.movement_id ?? row.id)).filter(id => id > 0),
-            reservation_ids: lines.map(line => reservationByLine.get(line.allocation_line_id)!).filter(id => id > 0),
+            movement_ids: [],
+            reservation_ids: reservationRows.map(reservationId).filter(id => id > 0),
             material_results: []
         }
     };
@@ -982,7 +892,13 @@ export async function commitAllocation(
     if (token.job_order_id !== payload.job_order_id || token.work_center_id !== (payload.work_center_id ?? null) || token.mode !== payload.mode) {
         throw new MaterialStagingAllocationError("The allocation preview does not match this commit request.", 409, "PREVIEW_TOKEN_MISMATCH");
     }
-    const existing = await existingOperation(operationId, token.fingerprint);
+    const existing = await existingOperation(
+        operationId,
+        token.job_order_id,
+        text(payload.job_order_no),
+        resolveStagingTargetBin(token.work_center_id),
+        token.lines
+    );
     if (existing) return existing;
 
     const previewPromiseFingerprint = `${token.fingerprint}:${JSON.stringify(normalizedLines(payload))}`;
@@ -994,7 +910,6 @@ export async function commitAllocation(
     operationClaims.set(operationId, previewPromiseFingerprint);
 
     const state: MutationState = {
-        createdMovementIds: [],
         createdReservationIds: [],
         patchedReservations: []
     };
@@ -1008,15 +923,13 @@ export async function commitAllocation(
         }
         // Backstop for no-op commits (e.g. Re-stage on a Floor Ready material
         // with no quantity, lot, or destination changes): posting zero
-        // movements is never a valid staging transaction.
+        // staged quantities is never a valid staging transaction.
         const proposedTotal = prepared.preview.proposed_allocations.reduce((total, line) => total + quantity(line.quantity), 0);
         if (proposedTotal <= QUANTITY_EPSILON) {
             throw new MaterialStagingAllocationError("No quantity or lot changes vs the staged baseline — nothing to commit.", 409, "NO_ALLOCATION_DELTA");
         }
 
-        const transactionTypeId = await resolveTransactionTypeId("MATERIAL_STAGING_ISSUE");
         const reservationIds: number[] = [];
-        const movementIds: number[] = [];
         for (const line of prepared.preview.proposed_allocations) {
             const material = prepared.context.materials.find(item => item.id === line.jo_material_id);
             if (!material) throw new MaterialStagingAllocationError("The allocation material could not be revalidated.", 409, "MATERIAL_REVALIDATION_FAILED");
@@ -1049,6 +962,7 @@ export async function commitAllocation(
                 uom_id: material.productUnitId,
                 source_event_key: `staging:${operationId}:${line.allocation_line_id}`,
                 created_by: actorUserId,
+                ...(line.override_negative ? { exception_reason: text(payload.override_remarks) || null } : {}),
                 ...(existingReservation ? {} : { created_at: formatPhtDateTime() })
             };
             let reservationId: number;
@@ -1073,38 +987,6 @@ export async function commitAllocation(
                 state.createdReservationIds.push(reservationId);
             }
             reservationIds.push(reservationId);
-
-            const overrideRemark = line.override_negative ? `[NEGATIVE OVERRIDE] ${text(payload.override_remarks)}; ` : "";
-            const remarks = `[MM-MATERIAL-STAGING] operation_id=${operationId};preview_fingerprint=${prepared.fingerprint};staging_allocation_line_id=${line.allocation_line_id};target_bin=${prepared.context.targetBin};work_center_id=${prepared.context.workCenterId ?? ""};jo_material_id=${material.id}; source_bin=${SOURCE_BIN}; JO #${prepared.context.jobOrderNo}. ${overrideRemark}${text(payload.remarks) || "Canonical material staging issue"}`;
-            const movement = await directusRequest<DirectusRecord>(
-                "/items/inventory_movements",
-                {
-                    method: "POST",
-                    headers,
-                    body: JSON.stringify({
-                        product_id: material.productId,
-                        mm_lot_id: candidate.mm_lot_id,
-                        inventory_lot_id: candidate.inventory_lot_id,
-                        branch_id: prepared.context.branchId,
-                        transaction_type_id: transactionTypeId,
-                        source_document_id: prepared.context.jobOrderId,
-                        source_document_no: prepared.context.jobOrderNo,
-                        batch_no: candidate.batch_no,
-                        quantity: -line.quantity,
-                        created_by: actorUserId,
-                        staging_operation_id: operationId,
-                        staging_allocation_line_id: line.allocation_line_id,
-                        source_event_key: `staging:${operationId}:${line.allocation_line_id}`,
-                        remarks
-                    })
-                },
-                "Create material staging movement",
-                true
-            );
-            const movementId = numericId(movement.movement_id ?? movement.id);
-            if (!movementId) throw new MaterialStagingAllocationError("The material staging movement did not return an ID.", 503, "MOVEMENT_WRITE_FAILED");
-            state.createdMovementIds.push(movementId);
-            movementIds.push(movementId);
         }
 
         // Staging completion is derived from material reservations. Keep the
@@ -1134,7 +1016,7 @@ export async function commitAllocation(
                 available_quantity: line.available_quantity,
                 shortage_quantity: 0,
                 status: "STAGED",
-                message: "Material staging issue posted."
+                message: "Material reservation staged."
             }))
         }));
         return {
@@ -1147,7 +1029,7 @@ export async function commitAllocation(
                 target_bin: prepared.context.targetBin,
                 operation_id: operationId,
                 lines: prepared.preview.proposed_allocations,
-                movement_ids: movementIds,
+                movement_ids: [],
                 reservation_ids: reservationIds,
                 all_materials_staged: allMaterialsStaged,
                 material_results: materialResults

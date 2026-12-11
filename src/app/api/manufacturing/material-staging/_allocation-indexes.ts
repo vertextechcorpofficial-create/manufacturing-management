@@ -59,18 +59,6 @@ export function buildAllocationReservationIndexes(
     return { stagedByMaterialId, reservedElsewhereByStockIdentity };
 }
 
-export function addStagedMovementQuantity(
-    stagedByMaterialId: Map<number, number>,
-    materialId: number,
-    quantity: number,
-    isReturnMovement: boolean
-): void {
-    const stagedQuantity = isReturnMovement
-        ? -Math.abs(quantity)
-        : quantity < 0 ? Math.abs(quantity) : quantity;
-    stagedByMaterialId.set(materialId, (stagedByMaterialId.get(materialId) || 0) + stagedQuantity);
-}
-
 export function indexInventoryLotsByProduct<T>(
     inventoryLots: readonly T[],
     getProductId: (inventoryLot: T) => number

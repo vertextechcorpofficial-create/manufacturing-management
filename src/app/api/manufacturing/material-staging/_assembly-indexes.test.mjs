@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import {
-    buildStagingMovementIndexes,
     getAllocationsForMaterialGroup,
     groupMaterialsByJobOrder,
-    indexAllocationsByMaterial,
-    stagingMovementExactKey,
-    stagingMovementLotBatchKey
+    indexAllocationsByMaterial
 } from "./_assembly-indexes.ts";
-import { canonicalTypeName, normalizeBatchNo } from "./_stock.ts";
 
 const materials = [
     { id: 101, job_order_id: 1 },
@@ -33,81 +29,6 @@ const allocationIndexes = indexAllocationsByMaterial(
 assert.deepEqual(
     getAllocationsForMaterialGroup(allocationIndexes, 1, [101, 102, 101], 8),
     [allocationA, allocationFallback, allocationB]
-);
-
-const stagingIdentity = {
-    jobOrderId: 12,
-    branchId: 2,
-    productId: 7,
-    lotId: 3,
-    inventoryLotId: 10,
-    normalizedBatchNo: normalizeBatchNo("Batch A")
-};
-const movements = [
-    {
-        source_document_id: 12,
-        branch_id: 2,
-        product_id: 7,
-        mm_lot_id: 3,
-        inventory_lot_id: 10,
-        batch_no: "Batch A",
-        transaction_type_id: 4,
-        quantity: -5,
-        remarks: "[MM-MATERIAL-STAGING];target_bin=FLOOR-STAGING-2;work_center_id=2"
-    },
-    {
-        source_document_id: 12,
-        branch_id: 2,
-        product_id: 7,
-        mm_lot_id: 3,
-        inventory_lot_id: 10,
-        batch_no: " batch a ",
-        transaction_type: "MATERIAL_STAGING_ISSUE",
-        quantity: -2,
-        remarks: "[MM-MATERIAL-STAGING];target_bin=FLOOR-STAGING-2;[NEGATIVE OVERRIDE]"
-    },
-    {
-        source_document_id: 12,
-        branch_id: 2,
-        product_id: 7,
-        mm_lot_id: 3,
-        inventory_lot_id: 10,
-        batch_no: "BATCH A",
-        transaction_type_id: 4,
-        quantity: 1,
-        remarks: "[MM-MATERIAL-STAGING-RETURN]"
-    },
-    {
-        source_document_id: 12,
-        branch_id: 2,
-        product_id: 7,
-        mm_lot_id: 3,
-        inventory_lot_id: 11,
-        batch_no: "batch a",
-        transaction_type_id: 4,
-        quantity: -4,
-        remarks: "[MM-MATERIAL-STAGING];target_bin=FLOOR-STAGING-11"
-    }
-];
-const stagingIndexes = buildStagingMovementIndexes(movements, normalizeBatchNo, canonicalTypeName);
-assert.deepEqual(stagingIndexes.byExactIdentity.get(stagingMovementExactKey(stagingIdentity)), {
-    quantity: 6,
-    lotId: 3,
-    inventoryLotId: 10,
-    stagingBin: "FLOOR-STAGING-2",
-    negativeOverride: true
-});
-assert.equal(
-    stagingIndexes.byExactIdentity.get(stagingMovementExactKey({ ...stagingIdentity, inventoryLotId: 11 }))?.quantity,
-    4
-);
-assert.equal(
-    stagingIndexes.firstByLotBatch.get(stagingMovementLotBatchKey(stagingIdentity))?.inventoryLotId,
-    10
-);
-assert.equal(
-    stagingIndexes.firstByLotBatch.get(stagingMovementLotBatchKey(stagingIdentity))?.quantity,
-    6
 );
 
 console.log("material-staging assembly index assertions passed");

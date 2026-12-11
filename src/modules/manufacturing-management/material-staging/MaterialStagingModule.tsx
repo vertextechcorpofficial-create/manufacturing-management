@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -74,7 +75,7 @@ export default function MaterialStagingModule() {
     const showInitialLoadError = Boolean(loadError) && !hasSuccessfulLoad;
     const isRefreshing = loading && hasSuccessfulLoad;
 
-    // Left queue pagination: 5 active job orders per page.
+    const detailsTrigger = React.useRef<HTMLButtonElement>(null);
     const QUEUE_PAGE_SIZE = 5;
     const [queuePage, setQueuePage] = React.useState(0);
     // Filters change the result set, so always restart from the first page.
@@ -96,7 +97,7 @@ export default function MaterialStagingModule() {
     };
 
     return (
-        <div className="flex flex-col space-y-6 max-w-[1600px] mx-auto p-1 sm:p-2">
+        <div className="flex flex-col space-y-6 w-full min-w-0 p-1 sm:p-2">
             <div className="flex flex-col space-y-6">
             {/* Header Toolbar */}
             <div className="relative overflow-hidden bg-gradient-to-br from-card via-card to-muted/30 p-6 rounded-2xl border shadow-sm transition-all duration-300">
@@ -335,13 +336,7 @@ export default function MaterialStagingModule() {
                 </div>
             </div>
 
-            {/* Main Interactive Dual-Panel Area: the right pick list expands
-                fully with no in-card scrolling, and the left queue panel
-                stretches to match that height while its JO list scrolls
-                internally. */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                {/* Left Panel: Job Orders Queue */}
-                <div className="lg:col-span-5 flex flex-col space-y-3 lg:min-h-0 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-4">
+                <div className="flex w-full flex-col space-y-3 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-4">
                     <div className="flex items-center justify-between px-1">
                         <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                             Active Job Orders ({filteredJobOrders.length})
@@ -366,9 +361,8 @@ export default function MaterialStagingModule() {
                             </p>
                         </div>
                     ) : (
-                        <div className="space-y-3 overflow-y-visible pr-1 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+                        <div className="space-y-3">
                             {visibleJobOrders.map((jo) => {
-                                const isSelected = selectedJobOrder?.job_order_id === jo.job_order_id;
                                 const cancelled = isCancelledJobOrderStatus(jo.status);
                                 const stagingState = stagingStateInfo(jo.reservation_status);
                                 const journey = resolveJobOrderJourney({
@@ -382,13 +376,12 @@ export default function MaterialStagingModule() {
                                     <button
                                         type="button"
                                         key={jo.job_order_id}
-                                        onClick={() => setSelectedJobOrderId(jo.job_order_id)}
-                                        aria-pressed={isSelected}
-                                        className={`w-full p-4 rounded-xl border cursor-pointer transition-all duration-200 text-left space-y-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${
-                                            isSelected
-                                                ? "bg-primary/[0.04] border-primary ring-1 ring-primary/20 shadow-sm"
-                                                : "bg-card border-border hover:border-border/80 hover:bg-muted/30"
-                                        } ${cancelled ? "opacity-75" : ""}`}
+                                        onClick={(event) => {
+                                            detailsTrigger.current = event.currentTarget;
+                                            setSelectedJobOrderId(jo.job_order_id);
+                                        }}
+                                        aria-haspopup="dialog"
+                                        className={`w-full p-4 rounded-xl border cursor-pointer transition-all duration-200 text-left space-y-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 bg-card border-border hover:border-primary/50 hover:bg-muted/30 ${cancelled ? "opacity-75" : ""}`}
                                     >
                                         <div className="flex items-start justify-between gap-2">
                                             <div className="space-y-0.5 min-w-0">
@@ -506,49 +499,37 @@ export default function MaterialStagingModule() {
                     )}
                 </div>
 
-                {/* Right Panel: Detailed Staging Pick List & Workspace (fully
-                    expanded — no in-card scrolling; sets the row height). */}
-                <div className="lg:col-span-7 lg:h-full lg:min-h-0">
-                    {loading && !hasSuccessfulLoad ? (
-                        <div
-                            role="status"
-                            aria-label="Loading Job Order staging details"
-                            className="flex min-h-[380px] flex-col space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6 lg:h-full lg:min-h-0"
-                        >
-                            <span className="sr-only">Loading Job Order details…</span>
-                            <div aria-hidden="true" className="space-y-4 border-b border-border pb-5">
-                                <div className="flex items-center gap-2">
-                                    <Skeleton className="h-7 w-32" />
-                                    <Skeleton className="h-6 w-24" />
-                                </div>
-                                <Skeleton className="h-6 w-3/4" />
-                                <Skeleton className="h-4 w-1/2" />
-                            </div>
-                            <div aria-hidden="true" className="grid grid-cols-2 gap-3">
-                                <Skeleton className="h-20 w-full" />
-                                <Skeleton className="h-20 w-full" />
-                            </div>
-                            <div aria-hidden="true" className="space-y-3">
-                                {[1, 2, 3].map((row) => (
-                                    <Skeleton key={row} className="h-16 w-full" />
-                                ))}
-                            </div>
+                <Dialog open={Boolean(selectedJobOrder)} onOpenChange={(open) => {
+                    if (!open) setSelectedJobOrderId(null);
+                }}>
+                    <DialogContent
+                        aria-describedby={undefined}
+                        className="flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+                        onCloseAutoFocus={(event) => {
+                            if (detailsTrigger.current?.isConnected) {
+                                event.preventDefault();
+                                detailsTrigger.current.focus();
+                            }
+                        }}
+                    >
+                        <DialogTitle className="border-b px-5 py-4 pr-12">
+                            Staging details {selectedJobOrder?.job_order_no}
+                        </DialogTitle>
+                        <div className="min-h-0 overflow-y-auto">
+                            <StagingPickList
+                                jobOrder={selectedJobOrder}
+                                onOpenTransferModal={handleOpenAllocationModal}
+                                onStageAllAvailable={handleStageAllAvailable}
+                                onMarkAsPicked={handleMarkAsPicked}
+                                isMarkingPicked={markingPicked}
+                                batchStageResult={batchStageResult}
+                                stageProgressLabel={stageProgressLabel}
+                                onDismissBatchStageResult={handleDismissBatchStageResult}
+                                isProcessing={transferring}
+                            />
                         </div>
-                    ) : (
-                        <StagingPickList
-                            jobOrder={selectedJobOrder}
-                            onOpenTransferModal={handleOpenAllocationModal}
-                            onStageAllAvailable={handleStageAllAvailable}
-                            onMarkAsPicked={handleMarkAsPicked}
-                            isMarkingPicked={markingPicked}
-                            batchStageResult={batchStageResult}
-                            stageProgressLabel={stageProgressLabel}
-                            onDismissBatchStageResult={handleDismissBatchStageResult}
-                            isProcessing={transferring}
-                        />
-                    )}
-                </div>
-            </div>
+                    </DialogContent>
+                </Dialog>
                 </>
             )}
 
