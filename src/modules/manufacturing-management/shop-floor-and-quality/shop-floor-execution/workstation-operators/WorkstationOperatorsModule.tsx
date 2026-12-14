@@ -49,7 +49,6 @@ import { OutputAndMaterialsTab } from "./components/OutputAndMaterialsTab";
 import {
     AssignWorkstationsModal,
     CompleteStepConfirmModal,
-    MachineBreakdownModal,
     OperatorRosterModal,
     type RosterModalTarget,
 } from "./components/FloorModals";
@@ -100,7 +99,6 @@ export default function WorkstationOperatorsModule({
     const [assignWsOpen, setAssignWsOpen] = useState(false);
     const [assignWsFocusStep, setAssignWsFocusStep] = useState<ProductionStep | null>(null);
     const [rosterTarget, setRosterTarget] = useState<RosterModalTarget | null>(null);
-    const [breakdownStep, setBreakdownStep] = useState<ProductionStep | null>(null);
     const [completeStepTarget, setCompleteStepTarget] = useState<ProductionStep | null>(null);
     const [lifecycleAction, setLifecycleAction] = useState<OrderLifecycleActionType | null>(null);
     const [cancelMode, setCancelMode] = useState<"cancel" | "return" | null>(null);
@@ -558,7 +556,6 @@ export default function WorkstationOperatorsModule({
                                             )
                                         }
                                         onOpenRosterModal={setRosterTarget}
-                                        onOpenBreakdown={setBreakdownStep}
                                         onChangeWorkstation={(step) => {
                                             setAssignWsFocusStep(step);
                                             setAssignWsOpen(true);
@@ -628,14 +625,6 @@ export default function WorkstationOperatorsModule({
                                     "Operator roster updated."
                                 );
                             }}
-                        />
-
-                        <MachineBreakdownModal
-                            open={Boolean(breakdownStep)}
-                            onOpenChange={(open) => !open && setBreakdownStep(null)}
-                            jobOrderId={selectedJoId || 0}
-                            step={breakdownStep}
-                            onSaved={refresh}
                         />
 
                         <CompleteStepConfirmModal

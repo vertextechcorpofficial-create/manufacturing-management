@@ -85,7 +85,6 @@ export function ProductionStepsTab({
     onStartTimer,
     onStopTimer,
     onOpenRosterModal,
-    onOpenBreakdown,
     onChangeWorkstation,
     onRequestCompleteStep,
 }: {
@@ -105,7 +104,6 @@ export function ProductionStepsTab({
     onStartTimer: (step: ProductionStep, userId: number) => void;
     onStopTimer: (step: ProductionStep, userId: number) => void;
     onOpenRosterModal: (target: RosterModalTarget) => void;
-    onOpenBreakdown: (step: ProductionStep) => void;
     onChangeWorkstation: (step: ProductionStep) => void;
     onRequestCompleteStep: (step: ProductionStep) => void;
 }) {
@@ -403,17 +401,45 @@ export function ProductionStepsTab({
                                         ) : null}
 
                                         {!isCompleted && !readOnly ? (
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={!canRunTimers || machineDown}
-                                                onClick={() => onOpenBreakdown(step)}
-                                                className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                            >
-                                                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                                                Breakdown
-                                            </Button>
+                                            (() => {
+                                                const breakdownDisabled = !canRunTimers || machineDown;
+                                                const breakdownParams = new URLSearchParams({ tab: "report" });
+                                                const assetId = step.work_center?.asset_id ?? step.work_center?.asset?.id;
+                                                if (assetId) breakdownParams.set("machineId", String(assetId));
+                                                const joLabel = detail.job_order_no || detail.jo_id;
+                                                if (joLabel) breakdownParams.set("jo", joLabel);
+                                                if (step.name) breakdownParams.set("step", step.name);
+                                                const breakdownHref = `${TERMINAL_ROUTES.breakdownTracker}?${breakdownParams.toString()}`;
+
+                                                if (breakdownDisabled) {
+                                                    return (
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            disabled
+                                                            className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                        >
+                                                            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                                                            Breakdown
+                                                        </Button>
+                                                    );
+                                                }
+
+                                                return (
+                                                    <Button
+                                                        asChild
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                    >
+                                                        <Link href={breakdownHref}>
+                                                            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                                                            Breakdown
+                                                        </Link>
+                                                    </Button>
+                                                );
+                                            })()
                                         ) : null}
 
                                         {!isCompleted ? (
