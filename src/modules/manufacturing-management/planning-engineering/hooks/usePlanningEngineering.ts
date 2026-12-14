@@ -1063,6 +1063,7 @@ export function usePlanningEngineering() {
                     action: "release-multiple",
                     initialize,
                     usePhysicalOnHand: initialize,
+                    useExactTargetQuantity: true,
                     baseJoNumber: joNumber,
                     shared: { branchId, plannedDate, dueDate, priority, shiftOption, remarks },
                     jobs: releaseGroups.map((group) => {
@@ -1075,6 +1076,7 @@ export function usePlanningEngineering() {
                             quantity: groupTarget,
                             timingTargetQuantity: groupTarget,
                             materialTargetQuantity: Number(groupMaterialTargets?.[group.key]),
+                            useExactTargetQuantity: true,
                             salesOrderIds: group.salesOrderIds,
                             salesOrderDetailIds: group.salesOrderDetailIds,
                             subAssemblyVersionMap: configuration?.subAssemblyVersions || {},
@@ -1104,6 +1106,7 @@ export function usePlanningEngineering() {
                         product_name: targetProductName,
                         quantity: operationalTargetQuantity,
                         requested_quantity: operationalTargetQuantity,
+                        use_exact_target_quantity: true,
                         due_date: dueDate,
                         start_date: plannedDate,
                         uom_id: Number((firstLine.product_id as any)?.uom_id || 0) || null,
@@ -1121,6 +1124,7 @@ export function usePlanningEngineering() {
                             product_name: targetProductName,
                             quantity: operationalTargetQuantity,
                             requested_quantity: operationalTargetQuantity,
+                            use_exact_target_quantity: true,
                             material_target_quantity: materialTargetQuantity,
                             timing_target_quantity: timingTargetQuantity ?? operationalTargetQuantity,
                             bom: { version_id: firstLine.bom_version_id }
@@ -1129,7 +1133,8 @@ export function usePlanningEngineering() {
                     salesOrderIds: uniqueSalesOrderIds,
                     salesOrderDetailIds: selectedLines.map((line) => line.detail_id),
                     initialize,
-                    usePhysicalOnHand: initialize
+                    usePhysicalOnHand: initialize,
+                    useExactTargetQuantity: true
                 });
                 createdJobOrderNo = String(result.jo_id || result.job_order_no || joNumber).trim();
 

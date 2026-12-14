@@ -230,6 +230,8 @@ export interface CreateJobOrderOptions {
     physicalOnHandInitialization?: boolean;
     /** Planning may initialize an SO JO from physical on-hand stock without changing its SO linkage. */
     usePhysicalOnHand?: boolean;
+    /** Keep the exact user-edited/requested target quantity without forcing full-batch rounding. */
+    useExactTargetQuantity?: boolean;
 }
 
 function relationId(value: unknown): number {
@@ -448,6 +450,9 @@ export async function createJobOrder(
         }
 
         const shouldInitialize = options.initialize === true;
+        const useExactTargetQuantity = options.useExactTargetQuantity === true
+            || Boolean((joData as any).use_exact_target_quantity)
+            || Boolean((joData as any).useExactTargetQuantity);
 
         // Dry-Run BOM Explosion & Raw Material Stock Verification. Draft saves
         // persist the worksheet only; they must not be rejected or annotated
@@ -500,7 +505,7 @@ export async function createJobOrder(
             }
 
             const recipeBaseQuantity = Number(version?.base_quantity);
-            if (Number.isFinite(recipeBaseQuantity) && recipeBaseQuantity > 0) {
+            if (!useExactTargetQuantity && Number.isFinite(recipeBaseQuantity) && recipeBaseQuantity > 0) {
                 productionQty = calculateFullBatchTarget(productionQty, recipeBaseQuantity);
                 p.quantity = productionQty;
             }
@@ -786,7 +791,7 @@ export async function createJobOrder(
             }
 
             const baseQuantity = Number(version?.base_quantity);
-            if (Number.isFinite(baseQuantity) && baseQuantity > 0) {
+            if (!useExactTargetQuantity && Number.isFinite(baseQuantity) && baseQuantity > 0) {
                 productionQty = calculateFullBatchTarget(productionQty, baseQuantity);
             }
             const costingComponents = (routes || []).flatMap((route) => route.bom_items || []);

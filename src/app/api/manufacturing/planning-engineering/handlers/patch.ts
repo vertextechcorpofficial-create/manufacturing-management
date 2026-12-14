@@ -229,6 +229,7 @@ async function handleSaveDraft(body: any): Promise<NextResponse> {
 
     const result = await updateJobOrder(String(jobOrderId), {
         quantity: targetQuantity,
+        use_exact_target_quantity: Boolean(draft.useExactTargetQuantity ?? draft.use_exact_target_quantity),
         start_date: startDate,
         due_date: dueDate,
         priority,

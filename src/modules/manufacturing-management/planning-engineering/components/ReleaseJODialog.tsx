@@ -1,5 +1,6 @@
 /* eslint-disable */
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { toast } from "sonner";
 import { Loader2, ArrowRight, ArrowLeft, Check, UserPlus, ShieldAlert, CheckCircle, Clock, Package, Layers, Printer } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -130,11 +131,11 @@ export function ReleaseJODialog({
     const [groupSubAssemblyVersions, setGroupSubAssemblyVersions] = useState<Record<string, Record<number, number>>>({});
     const [loadingSubVersion, setLoadingSubVersion] = useState<Record<number, boolean>>({});
     const [printSelection, setPrintSelection] = useState<Record<string, boolean>>({});
-    // Free-typed requested quantity draft. Null means "no manual override":
-    // the field mirrors the committed target. Decoupling keystrokes from the
-    // shared numeric state keeps Backspace/Delete/clear-to-retype working;
-    // convergence to full batches happens on blur via convergeToFullBatch.
+    // Free-typed target quantity draft. Null means "use the prefilled or
+    // committed target". Decoupling keystrokes from shared numeric state keeps
+    // Backspace/Delete/clear-to-retype working without snapping on every keystroke.
     const [requestedDraft, setRequestedDraft] = useState<string | null>(null);
+    const [groupTargetOverrides, setGroupTargetOverrides] = useState<Record<string, number>>({});
 
     const parseValidBranchId = (value: unknown): number | null => {
         const branchId = Number(value);
@@ -193,26 +194,35 @@ export function ReleaseJODialog({
         || "units";
     const releaseSummaryUomLabel = getUnitOfMeasureLabel(selectedLines[0]?.product_id);
     const operationalRequestedTargetQuantity = normalizeProductionOutputQuantity(requestedTargetQuantity, releaseSummaryUom);
-    const requestedProductionQuantity = isMultiRelease
-        ? requestedTargetQuantity
-        : Math.max(requestedTargetQuantity, targetQuantityProp);
-    const editedProductionRequest = isEditingDraft && requestedDraft !== null && Number.isFinite(Number(requestedDraft))
-        ? Math.max(requestedTargetQuantity, Number(requestedDraft))
-        : requestedProductionQuantity;
+    const committedTargetQuantity = isMultiRelease
+        ? (groupTargetOverrides[activeGroupKey] ?? activeReleaseGroup.totalRemainingQuantity)
+        : (Number.isFinite(targetQuantityProp) && targetQuantityProp > 0 ? targetQuantityProp : requestedTargetQuantity);
+    const parsedRequestedDraft = requestedDraft !== null && requestedDraft.trim() !== ""
+        ? Number(requestedDraft)
+        : Number.NaN;
+    const hasValidRequestedDraft = Number.isFinite(parsedRequestedDraft) && parsedRequestedDraft > 0;
+    const requestedProductionQuantity = hasValidRequestedDraft
+        ? parsedRequestedDraft
+        : committedTargetQuantity;
     const activeGroupBaseQuantity = isMultiRelease
         ? Number(groupBaseQuantities[activeGroupKey] || 0)
         : bomBaseQty;
-    const rawTargetQuantity = activeGroupBaseQuantity > 0 && editedProductionRequest > 0
-        ? calculateFullBatchTarget(editedProductionRequest, activeGroupBaseQuantity)
-        : editedProductionRequest;
+    // User-edited (or prefilled) quantity takes priority directly without forced full-batch rounding.
+    const rawTargetQuantity = requestedProductionQuantity;
     const targetQuantity = normalizeProductionOutputQuantity(rawTargetQuantity, releaseSummaryUom);
     const groupProductionTargets = useMemo(() => Object.fromEntries(normalizedReleaseGroups.map((group) => {
-        const baseQuantity = Number(groupBaseQuantities[group.key] || 0);
-        const effectiveTarget = baseQuantity > 0 && group.totalRemainingQuantity > 0
-            ? calculateFullBatchTarget(group.totalRemainingQuantity, baseQuantity)
+        const first = group.lines[0];
+        const product = first?.product_id as any;
+        const uom = product?.uom_name || product?.uom || (first as any)?.unit_of_measurement || "units";
+        const isActiveGroup = group.key === activeGroupKey;
+        const rawGroupTarget = isActiveGroup && hasValidRequestedDraft
+            ? parsedRequestedDraft
+            : (groupTargetOverrides[group.key] ?? group.totalRemainingQuantity);
+        const effectiveTarget = Number.isFinite(rawGroupTarget) && rawGroupTarget > 0
+            ? normalizeProductionOutputQuantity(rawGroupTarget, uom)
             : 0;
         return [group.key, effectiveTarget];
-    })), [normalizedReleaseGroups, groupBaseQuantities]);
+    })), [normalizedReleaseGroups, groupTargetOverrides, activeGroupKey, hasValidRequestedDraft, parsedRequestedDraft]);
     const groupMaterialTargets = useMemo(() => Object.fromEntries(normalizedReleaseGroups.map((group) => {
         const details = groupDetailsByKey[group.key];
         const first = group.lines[0];
@@ -292,6 +302,7 @@ export function ReleaseJODialog({
             setLoadingSubVersion({});
             setPrintSelection({});
             setRequestedDraft(null);
+            setGroupTargetOverrides({});
             setLoadingDetails(false);
             setGroupBaseQuantities({});
             setGroupDetailsByKey({});
@@ -389,15 +400,10 @@ export function ReleaseJODialog({
                         ...savedVersionsForGroup
                     });
                     setInventories(normalizeInventoryMap(data.inventories));
-                    if (!isEditingDraft && !isMultiRelease && baseQty > 0) {
-                        const requestedQuantity = Math.max(requestedTargetQuantity, targetQuantityProp);
-                        setTargetQuantity(normalizeProductionOutputQuantity(
-                            calculateFullBatchTarget(requestedQuantity, baseQty),
-                            releaseSummaryUom
-                        ));
-                    }
+                    // Preserve the prefilled SO demand or user-edited quantity instead of
+                    // overwriting it with a forced full-batch multiple.
                     // Shift option is available capacity per day; recipe runtime
-                    // is calculated separately using the effective batch target.
+                    // is calculated separately using the effective target.
                     if (!isEditingDraft) {
                         setShiftOption(resolveProductionShiftHours(
                             data.bom.shift_option,
@@ -479,14 +485,9 @@ export function ReleaseJODialog({
     }, [hasLoadedDetails, bomBaseQty, bomData]);
 
     const isPieceTargetUom = isPieceProductionUom(releaseSummaryUom);
-    // Live full-batch convergence of the free-typed request. Sub-batch and
-    // below-demand requests floor up; empty drafts fall back to SO demand.
-    const convergedTarget = useMemo(() => convergeToFullBatch(
-        requestedDraft === null ? (isEditingDraft ? targetQuantityProp : null) : Number(requestedDraft),
-        isMultiRelease ? activeReleaseGroup.totalRemainingQuantity : requestedTargetQuantity,
-        activeGroupBaseQuantity,
-        releaseSummaryUom
-    ), [requestedDraft, isEditingDraft, targetQuantityProp, isMultiRelease, activeReleaseGroup, requestedTargetQuantity, activeGroupBaseQuantity, releaseSummaryUom]);
+    const isDraftEmptyOrInvalid = requestedDraft !== null && (!requestedDraft.trim() || !hasValidRequestedDraft);
+    const isBelowSalesOrderDemand = targetQuantity > 0 && targetQuantity < operationalRequestedTargetQuantity - 0.000001;
+    const isTargetQuantityUserEdited = Math.abs(targetQuantity - operationalRequestedTargetQuantity) > 0.000001;
 
     // Version drift is advisory: the pinned SO recipe stays authoritative for
     // batch math, but a stale pin (e.g. a net-stored v1.0 row) understates
@@ -609,8 +610,8 @@ export function ReleaseJODialog({
         quantityRequired: number,
         wastagePercentage: number
     ) => calculateReleaseMaterialRequirementPlan(
-        requestedTargetQuantity,
-        targetQuantity,
+        Math.min(requestedTargetQuantity, Math.max(0, targetQuantity)),
+        Math.max(0, targetQuantity),
         quantityRequired,
         wastagePercentage,
         materialTargetQuantity
@@ -766,9 +767,36 @@ export function ReleaseJODialog({
     const submitRelease = (initialize: boolean) => {
         if (initialize && currentStep !== 4) return;
 
+        if (isDraftEmptyOrInvalid || !Number.isFinite(targetQuantity) || targetQuantity <= 0) {
+            toast.error("Please enter a valid Target Production Quantity greater than zero.");
+            return;
+        }
+        if (isBelowSalesOrderDemand) {
+            toast.error(
+                `Target Production Quantity (${targetQuantity.toLocaleString()}) cannot be less than the required Sales Order quantity (${operationalRequestedTargetQuantity.toLocaleString()}).`
+            );
+            return;
+        }
+        if (isMultiRelease) {
+            const invalidGroup = normalizedReleaseGroups.find((group) => {
+                const groupTarget = Number(groupProductionTargets[group.key] || 0);
+                const groupUom = (group.lines[0]?.product_id as any)?.uom_name
+                    || (group.lines[0]?.product_id as any)?.uom
+                    || (group.lines[0] as any)?.unit_of_measurement
+                    || "units";
+                const minRequired = normalizeProductionOutputQuantity(group.totalRemainingQuantity, groupUom);
+                return !Number.isFinite(groupTarget) || groupTarget <= 0 || groupTarget < minRequired - 0.000001;
+            });
+            if (invalidGroup) {
+                toast.error(`Target Production Quantity for ${invalidGroup.productName} cannot be less than its required Sales Order quantity.`);
+                return;
+            }
+        }
+
         if (isEditingDraft && onEditDraft) {
             void onEditDraft({
-                targetQuantity: productionTimingTargetQuantity,
+                targetQuantity,
+                useExactTargetQuantity: true,
                 plannedDate,
                 dueDate,
                 priority,
@@ -792,7 +820,7 @@ export function ReleaseJODialog({
                 : undefined,
             initialize,
             materialTargetQuantity ?? undefined,
-            productionTimingTargetQuantity,
+            targetQuantity,
             groupProductionTargets,
             groupMaterialTargets
         );
@@ -1171,7 +1199,7 @@ export function ReleaseJODialog({
                                         <div className="space-y-1">
                                             <div className="flex items-center justify-between">
                                                 <label htmlFor="target-requested-input" className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">
-                                                    {isEditingDraft ? "Allocated Sales Order Quantity" : "Requested Quantity"}
+                                                    {isEditingDraft ? "Allocated Sales Order Quantity" : "Target Production Quantity"}
                                                 </label>
                                                 {loadingDetails && (
                                                     <div role="status" aria-busy="true" aria-label="Loading batch size">
@@ -1188,29 +1216,72 @@ export function ReleaseJODialog({
                                                     spellCheck={false}
                                                     value={isEditingDraft
                                                         ? String(maxAvailableQuantity || requestedTargetQuantity)
-                                                        : requestedDraft ?? (loadingDetails || !hasLoadedDetails ? "" : (String(isMultiRelease ? targetQuantity : targetQuantityProp) || ""))}
+                                                        : (requestedDraft ?? (committedTargetQuantity > 0 ? String(committedTargetQuantity) : ""))}
+                                                    onFocus={(e) => {
+                                                        if (isEditingDraft) return;
+                                                        if (e.currentTarget.value === "0") {
+                                                            setRequestedDraft("");
+                                                        } else {
+                                                            e.currentTarget.select();
+                                                        }
+                                                    }}
+                                                    onClick={(e) => {
+                                                        if (isEditingDraft) return;
+                                                        if (e.currentTarget.value === "0") {
+                                                            setRequestedDraft("");
+                                                        } else {
+                                                            e.currentTarget.select();
+                                                        }
+                                                    }}
                                                     onChange={(e) => {
-                                                        if (!isEditingDraft) setRequestedDraft(sanitizeQuantityDraft(e.target.value, isPieceTargetUom));
+                                                        if (isEditingDraft) return;
+                                                        const sanitized = sanitizeQuantityDraft(e.target.value, isPieceTargetUom);
+                                                        setRequestedDraft(sanitized);
+                                                        const parsed = Number(sanitized);
+                                                        if (sanitized.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
+                                                            const normalized = normalizeProductionOutputQuantity(parsed, releaseSummaryUom);
+                                                            if (isMultiRelease) {
+                                                                setGroupTargetOverrides((prev) => ({ ...prev, [activeGroupKey]: normalized }));
+                                                            } else {
+                                                                setTargetQuantity(normalized);
+                                                            }
+                                                        }
                                                     }}
                                                     onKeyDown={(e) => {
                                                         // Piece UOMs reject decimal/exponent keystrokes outright.
                                                         // Edit keys (Backspace, Delete, arrows, Tab, …) are never
                                                         // intercepted so deletion always works keystroke by keystroke.
-                                                        if (!isPieceTargetUom || e.ctrlKey || e.metaKey || e.altKey) return;
-                                                        if ([".", "e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                                                        if (e.ctrlKey || e.metaKey || e.altKey) return;
+                                                        if (isPieceTargetUom && [".", "e", "E", "+", "-"].includes(e.key)) {
+                                                            e.preventDefault();
+                                                        } else if (!isPieceTargetUom && ["e", "E", "+", "-"].includes(e.key)) {
+                                                            e.preventDefault();
+                                                        }
                                                     }}
                                                     onBlur={() => {
-                                                        if (isEditingDraft && hasLoadedDetails && convergedTarget.effective > 0) {
-                                                            setTargetQuantity(convergedTarget.effective);
+                                                        if (isEditingDraft) return;
+                                                        if (requestedDraft === null) return;
+                                                        const parsed = Number(requestedDraft);
+                                                        if (!requestedDraft.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+                                                            const fallbackQty = Math.max(1, operationalRequestedTargetQuantity);
+                                                            if (isMultiRelease) {
+                                                                setGroupTargetOverrides((prev) => ({ ...prev, [activeGroupKey]: fallbackQty }));
+                                                            } else {
+                                                                setTargetQuantity(fallbackQty);
+                                                            }
                                                             setRequestedDraft(null);
-                                                        } else if (!isEditingDraft && !isMultiRelease && hasLoadedDetails && convergedTarget.effective > 0) {
-                                                            setTargetQuantity(convergedTarget.effective);
-                                                            setRequestedDraft(null);
+                                                            return;
                                                         }
-                                                        if (!isEditingDraft) setRequestedDraft(null);
+                                                        const normalized = normalizeProductionOutputQuantity(parsed, releaseSummaryUom);
+                                                        if (isMultiRelease) {
+                                                            setGroupTargetOverrides((prev) => ({ ...prev, [activeGroupKey]: normalized }));
+                                                        } else {
+                                                            setTargetQuantity(normalized);
+                                                        }
+                                                        setRequestedDraft(null);
                                                     }}
-                                                    disabled={isEditingDraft || isMultiRelease || loadingDetails || !hasLoadedDetails}
-                                                    placeholder={loadingDetails || !hasLoadedDetails ? "Calculating batch size..." : "Enter requested quantity"}
+                                                    disabled={isEditingDraft}
+                                                    placeholder="Enter target production quantity"
                                                     className="h-9 font-semibold bg-card border-input text-foreground font-mono"
                                                 />
                                                 {loadingDetails && (
@@ -1219,36 +1290,81 @@ export function ReleaseJODialog({
                                                     </div>
                                                 )}
                                             </div>
-                                            {requestedDraft !== null && convergedTarget.note && hasLoadedDetails && !loadingDetails ? (
-                                                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">{convergedTarget.note}</p>
+                                            {!isEditingDraft && isDraftEmptyOrInvalid ? (
+                                                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                                                    Enter a quantity greater than zero (defaults to {operationalRequestedTargetQuantity.toLocaleString()} {releaseSummaryUomLabel} on blur).
+                                                </p>
+                                            ) : !isEditingDraft && isBelowSalesOrderDemand ? (
+                                                <p className="text-[10px] text-destructive font-medium">
+                                                    Cannot be less than required Sales Order quantity ({operationalRequestedTargetQuantity.toLocaleString()} {releaseSummaryUomLabel}).
+                                                </p>
+                                            ) : !isEditingDraft && isTargetQuantityUserEdited ? (
+                                                <p className="text-[10px] text-muted-foreground font-medium">
+                                                    Using your edited quantity (Sales Order demand: {operationalRequestedTargetQuantity.toLocaleString()} {releaseSummaryUomLabel}).
+                                                </p>
                                             ) : null}
                                         </div>
                                     </div>
                                     <div className="space-y-1">
                                         <label htmlFor="target-effective-input" className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">
-                                            Effective Production Target (Full-Batch)
+                                            {isEditingDraft ? "Target Production Quantity" : "Effective Production Target"}
                                         </label>
                                         {isEditingDraft ? (
                                             <Input
                                                 id="target-effective-input"
                                                 type="text"
                                                 inputMode={isPieceTargetUom ? "numeric" : "decimal"}
-                                                value={loadingDetails || !hasLoadedDetails ? "" : (requestedDraft ?? String(targetQuantityProp))}
-                                                onChange={(event) => setRequestedDraft(sanitizeQuantityDraft(event.target.value, isPieceTargetUom))}
-                                                onBlur={() => {
-                                                    if (hasLoadedDetails && convergedTarget.effective > 0) {
-                                                        setTargetQuantity(convergedTarget.effective);
+                                                autoComplete="off"
+                                                spellCheck={false}
+                                                value={requestedDraft ?? (targetQuantityProp > 0 ? String(targetQuantityProp) : "")}
+                                                onFocus={(e) => {
+                                                    if (e.currentTarget.value === "0") {
+                                                        setRequestedDraft("");
+                                                    } else {
+                                                        e.currentTarget.select();
                                                     }
+                                                }}
+                                                onClick={(e) => {
+                                                    if (e.currentTarget.value === "0") {
+                                                        setRequestedDraft("");
+                                                    } else {
+                                                        e.currentTarget.select();
+                                                    }
+                                                }}
+                                                onKeyDown={(e) => {
+                                                    if (e.ctrlKey || e.metaKey || e.altKey) return;
+                                                    if (isPieceTargetUom && [".", "e", "E", "+", "-"].includes(e.key)) {
+                                                        e.preventDefault();
+                                                    } else if (!isPieceTargetUom && ["e", "E", "+", "-"].includes(e.key)) {
+                                                        e.preventDefault();
+                                                    }
+                                                }}
+                                                onChange={(event) => {
+                                                    const sanitized = sanitizeQuantityDraft(event.target.value, isPieceTargetUom);
+                                                    setRequestedDraft(sanitized);
+                                                    const parsed = Number(sanitized);
+                                                    if (sanitized.trim() !== "" && Number.isFinite(parsed) && parsed > 0) {
+                                                        setTargetQuantity(normalizeProductionOutputQuantity(parsed, releaseSummaryUom));
+                                                    }
+                                                }}
+                                                onBlur={() => {
+                                                    if (requestedDraft === null) return;
+                                                    const parsed = Number(requestedDraft);
+                                                    if (!requestedDraft.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+                                                        setTargetQuantity(Math.max(1, operationalRequestedTargetQuantity));
+                                                        setRequestedDraft(null);
+                                                        return;
+                                                    }
+                                                    setTargetQuantity(normalizeProductionOutputQuantity(parsed, releaseSummaryUom));
                                                     setRequestedDraft(null);
                                                 }}
-                                                disabled={loadingDetails || !hasLoadedDetails}
                                                 className="h-9 font-semibold bg-card border-input text-foreground font-mono"
                                             />
                                         ) : (
                                             <Input
                                                 id="target-effective-input"
                                                 type="text"
-                                                value={loadingDetails || !hasLoadedDetails ? "" : `${convergedTarget.effective.toLocaleString()} ${releaseSummaryUomLabel}`}
+                                                value={targetQuantity > 0 ? `${targetQuantity.toLocaleString()} ${releaseSummaryUomLabel}` : "—"}
                                                 readOnly
                                                 disabled
                                                 className="h-9 font-semibold bg-muted text-muted-foreground border-input font-mono"
@@ -1265,8 +1381,8 @@ export function ReleaseJODialog({
                                     ) : (
                                         <p className="text-[10px] text-muted-foreground">
                                             {!hasLoadedDetails
-                                                ? "Loading the recipe batch target and production details."
-                                                : `Effective production target: ${formatProductionValue(targetQuantity)} ${releaseSummaryUomLabel} (${requiredBatchCount || 0} full recipe batch${requiredBatchCount === 1 ? "" : "es"}). SO demand remains ${formatProductionValue(requestedTargetQuantity)} ${releaseSummaryUomLabel}. ${isPieceProductionUom(releaseSummaryUom) ? "Piece targets are shown as whole units." : ""}`}
+                                                ? "Loading recipe details."
+                                                : `Target production quantity: ${formatProductionValue(targetQuantity)} ${releaseSummaryUomLabel} (exact target; recipe batch size: ${bomBaseQty.toLocaleString()} ${releaseSummaryUomLabel}). Sales Order demand: ${formatProductionValue(requestedTargetQuantity)} ${releaseSummaryUomLabel}. ${isPieceProductionUom(releaseSummaryUom) ? "Piece targets are shown as whole units." : ""}`}
                                         </p>
                                     )}
 

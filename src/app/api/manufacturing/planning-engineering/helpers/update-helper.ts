@@ -93,7 +93,10 @@ async function rebuildDraftWorkplan(
         if (sourceCount > 0 && recipeCount > 0) productionTarget *= sourceCount / recipeCount;
         metricsTargetUomId = readUomId(version.uom_id) || normalizedTargetUomId;
     }
-    productionTarget = calculateFullBatchTarget(productionTarget, baseQuantity);
+    const useExactTargetQuantity = Boolean(patchData.use_exact_target_quantity ?? patchData.useExactTargetQuantity);
+    if (!useExactTargetQuantity) {
+        productionTarget = calculateFullBatchTarget(productionTarget, baseQuantity);
+    }
 
     const bomItems = routes.flatMap((route: any) => Array.isArray(route.bom_items) ? route.bom_items : []);
     const materialCostPerUnit = roundManufacturingUnitCost(calculateRecipeMaterialCostPerUnit(
