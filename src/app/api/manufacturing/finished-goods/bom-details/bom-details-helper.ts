@@ -250,7 +250,12 @@ export async function syncRoutesAndBOM(
         const unitsList = resUnits.ok ? (await resUnits.json()).data || [] : [];
         const unitsMap = new Map<string, number>(unitsList.map((u: any) => [u.unit_shortcut.toLowerCase(), u.unit_id]));
         const opsList: { id: number; operation_name: string }[] = resOps.ok ? (await resOps.json()).data || [] : [];
-        const wcList: { work_center_id: number; work_center_name: string }[] = resWc.ok ? (await resWc.json()).data || [] : [];
+        const wcList: { work_center_id: number; work_center_name: string; production_line_id?: number | null }[] = resWc.ok ? (await resWc.json()).data || [] : [];
+        const lineByWcId = new Map<number, number>(
+            wcList
+                .filter((w) => Number(w.production_line_id) > 0)
+                .map((w) => [Number(w.work_center_id), Number(w.production_line_id)])
+        );
 
         // 1. Fetch existing routes in DB for this version
         const getUrl = `${DIRECTUS_URL}/items/manufacturing_routes?filter[version_id][_eq]=${versionId}&limit=-1`;
@@ -335,8 +340,13 @@ export async function syncRoutesAndBOM(
                 resolvedWcId = Number(wcList[0].work_center_id);
             }
 
+            const resolvedLineId = step.production_line_id && Number(step.production_line_id) > 0
+                ? Number(step.production_line_id)
+                : (resolvedWcId > 0 ? (lineByWcId.get(resolvedWcId) ?? null) : null);
+
             const routePayload = {
                 version_id: versionId,
+                production_line_id: resolvedLineId,
                 work_center_id: resolvedWcId || null,
                 operation_id: resolvedOpId,
                 sequence_order: Number(step.sequence_order || step.sequence || 0),
