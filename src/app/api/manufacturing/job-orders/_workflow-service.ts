@@ -1,6 +1,7 @@
 import { readYieldAllocationDependency, yieldAllocationPath } from "../production/_yield-allocation-lookup";
 import { createHash } from "node:crypto";
-import { DIRECTUS_URL, headers, formatPhtDateTime } from "@/app/api/manufacturing/directus-api";
+import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import {
     CANCELLABLE_JOB_ORDER_STATUSES,
     isTerminalJobOrderStatus,
@@ -1044,6 +1045,10 @@ async function resolveClosureDispositions(
             attempted.push({ id, ...originalDispositionFields(disposition) });
             const supervisorComments = text(disposition.supervisor_comments);
             const closureNote = "Automatically resolved during Job Order closure after all committed yield audits passed.";
+            const resolvedAt = nowUtcSql();
+            if (!resolvedAt) {
+                throw new JobOrderWorkflowError("Unable to compute a valid UTC timestamp.", 502, "WORKFLOW_CLOCK_ERROR");
+            }
             await directusRequest(
                 `/items/manufacturing_qa_dispositions/${encodeURIComponent(id)}`,
                 `Resolve QA disposition ${id} for Job Order closure`,
@@ -1053,7 +1058,7 @@ async function resolveClosureDispositions(
                         disposition_status: "Resolved",
                         decision: "Passed Reinspection",
                         supervisor_comments: supervisorComments ? `${supervisorComments}\n${closureNote}` : closureNote,
-                        resolved_at: new Date().toISOString(),
+                        resolved_at: resolvedAt,
                         resolved_by: actorUserId
                     })
                 }
@@ -1084,7 +1089,10 @@ async function writeTransition(
     const jobOrderId = numberValue(jobOrder.job_order_id);
     const jobOrderNo = text(jobOrder.job_order_no) || `JO-${jobOrderId}`;
     const nowInstant = new Date();
-    const now = formatPhtDateTime(nowInstant);
+    const now = nowUtcSql(nowInstant);
+    if (!now) {
+        throw new JobOrderWorkflowError("Unable to compute a valid UTC timestamp.", 502, "WORKFLOW_CLOCK_ERROR");
+    }
     const changedAt = now;
     const suppliedRemarks = command.remarks?.trim() || "";
     const transitionRemarks = command.action === "start-production" && suppliedRemarks
@@ -1451,7 +1459,11 @@ export async function executeJobOrderWorkflow(
                 mergeExistingWhenMissing: true
             }
         );
-        await markReservationsWip(jobOrderId, command.actorUserId, formatPhtDateTime());
+        const wipStartedAt = nowUtcSql();
+        if (!wipStartedAt) {
+            throw new JobOrderWorkflowError("Unable to compute a valid UTC timestamp.", 502, "WORKFLOW_CLOCK_ERROR");
+        }
+        await markReservationsWip(jobOrderId, command.actorUserId, wipStartedAt);
     }
 
     let result: JobOrderWorkflowResult;

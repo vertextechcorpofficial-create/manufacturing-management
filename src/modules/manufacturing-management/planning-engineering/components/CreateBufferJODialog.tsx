@@ -1158,7 +1158,11 @@ export function CreateBufferJODialog({
                 throw new Error("The created Buffer Job Order did not return a valid reference.");
             }
             if (!initialize) {
-                toast.success(`Buffer Job Order ${joNumber} saved as Draft. Initialize it from the Job Order Queue when ready.`);
+                toast.success(
+                    step1DraftOnly
+                        ? `Buffer Job Order ${joNumber} saved as Draft. Continuing to Material check...`
+                        : `Buffer Job Order ${joNumber} saved as Draft. Initialize it from the Job Order Queue when ready.`
+                );
             } else {
                 toast.success(`Buffer Job Order ${joNumber} initialized and ready for material picking.`);
             }

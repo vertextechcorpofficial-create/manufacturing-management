@@ -11,7 +11,10 @@ import {
 } from "@/modules/manufacturing-management/job-order-status";
 import { normalizeOperatorAssignments } from "../../job-orders/_operator-assignment-service";
 import { fetchMmInventoryMovements } from "../../services/mm-inventory-movements.service";
-import { calculatePerUnitMaterialRequirement } from "@/modules/manufacturing-management/planning-engineering/utils/production-timing";
+import {
+    calculatePerUnitMaterialRequirement,
+    normalizeBomQuantityPerFinishedUnit
+} from "@/modules/manufacturing-management/planning-engineering/utils/production-timing";
 import { getDailyQAAuditStatus, type DailyQAOutcomeStatus } from "@/modules/manufacturing-management/manufacturing-qa/daily-qa-outcome";
 import {
     directusFileId,
@@ -324,20 +327,23 @@ async function loadTerminalData(jobOrders: DirectusRow[], includeFiles: boolean)
                     const componentUnit = component?.unit_of_measurement && typeof component.unit_of_measurement === "object"
                         ? component.unit_of_measurement
                         : unitById.get(relationId(component?.unit_of_measurement, ["unit_id"]));
-                    const qtyPerUnit = Number(item.quantity_required || 0);
+                    const rawBatchQty = Number(item.quantity_required || 0);
+                    const hasValidBase = Number.isFinite(baseQuantity) && baseQuantity > 0;
+                    const qtyPerUnit = hasValidBase
+                        ? normalizeBomQuantityPerFinishedUnit(rawBatchQty, baseQuantity)
+                        : 0;
                     const wastage = Number(item.wastage_factor_percentage || 0);
+                    const totalNeeded = hasValidBase
+                        ? calculatePerUnitMaterialRequirement(targetQuantity, rawBatchQty, wastage, baseQuantity)
+                        : 0;
                     return {
                         product_id: relationId(item.product_id),
                         product_name: String(component?.product_name || `Product #${relationId(item.product_id)}`),
                         qty_per_unit: qtyPerUnit,
-                        total_needed: Number.isFinite(baseQuantity) && baseQuantity > 0
-                            ? calculatePerUnitMaterialRequirement(targetQuantity, qtyPerUnit, wastage)
-                            : 0,
+                        total_needed: totalNeeded,
                         quantity_basis: "PER_FINISHED_UNIT",
                         demand_required: null,
-                        planned_required: Number.isFinite(baseQuantity) && baseQuantity > 0
-                            ? calculatePerUnitMaterialRequirement(targetQuantity, qtyPerUnit, wastage)
-                            : 0,
+                        planned_required: totalNeeded,
                         unit_shortcut: String(componentUnit?.unit_shortcut || "pcs")
                     };
                 });

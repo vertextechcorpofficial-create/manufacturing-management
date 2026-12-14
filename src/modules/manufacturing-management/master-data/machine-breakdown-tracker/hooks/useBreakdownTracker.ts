@@ -94,7 +94,7 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     return json as T;
 }
 
-export function useBreakdownTracker() {
+export function useBreakdownTracker(initialView: BreakdownViewTab = "floor") {
     const [machines, setMachines] = useState<MachineItem[]>([]);
     const [workStations, setWorkStations] = useState<WorkStationInfo[]>([]);
     const [routes, setRoutes] = useState<RoutingInfo[]>([]);
@@ -107,7 +107,7 @@ export function useBreakdownTracker() {
     });
     const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => new Date().toISOString());
 
-    const [activeView, setActiveView] = useState<BreakdownViewTab>("floor");
+    const [activeView, setActiveView] = useState<BreakdownViewTab>(initialView);
     const [isLoading, setIsLoading] = useState(true);
     const [isSyncing, setIsSyncing] = useState(false);
     const [error, setError] = useState<string | null>(null);

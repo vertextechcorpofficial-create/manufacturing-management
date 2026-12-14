@@ -24,6 +24,7 @@ import {
     calculateReleaseMaterialRequirementPlan,
     calculateRequiredBatchCount,
     formatProductionValue,
+    normalizeBomQuantityPerFinishedUnit,
     normalizeProductionOutputQuantity,
     resolveProductionShiftHours
 } from "./production-timing";
@@ -766,3 +767,33 @@ assert.throws(
 );
 
 assert.equal(formatProductionValue(0.04925), "0.0493");
+
+// Recipe-batch BOM scaling regression (Bihon E2E: baseQuantity = 10 PCS, 100% yield,
+// BOM authored per base batch = 1 BAG Flour, 1 BAG Starch, 10 PCS Inner Wrapper).
+assert.equal(normalizeBomQuantityPerFinishedUnit(1, 10), 0.1);
+assert.equal(normalizeBomQuantityPerFinishedUnit(10, 10), 1);
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(10, 1, 0, 10)), "1.0000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(10, 10, 0, 10)), "10.0000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(20, 1, 0, 10)), "2.0000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(5, 1, 0, 10)), "0.5000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(3, 1, 0, 3)), "1.0000");
+assert.equal(
+    formatProductionValue(calculateMaterialRequirementPlan(10, 10, 1, 0, 10).plannedRequired),
+    "1.0000"
+);
+assert.equal(
+    formatProductionValue(calculateReleaseMaterialRequirementPlan(10, 10, 1, 0, undefined, 10).plannedRequired),
+    "1.0000"
+);
+assert.equal(
+    formatProductionValue(calculateReleaseMaterialRequirementPlan(10, 10, 10, 0, undefined, 10).plannedRequired),
+    "10.0000"
+);
+assert.equal(
+    formatProductionValue(calculateRecipeMaterialCostPerUnit([
+        { quantity_required: 1, cost_per_unit: 300 },
+        { quantity_required: 1, cost_per_unit: 291.54 },
+        { quantity_required: 10, cost_per_unit: 5 }
+    ], 10)),
+    "64.1540"
+);

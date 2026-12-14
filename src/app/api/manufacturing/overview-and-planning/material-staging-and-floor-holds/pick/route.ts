@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { DIRECTUS_URL, headers, formatPhtDateTime } from "../_directus";
+import { DIRECTUS_URL, headers } from "../_directus";
+import { nowUtcSql } from "@/lib/datetime";
 import { MaterialStagingAccessError, requireMaterialStagingAccess } from "../_module-access";
 import {
     isJobOrderStatus,
@@ -278,7 +279,7 @@ export async function POST(request: Request) {
 
         await assertFullStaging(jobOrder, jobOrderId);
 
-        const now = formatPhtDateTime();
+        const now = nowUtcSql();
         await directusRequest(
             `/items/manufacturing_job_orders/${jobOrderId}`,
             {

@@ -18,6 +18,7 @@ import { fetchMmInventoryMovements } from "../../services/mm-inventory-movements
 import {
     calculateReleaseMaterialRequirementPlan,
     calculateFullBatchTarget,
+    normalizeBomQuantityPerFinishedUnit,
     readUomId,
     roundProductionValue,
     resolveProductionShiftHours
@@ -522,7 +523,8 @@ export async function createJobOrder(
                         productionQty,
                         Number(bItem.quantity_required || 0),
                         Number(bItem.wastage_factor_percentage || 0),
-                        materialTargetQuantity
+                        materialTargetQuantity,
+                        baseQuantity
                     ).plannedRequired;
                     preflightMaterialRequirements.push({
                         product_id: compProductId,
@@ -795,12 +797,14 @@ export async function createJobOrder(
                 productionQty = calculateFullBatchTarget(productionQty, baseQuantity);
             }
             const costingComponents = (routes || []).flatMap((route) => route.bom_items || []);
+            const validBaseQuantity = Number.isFinite(baseQuantity) && baseQuantity > 0 ? baseQuantity : 1;
             const materialCostPerUnit = roundManufacturingUnitCost(calculateRecipeMaterialCostPerUnit(
                 costingComponents.map((component: any) => ({
                     quantity_required: Number(component.quantity_required || 0),
                     wastage_factor_percentage: Number(component.wastage_factor_percentage || 0),
                     cost_per_unit: Number(component.cost_per_unit || 0)
-                }))
+                })),
+                validBaseQuantity
             ));
             const productionMetrics = routes && routes.length > 0
                 ? calculateProductionMetrics({
@@ -823,7 +827,7 @@ export async function createJobOrder(
                         work_center_capacity_per_hour: Number((route as any).work_center?.capacity_per_hour || 0)
                     })),
                     bomItems: costingComponents.map((component) => ({
-                        quantity_required: Number(component.quantity_required || 0),
+                        quantity_required: normalizeBomQuantityPerFinishedUnit(Number(component.quantity_required || 0), validBaseQuantity),
                         wastage_factor_percentage: Number(component.wastage_factor_percentage || 0),
                         cost_per_unit: Number(component.cost_per_unit || 0)
                     })),
@@ -928,12 +932,6 @@ export async function createJobOrder(
                         qa_template_id: qaTemplateId || null,
                         requires_qa: requiresQa
                     };
-
-                    await fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_operations`, {
-                        method: "POST",
-                        headers,
-                        body: JSON.stringify(baseRoutePayload)
-                    }).catch(() => {});
 
                     let routeRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_routes?fields=jo_route_id`, {
                         method: "POST",

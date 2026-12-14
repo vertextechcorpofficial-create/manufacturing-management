@@ -1,7 +1,7 @@
 /* eslint-disable */
 import { useState, useEffect, useMemo, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { getJobOrderApiUrl } from "../../job-order-management/stage-config";
+import { buildSubmoduleHref, getJobOrderApiUrl, JOB_ORDER_SUBMODULE_SLUGS } from "../../job-order-management/stage-config";
 import { toast } from "sonner";
 import { isJobOrderStatus, JOB_ORDER_STATUS, normalizeJobOrderStatus } from "../../job-order-status";
 import { Branch, SalesOrder, SalesOrderDetail, NetRequirementItem } from "../types";
@@ -48,7 +48,8 @@ function splitJobOrderQueues(data: any[]) {
     };
 }
 
-export function usePlanningEngineering() {
+export function usePlanningEngineering(options: { mode?: "all" | "register" | "request" } = {}) {
+    const mode = options.mode ?? "all";
     const pathname = usePathname();
     const router = useRouter();
     const { timeZone } = useTimeZone();
@@ -329,10 +330,23 @@ export function usePlanningEngineering() {
         loadInitialData();
     }, []);
 
-    const openCreatedJobOrder = async (jobOrderNo: string) => {
+    const openCreatedJobOrder = async (jobOrderNo: string, batchId?: string | null) => {
         const normalizedJobOrderNo = String(jobOrderNo || "").trim();
         if (!normalizedJobOrderNo) {
             throw new Error("The created Job Order did not return a valid reference.");
+        }
+
+        if (mode === "request") {
+            const materialCheckHref = buildSubmoduleHref(
+                pathname,
+                JOB_ORDER_SUBMODULE_SLUGS.materialCheck,
+                {
+                    jo: normalizedJobOrderNo,
+                    batch: batchId ? String(batchId).trim() : undefined
+                }
+            );
+            router.push(materialCheckHref);
+            return;
         }
 
         await loadInitialData();
@@ -1058,6 +1072,7 @@ export function usePlanningEngineering() {
         setReleasingJO(true);
         try {
             let createdJobOrderNo = "";
+            let createdBatchId: string | null = null;
             if (releaseGroups.length > 1) {
                 const result = await releaseMultipleJobOrders({
                     action: "release-multiple",
@@ -1086,12 +1101,15 @@ export function usePlanningEngineering() {
                 });
                 const firstCreatedJob = result.jobs?.[0];
                 createdJobOrderNo = String(firstCreatedJob?.jo_id || firstCreatedJob?.job_order_no || "").trim();
+                createdBatchId = String((firstCreatedJob as any)?.planning_batch_id || (result as any)?.batchId || "").trim() || null;
                 if (!createdJobOrderNo) {
                     throw new Error("The created Job Orders did not return a valid Job Order reference.");
                 }
                 const successMessage = initialize
                     ? `${result.jobs?.length || releaseGroups.length} Job Orders initialized and ready for material picking.`
-                    : `${result.jobs?.length || releaseGroups.length} Job Orders saved as Draft.`;
+                    : mode === "request"
+                        ? `${result.jobs?.length || releaseGroups.length} Job Orders saved as Draft. Continuing to Material check...`
+                        : `${result.jobs?.length || releaseGroups.length} Job Orders saved as Draft.`;
                 if (result.warnings?.length) toast.warning(`${successMessage} ${result.warnings.join(" ")}`);
                 else toast.success(successMessage);
             } else {
@@ -1139,7 +1157,9 @@ export function usePlanningEngineering() {
                 createdJobOrderNo = String(result.jo_id || result.job_order_no || joNumber).trim();
 
                 const successMessage = !initialize
-                    ? `Job Order ${joNumber} saved as Draft. Initialize it from the Job Order Queue when ready.`
+                    ? mode === "request"
+                        ? `Job Order ${joNumber} saved as Draft. Continuing to Material check...`
+                        : `Job Order ${joNumber} saved as Draft. Initialize it from the Job Order Queue when ready.`
                     : `Job Order ${joNumber} initialized and ready for material picking.`;
                 if (result.warnings?.length) toast.warning(`${successMessage} ${result.warnings.join(" ")}`);
                 else toast.success(successMessage);
@@ -1148,7 +1168,7 @@ export function usePlanningEngineering() {
             setSelectedDetailIds([]);
             // Refresh the queue before redirecting so the deep-link resolver
             // can open the newly created JO and select its persisted branch.
-            await openCreatedJobOrder(createdJobOrderNo);
+            await openCreatedJobOrder(createdJobOrderNo, createdBatchId);
         } catch (err: any) {
             console.warn("Job Order release rejected:", err?.message || err);
             toast.error(err?.message || "An error occurred during Job Order explosion & release.");

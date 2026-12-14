@@ -2,13 +2,20 @@
 
 import React, { createContext, useContext } from "react";
 import { useBreakdownTracker } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/hooks/useBreakdownTracker";
+import type { BreakdownViewTab } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/breakdown.types";
 
 type BreakdownTrackerContextValue = ReturnType<typeof useBreakdownTracker>;
 
 const BreakdownTrackerContext = createContext<BreakdownTrackerContextValue | null>(null);
 
-export function BreakdownTrackerProvider({ children }: { children: React.ReactNode }) {
-    const value = useBreakdownTracker();
+export function BreakdownTrackerProvider({
+    initialView = "floor",
+    children,
+}: {
+    initialView?: BreakdownViewTab;
+    children: React.ReactNode;
+}) {
+    const value = useBreakdownTracker(initialView);
     return (
         <BreakdownTrackerContext.Provider value={value}>
             {children}

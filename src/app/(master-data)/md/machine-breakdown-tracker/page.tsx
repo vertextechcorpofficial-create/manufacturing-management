@@ -13,6 +13,14 @@ import { cookies } from "next/headers";
 import { decodeJwtPayload } from "@/lib/auth-utils";
 import { BreakdownTrackerProvider } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/providers/BreakdownTrackerProvider";
 import { BreakdownTrackerPage } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/components/BreakdownTrackerPage";
+import type { BreakdownViewTab } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/breakdown.types";
+
+const VALID_TABS: ReadonlySet<string> = new Set(["floor", "report", "board", "parts", "pm", "reports"]);
+
+function parseTabParam(raw: string | undefined): BreakdownViewTab {
+    const val = String(raw || "").trim().toLowerCase();
+    return VALID_TABS.has(val) ? (val as BreakdownViewTab) : "floor";
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,10 +59,29 @@ function buildHeaderUserFromToken(token: string | null | undefined) {
     return { name, email, avatar: "" };
 }
 
-export default async function MachineBreakdownTrackerPage() {
-    const cookieStore = await cookies();
+export default async function MachineBreakdownTrackerPage({
+    searchParams,
+}: {
+    searchParams: Promise<{ tab?: string; machineId?: string; jo?: string; step?: string }>;
+}) {
+    const [cookieStore, resolvedSearch] = await Promise.all([cookies(), searchParams]);
     const token = cookieStore.get("vos_mm_access_token")?.value;
     const headerUser = buildHeaderUserFromToken(token);
+
+    const initialView = parseTabParam(resolvedSearch?.tab);
+    const parsedMachineId = resolvedSearch?.machineId ? Number(resolvedSearch.machineId) : null;
+    const initialMachineId =
+        parsedMachineId !== null && Number.isSafeInteger(parsedMachineId) && parsedMachineId > 0
+            ? parsedMachineId
+            : null;
+    const joLabel = String(resolvedSearch?.jo || "").trim();
+    const stepLabel = String(resolvedSearch?.step || "").trim();
+    const initialDescription =
+        joLabel && stepLabel
+            ? `Breakdown reported during ${joLabel} (${stepLabel}).`
+            : joLabel
+                ? `Breakdown reported during ${joLabel}.`
+                : "";
 
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -90,8 +117,11 @@ export default async function MachineBreakdownTrackerPage() {
 
             {/* Scrollable Content wrapper */}
             <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-background p-2 sm:p-4">
-                <BreakdownTrackerProvider>
-                    <BreakdownTrackerPage />
+                <BreakdownTrackerProvider initialView={initialView}>
+                    <BreakdownTrackerPage
+                        initialMachineId={initialMachineId}
+                        initialDescription={initialDescription}
+                    />
                 </BreakdownTrackerProvider>
             </main>
         </div>

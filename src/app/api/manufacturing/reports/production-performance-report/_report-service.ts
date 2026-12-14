@@ -50,6 +50,7 @@ const STORED_STATUS_VARIANTS: Record<CanonicalJobOrderStatus, string[]> = {
     [JOB_ORDER_STATUS.QA_HOLD]: ["QA Hold"],
     [JOB_ORDER_STATUS.PRODUCTION_COMPLETED]: ["Production Completed", "Finished"],
     [JOB_ORDER_STATUS.FOR_QA_RECONCILIATION]: ["For QA and Reconciliation", "Completed"],
+    [JOB_ORDER_STATUS.FOR_CLOSING]: ["For Closing"],
     [JOB_ORDER_STATUS.CLOSED]: ["Closed"],
     [JOB_ORDER_STATUS.CANCELLED]: ["Cancelled", "Canceled"]
 };
@@ -76,6 +77,7 @@ function isCompletedJobOrderStatus(value: unknown): boolean {
     const canonical = normalizeJobOrderStatus(value);
     return (
         canonical === JOB_ORDER_STATUS.CLOSED ||
+        canonical === JOB_ORDER_STATUS.FOR_CLOSING ||
         canonical === JOB_ORDER_STATUS.PRODUCTION_COMPLETED ||
         canonical === JOB_ORDER_STATUS.FOR_QA_RECONCILIATION
     );

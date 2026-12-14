@@ -888,28 +888,6 @@ export async function handlePATCH(request: Request) {
                 });
             }
 
-            // Also keep old compatibility by inserting into job_order_qa_logs if permitted
-            try {
-                const legacyPayload = {
-                    task_id: taskId,
-                    expected_quantity: expected,
-                    actual_quantity: actual,
-                    deviation_quantity: deviation,
-                    qa_status: overallPassed && !criticalFailed ? "Passed" : "Failed",
-                    recorded_at: nowUtcSql(),
-                    comments: qaLog.comments || "",
-                    photos: qaLog.photos || null
-                };
-
-                await fetch(`${DIRECTUS_URL}/items/job_order_qa_logs`, {
-                    method: "POST",
-                    headers,
-                    body: JSON.stringify(legacyPayload)
-                });
-            } catch (err) {
-                console.warn("Failed to write to legacy job_order_qa_logs (ignoring):", err);
-            }
-
             return NextResponse.json({ success: true, data: { task_id: taskId } });
         }
 

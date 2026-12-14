@@ -330,27 +330,18 @@ export async function requireProductionCostingAccess(): Promise<AuthenticatedCos
 }
 
 /**
- * Resolves optional COA links from existing database settings (journal_setting,
- * manufacturing_landed_cost_settings, overhead_types) without ever blocking Close.
+ * Resolves optional COA links strictly from the active JOB_CLOSE journal setting
+ * (`journal_setting` + `journal_setting_line` -> `chart_of_accounts`) without
+ * ever blocking Close or silently falling back to unrelated module settings.
  */
 async function resolveCostingAccounts(): Promise<Record<string, ResolvedAccountInfo>> {
     const map: Record<string, ResolvedAccountInfo> = {};
 
-    const [settings, landedSettings, overheadTypes, coaRows] = await Promise.all([
+    const [settings, coaRows] = await Promise.all([
         directusReq<Row[]>(
             `/items/journal_setting?filter[code][_eq]=${JOURNAL_SETTING_CODE}&filter[is_active][_eq]=1&fields=id,code&limit=1`,
             {},
             "Load JOB_CLOSE journal setting"
-        ).catch(() => []),
-        directusReq<Row[]>(
-            `/items/manufacturing_landed_cost_settings?fields=inventory_account_id,rounding_variance_account_id&limit=1`,
-            {},
-            "Load landed cost account settings"
-        ).catch(() => []),
-        directusReq<Row[]>(
-            `/items/overhead_types?fields=id,coa_id&filter[coa_id][_nnull]=true&limit=1`,
-            {},
-            "Load overhead type COA"
         ).catch(() => []),
         directusReq<Row[]>(
             `/items/chart_of_accounts?fields=coa_id,gl_code,account_title&limit=-1`,
@@ -392,13 +383,6 @@ async function resolveCostingAccounts(): Promise<Record<string, ResolvedAccountI
             if (code && accId) bindAccount(code, accId);
         }
     }
-
-    // Opportunistic fallback from existing ERP account tables
-    const invAcc = posId(landedSettings?.[0]?.inventory_account_id, ["coa_id", "id"]);
-    if (invAcc) bindAccount("FG_INVENTORY", invAcc);
-
-    const ovhAcc = posId(overheadTypes?.[0]?.coa_id, ["coa_id", "id"]);
-    if (ovhAcc) bindAccount("WIP_OVERHEAD", ovhAcc);
 
     return map;
 }
