@@ -9,7 +9,7 @@ import {
 } from "./lot-tracking.types";
 
 const MODULE_LOT_TRACKING_API =
-  "/api/manufacturing/overview-and-planning/production-costing/job-close-out/lot-tracking";
+  "/api/manufacturing/overview-and-planning/production-costing/production-finalization/lot-tracking";
 
 const DIRECTUS_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||

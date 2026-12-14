@@ -11,10 +11,10 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { NavUser } from "@/components/shared/app-sidebar/nav-user";
 import { loadJobCloseOutRegisterBootstrap } from "@/app/api/manufacturing/overview-and-planning/production-costing/_shared/server-helpers";
-import JobCloseOutModule from "@/modules/manufacturing-management/overview-and-planning/production-costing/job-close-out/JobCloseOutModule";
+import ProductionFinalizationModule from "@/modules/manufacturing-management/overview-and-planning/production-costing/production-finalization/ProductionFinalizationModule";
 
 export const metadata = {
-    title: "Job Close-Out | Production Costing | VOS ERP",
+    title: "Production Finalization | Production Costing | VOS ERP",
     description:
         "PAS 2 / IAS 2 job cost settlement, Finished Goods lot allocation, and Job Order close-out.",
 };
@@ -85,7 +85,7 @@ export default async function JobCloseOutPage({
             </header>
 
             <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 bg-background">
-                <JobCloseOutModule
+                <ProductionFinalizationModule
                     initialData={bootstrap.data}
                     initialError={bootstrap.error}
                     initialJobOrderId={initialJobOrderId}

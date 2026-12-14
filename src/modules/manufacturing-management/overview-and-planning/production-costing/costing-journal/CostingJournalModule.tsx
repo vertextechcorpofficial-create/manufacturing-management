@@ -42,7 +42,7 @@ import {
     exportJournalEntriesExcel,
     openJournalEntryPrintWindow,
 } from "../shared/utils/export-builders";
-import { StrictReversalModal } from "../job-close-out/components/StrictReversalModal";
+import { StrictReversalModal } from "../production-finalization/components/StrictReversalModal";
 
 type SortCol = "posted_at" | "entry_no" | "job_order_no" | "total_debit" | "status";
 

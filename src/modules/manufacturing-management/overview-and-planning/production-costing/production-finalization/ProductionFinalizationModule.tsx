@@ -27,7 +27,7 @@ interface JobCloseOutModuleProps {
     initialJobOrderId: number | null;
 }
 
-export default function JobCloseOutModule({
+export default function ProductionFinalizationModule({
     initialData,
     initialError,
     initialJobOrderId,
