@@ -286,21 +286,26 @@ export async function POST(request: Request) {
         const phTimeIso = `${phDate.getFullYear()}-${pad(phDate.getMonth() + 1)}-${pad(phDate.getDate())} ${pad(phDate.getHours())}:${pad(phDate.getMinutes())}:${pad(phDate.getSeconds())}`;
 
         // Check if this is a draft in product_manufacturing_version_draft
-        let isDraftTarget = Boolean(isDraft || draftId);
+        const explicitDraft = isDraft === true || isDraft === "true" || Boolean(draftId);
+        const explicitVersion = (isDraft === false || isDraft === "false") && !draftId;
+        let isDraftTarget = explicitDraft;
         let draftRecord: Record<string, unknown> | null = null;
 
-        if (!isDraftTarget) {
+        if (explicitDraft) {
+            const checkDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${targetId}`, { headers, cache: "no-store" });
+            if (checkDraftRes.ok) {
+                draftRecord = (await checkDraftRes.json()).data;
+            }
+            if (!draftRecord) {
+                return NextResponse.json({ error: `Draft with ID ${targetId} not found` }, { status: 404 });
+            }
+        } else if (!explicitVersion) {
             const checkDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${targetId}`, { headers, cache: "no-store" });
             if (checkDraftRes.ok) {
                 draftRecord = (await checkDraftRes.json()).data;
                 if (draftRecord && (draftRecord as { status?: string }).status === "Pending Approval") {
                     isDraftTarget = true;
                 }
-            }
-        } else {
-            const checkDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${targetId}`, { headers, cache: "no-store" });
-            if (checkDraftRes.ok) {
-                draftRecord = (await checkDraftRes.json()).data;
             }
         }
 

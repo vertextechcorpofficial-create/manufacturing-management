@@ -277,32 +277,36 @@ export default function FinishedGoodsSummaryModule() {
             });
 
             const mappedDrafts = draftList as unknown as DraftSummaryInfo[];
-            setVersions(mappedVersions);
+            const draftNames = new Set(mappedDrafts.map(d => d.version_name.trim().toLowerCase()));
+            const visibleVersions = mappedVersions.filter(
+                v => !(v.status === "Draft" && draftNames.has(v.version_name.trim().toLowerCase()))
+            );
+            setVersions(visibleVersions);
             setDrafts(mappedDrafts);
             setRawDrafts(draftList);
 
             let nextSel: VersionSelection = null;
             if (preferredSelection?.kind === "draft" && mappedDrafts.some(d => d.draft_id === preferredSelection.id)) {
                 nextSel = preferredSelection;
-            } else if (preferredSelection?.kind === "version" && mappedVersions.some(v => v.version_id === preferredSelection.id)) {
+            } else if (preferredSelection?.kind === "version" && visibleVersions.some(v => v.version_id === preferredSelection.id)) {
                 nextSel = preferredSelection;
             } else if (requestedDraftId && mappedDrafts.some(d => d.draft_id === Number(requestedDraftId))) {
                 nextSel = { kind: "draft", id: Number(requestedDraftId) };
-            } else if (requestedVersionId && mappedVersions.some(v => v.version_id === Number(requestedVersionId))) {
+            } else if (requestedVersionId && visibleVersions.some(v => v.version_id === Number(requestedVersionId))) {
                 nextSel = { kind: "version", id: Number(requestedVersionId) };
             } else {
                 const firstEditableDraft = mappedDrafts.find(d => d.status === "Draft" || d.status === "Revision Required");
                 const firstPendingDraft = mappedDrafts.find(d => d.status === "Pending Approval");
-                const primaryActive = mappedVersions.find(v => v.is_primary && v.status === "Active")
-                    || mappedVersions.find(v => v.status === "Active")
-                    || mappedVersions[0];
+                const primaryActive = visibleVersions.find(v => v.is_primary && v.status === "Active")
+                    || visibleVersions.find(v => v.status === "Active")
+                    || visibleVersions[0];
 
                 if (firstEditableDraft) nextSel = { kind: "draft", id: firstEditableDraft.draft_id };
                 else if (firstPendingDraft) nextSel = { kind: "draft", id: firstPendingDraft.draft_id };
                 else if (primaryActive) nextSel = { kind: "version", id: primaryActive.version_id };
             }
 
-            await applySelection(productId, nextSel, mappedVersions, draftList);
+            await applySelection(productId, nextSel, visibleVersions, draftList);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to load specification summary.");
         } finally {

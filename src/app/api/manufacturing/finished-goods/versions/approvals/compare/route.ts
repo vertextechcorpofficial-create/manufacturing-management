@@ -21,15 +21,21 @@ export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         const targetVersionIdParam = searchParams.get("targetVersionId");
+        const draftIdParam = searchParams.get("draftId");
+        const isDraftParam = searchParams.get("isDraft");
         const baseVersionIdParam = searchParams.get("baseVersionId");
 
-        if (!targetVersionIdParam) {
-            return NextResponse.json({ error: "Missing required query parameter: targetVersionId" }, { status: 400 });
+        const explicitDraft = isDraftParam === "true" || Boolean(draftIdParam);
+        const explicitVersion = isDraftParam === "false" && !draftIdParam;
+        const resolvedTargetIdParam = explicitDraft ? (draftIdParam || targetVersionIdParam) : targetVersionIdParam;
+
+        if (!resolvedTargetIdParam) {
+            return NextResponse.json({ error: "Missing required query parameter: targetVersionId or draftId" }, { status: 400 });
         }
 
-        const targetVersionId = Number(targetVersionIdParam);
-        if (isNaN(targetVersionId)) {
-            return NextResponse.json({ error: "Invalid targetVersionId parameter" }, { status: 400 });
+        const targetVersionId = Number(resolvedTargetIdParam);
+        if (isNaN(targetVersionId) || targetVersionId <= 0) {
+            return NextResponse.json({ error: "Invalid targetVersionId or draftId parameter" }, { status: 400 });
         }
 
         // 1. Fetch target version or draft to get product_id and specification details
@@ -37,46 +43,65 @@ export async function GET(request: Request) {
         let targetBOM: { version: ProductVersion | null; routes: RouteStep[] } = { version: null, routes: [] };
         let sourceBaseVersionId: number | null = null;
 
-        const targetRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version/${targetVersionId}`, { headers, cache: "no-store" });
-        if (targetRes.ok) {
+        const applyDraftTarget = (draft: NonNullable<Awaited<ReturnType<typeof getDraftById>>>) => {
+            productId = Number(draft.product_id);
+            sourceBaseVersionId = draft.source_version_id || null;
+            const draftRoutes = (draft.routes || []) as unknown as RouteStep[];
+            targetBOM = {
+                version: {
+                    version_id: draft.draft_id,
+                    version_name: `${draft.version_name} (Draft)`,
+                    product_id: draft.product_id,
+                    base_quantity: draft.base_quantity,
+                    expected_yield_percentage: draft.expected_yield_percentage,
+                    custom_overhead: draft.custom_overhead,
+                    status: draft.status,
+                    uom_id: draft.uom_id,
+                    is_active: false,
+                    is_primary: false,
+                    routes: draftRoutes,
+                    labor_positions: (draft.labor_positions || []) as unknown as VersionPosition[],
+                    overhead_items: (draft.overheads || []) as unknown as ProductVersion["overhead_items"]
+                } as unknown as ProductVersion,
+                routes: draftRoutes.map((r, idx) => ({
+                    ...r,
+                    sequence_order: r.sequence_order || idx + 1,
+                    bom_items: (r.bom_items || []).map((b) => ({
+                        ...b,
+                        quantity_required: b.quantity_required ?? (b as unknown as { quantity?: number }).quantity ?? 0,
+                        wastage_factor_percentage: b.wastage_factor_percentage ?? (b as unknown as { wastage_percentage?: number }).wastage_percentage ?? 0
+                    }))
+                }))
+            };
+        };
+
+        if (explicitDraft) {
+            const draft = await getDraftById(targetVersionId, { includeDeleted: false });
+            if (!draft) {
+                return NextResponse.json({ error: `Target draft with ID ${targetVersionId} not found` }, { status: 404 });
+            }
+            applyDraftTarget(draft);
+        } else if (explicitVersion) {
+            const targetRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version/${targetVersionId}`, { headers, cache: "no-store" });
+            if (!targetRes.ok) {
+                return NextResponse.json({ error: `Target version with ID ${targetVersionId} not found` }, { status: 404 });
+            }
             const targetVerData = (await targetRes.json()).data;
             productId = Number(targetVerData.product_id);
             targetBOM = await getBOMDetailsForVersion(productId, targetVersionId);
         } else {
-            // Check if target is a draft
-            const draft = await getDraftById(targetVersionId, { includeDeleted: false });
-            if (draft) {
-                productId = Number(draft.product_id);
-                sourceBaseVersionId = draft.source_version_id || null;
-                const draftRoutes = (draft.routes || []) as unknown as RouteStep[];
-                targetBOM = {
-                    version: {
-                        version_id: draft.draft_id,
-                        version_name: `${draft.version_name} (Draft)`,
-                        product_id: draft.product_id,
-                        base_quantity: draft.base_quantity,
-                        expected_yield_percentage: draft.expected_yield_percentage,
-                        custom_overhead: draft.custom_overhead,
-                        status: draft.status,
-                        uom_id: draft.uom_id,
-                        is_active: false,
-                        is_primary: false,
-                        routes: draftRoutes,
-                        labor_positions: (draft.labor_positions || []) as unknown as VersionPosition[],
-                        overhead_items: (draft.overheads || []) as unknown as ProductVersion["overhead_items"]
-                    } as unknown as ProductVersion,
-                    routes: draftRoutes.map((r, idx) => ({
-                        ...r,
-                        sequence_order: r.sequence_order || idx + 1,
-                        bom_items: (r.bom_items || []).map((b) => ({
-                            ...b,
-                            quantity_required: b.quantity_required ?? (b as unknown as { quantity?: number }).quantity ?? 0,
-                            wastage_factor_percentage: b.wastage_factor_percentage ?? (b as unknown as { wastage_percentage?: number }).wastage_percentage ?? 0
-                        }))
-                    }))
-                };
+            const targetRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version/${targetVersionId}`, { headers, cache: "no-store" });
+            if (targetRes.ok) {
+                const targetVerData = (await targetRes.json()).data;
+                productId = Number(targetVerData.product_id);
+                targetBOM = await getBOMDetailsForVersion(productId, targetVersionId);
             } else {
-                return NextResponse.json({ error: `Target version or draft with ID ${targetVersionId} not found` }, { status: 404 });
+                const draft = await getDraftById(targetVersionId, { includeDeleted: false });
+                if (draft) {
+                    applyDraftTarget(draft);
+                } else {
+                    return NextResponse.json({ error: `Target version or draft with ID ${targetVersionId} not found` }, { status: 404 });
+                }
             }
         }
 

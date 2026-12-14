@@ -360,7 +360,57 @@ export async function getActiveDraftsForProduct(
         if (!res.ok) return [];
 
         const drafts = ((await res.json()).data || []) as VersionDraftHeader[];
-        if (drafts.length === 0) return [];
+        if (drafts.length === 0) {
+            // Auto-migrate any legacy/newly-registered Draft row sitting in product_manufacturing_version
+            const legacyRes = await fetch(
+                `${DIRECTUS_URL}/items/product_manufacturing_version?filter[product_id][_eq]=${productId}&filter[status][_eq]=Draft&sort=-version_id&limit=-1`,
+                { headers, cache: "no-store" }
+            ).catch(() => null);
+            if (legacyRes && legacyRes.ok) {
+                const legacyRows = ((await legacyRes.json()).data || []).filter((v: Record<string, unknown>) => {
+                    const del = v.is_deleted === 1 || v.is_deleted === true || String(v.is_deleted) === "1";
+                    return !del;
+                });
+                if (legacyRows.length > 0) {
+                    await ensureDraftSectionReadinessSchema();
+                    const legacy = legacyRows[0] as Record<string, unknown>;
+                    const nowIso = nowUtcSql();
+                    const createDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft`, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({
+                            product_id: productId,
+                            version_name: String(legacy.version_name || "v1.0"),
+                            base_quantity: Number(legacy.base_quantity ?? 1) || 1,
+                            uom_id: legacy.uom_id ? Number(legacy.uom_id) : 1,
+                            expected_yield_percentage: Number(legacy.expected_yield_percentage ?? 100) || 100,
+                            custom_overhead: Number(legacy.custom_overhead ?? 0) || 0,
+                            status: "Draft",
+                            bom_status: "Pending",
+                            labor_status: "Pending",
+                            overhead_status: "Pending",
+                            created_by: legacy.created_by ? Number(legacy.created_by) : null,
+                            created_at: nowIso
+                        })
+                    });
+                    if (createDraftRes.ok) {
+                        const createdDraft = (await createDraftRes.json()).data as VersionDraftHeader;
+                        await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version/${legacy.version_id}`, {
+                            method: "PATCH",
+                            headers,
+                            body: JSON.stringify({
+                                status: "Archived",
+                                is_deleted: 1,
+                                updated_at: nowIso
+                            })
+                        }).catch(() => { });
+                        const full = await getDraftById(createdDraft.draft_id, options);
+                        return full ? [full] : [];
+                    }
+                }
+            }
+            return [];
+        }
 
         const resolved = await Promise.all(
             drafts.map((d) => getDraftById(d.draft_id, options))
