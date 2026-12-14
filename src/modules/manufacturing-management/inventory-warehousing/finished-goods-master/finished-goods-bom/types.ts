@@ -155,11 +155,19 @@ export interface DepartmentRecord {
     department_name: string;
 }
 
+export interface ProductionLineOption {
+    production_line_id: number;
+    line_name: string;
+    is_active?: boolean;
+}
+
 export interface WorkCenter {
     work_center_id: number;
     work_center_name: string;
     asset_id?: number | null;
     department_id?: number | null;
+    production_line_id?: number | null;
+    production_line_name?: string | null;
     overhead_cost_per_hour?: number | null;
     capacity_per_hour?: number | null;
     is_active?: boolean;
@@ -277,6 +285,8 @@ export interface RouteStep {
     version_id: number;
     work_center_id?: number | null;
     operation_id?: number | null;
+    production_line_id?: number | null;
+    production_line_name?: string | null;
     sequence_order: number;
     setup_time_hours: number;
     run_time_hours: number;

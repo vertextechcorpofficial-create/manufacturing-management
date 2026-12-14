@@ -3,7 +3,7 @@
 
 import React from "react";
 import { Plus, Trash2, Shield, Settings, Clock, Layers, Sliders, ChevronDown, ChevronUp, Calculator, AlertCircle } from "lucide-react";
-import { RouteStep, RouteBOMItem, OperationType, WorkCenter, QATemplate, Unit, VersionLaborPosition, BFFCatalogProduct } from "../types";
+import { RouteStep, RouteBOMItem, OperationType, ProductionLineOption, WorkCenter, QATemplate, Unit, VersionLaborPosition, BFFCatalogProduct } from "../types";
 import { BOMMaterialSelect } from "./BOMMaterialSelect";
 import { MaterialTypeSelect } from "./MaterialTypeSelect";
 import { CreatableSelect } from "./CreatableSelect";
@@ -65,30 +65,90 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
     setEditedVersionDetails,
     isVersionLocked = false
 }) => {
-    const operationOptions = React.useMemo(() => {
-        return operationTypes.map(op => ({
-            value: String(op.id),
-            label: op.operation_name
-        }));
-    }, [operationTypes]);
-
-    const workCenterOptions = React.useMemo(() => {
-        return workCenters.map(wc => ({
-            value: String(wc.work_center_id),
-            label: wc.work_center_name
-        }));
-    }, [workCenters]);
-
+    const [productionLines, setProductionLines] = React.useState<ProductionLineOption[]>([]);
     const [productionPositions, setProductionPositions] = React.useState<any[]>([]);
 
     React.useEffect(() => {
-        fetch("/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-bom/positions")
-            .then((res) => (res.ok ? res.json() : []))
-            .then((data) => {
-                if (Array.isArray(data)) setProductionPositions(data);
-            })
-            .catch((err) => console.error("Error loading production positions:", err));
+        Promise.all([
+            fetch("/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-bom/positions")
+                .then((res) => (res.ok ? res.json() : []))
+                .catch((err) => {
+                    console.error("Error loading production positions:", err);
+                    return [];
+                }),
+            fetch("/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-bom/production-lines")
+                .then((res) => (res.ok ? res.json() : []))
+                .catch((err) => {
+                    console.error("Error loading production lines:", err);
+                    return [];
+                }),
+        ]).then(([positionsData, linesData]) => {
+            if (Array.isArray(positionsData)) setProductionPositions(positionsData);
+            if (Array.isArray(linesData)) setProductionLines(linesData);
+        });
     }, []);
+
+    const productionLineOptions = React.useMemo(() => {
+        return productionLines.map((pl) => ({
+            value: String(pl.production_line_id),
+            label: pl.line_name,
+        }));
+    }, [productionLines]);
+
+    const resolveStepProductionLineId = React.useCallback(
+        (step: RouteStep): number | null => {
+            if (step.production_line_id && Number(step.production_line_id) > 0) {
+                return Number(step.production_line_id);
+            }
+            if (step.work_center_id) {
+                const matchedWc = workCenters.find((wc) => wc.work_center_id === step.work_center_id);
+                if (matchedWc?.production_line_id) return Number(matchedWc.production_line_id);
+            }
+            if (step.operation_id) {
+                const matchedOp = operationTypes.find((op) => op.id === step.operation_id);
+                if (matchedOp?.operation_name) {
+                    const matchedLine = productionLines.find(
+                        (pl) => pl.line_name.trim().toLowerCase() === matchedOp.operation_name.trim().toLowerCase()
+                    );
+                    if (matchedLine) return matchedLine.production_line_id;
+                }
+            }
+            return null;
+        },
+        [workCenters, operationTypes, productionLines]
+    );
+
+    const handleSelectProductionLine = (routeId: number, lineIdStr: string) => {
+        const nextLineId = lineIdStr ? parseInt(lineIdStr, 10) : null;
+        const matchedLine = nextLineId
+            ? productionLines.find((pl) => pl.production_line_id === nextLineId)
+            : null;
+        const matchedOp = matchedLine
+            ? operationTypes.find(
+                (op) => op.operation_name.trim().toLowerCase() === matchedLine.line_name.trim().toLowerCase()
+            )
+            : null;
+
+        setEditedRoutes((prev) =>
+            prev.map((r) => {
+                if (r.route_id !== routeId) return r;
+                const currentWc = r.work_center_id
+                    ? workCenters.find((wc) => wc.work_center_id === r.work_center_id)
+                    : null;
+                const keepCurrentWc =
+                    !nextLineId || (currentWc && Number(currentWc.production_line_id || 0) === nextLineId);
+
+                return {
+                    ...r,
+                    production_line_id: nextLineId,
+                    production_line_name: matchedLine?.line_name ?? null,
+                    operation_id: matchedOp ? matchedOp.id : r.operation_id,
+                    work_center_id: keepCurrentWc ? r.work_center_id : null,
+                };
+            })
+        );
+        setHasUnsavedChanges(true);
+    };
 
     const positionOptions = React.useMemo(() => {
         return productionPositions.map(p => {
@@ -915,50 +975,73 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                 </div>
 
                                 {/* Step Form Fields - clean aligned grid */}
+                                {(() => {
+                                    const stepLineId = resolveStepProductionLineId(r);
+                                    const filteredWorkCenters = stepLineId
+                                        ? workCenters.filter(
+                                            (wc) =>
+                                                Number(wc.production_line_id || 0) === stepLineId ||
+                                                wc.work_center_id === r.work_center_id
+                                        )
+                                        : workCenters;
+                                    const stepWorkCenterOptions = filteredWorkCenters.map((wc) => ({
+                                        value: String(wc.work_center_id),
+                                        label: wc.work_center_name,
+                                    }));
+
+                                    return (
                                 <div className="p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 items-start">
-                                    {/* Operation */}
+                                    {/* Production Line */}
                                     <div className="space-y-1.5">
-                                        <label htmlFor={`route-op-select-${r.route_id}`} className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide flex items-center gap-1">
-                                            <Settings className="h-3 w-3" /> Operation
+                                        <label htmlFor={`route-line-select-${r.route_id}`} className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide flex items-center gap-1">
+                                            <Settings className="h-3 w-3" /> Production Line
                                         </label>
                                         <CreatableSelect
-                                            options={operationOptions}
-                                            value={r.operation_id ? String(r.operation_id) : ""}
+                                            options={productionLineOptions}
+                                            value={stepLineId ? String(stepLineId) : ""}
                                             disabled={isVersionLocked}
-                                            onValueChange={(val) => {
-                                                handleUpdateRoute(r.route_id, "operation_id", val ? parseInt(val) : null);
-                                            }}
-                                            onCreateOption={(name) => handleCreateOperationType(name, r.route_id)}
-                                            placeholder="Select Operation..."
+                                            onValueChange={(val) => handleSelectProductionLine(r.route_id, val)}
+                                            placeholder="Select Production Line..."
                                             className="h-9 text-xs"
                                         />
                                     </div>
 
-                                    {/* Work Center */}
+                                    {/* Work Center (filtered by selected Production Line) */}
                                     <div className="space-y-1.5">
                                         <label htmlFor={`route-wc-select-${r.route_id}`} className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide flex items-center gap-1">
                                             <Layers className="h-3 w-3" /> Work Station / Center
                                         </label>
                                         <CreatableSelect
-                                            options={workCenterOptions}
+                                            options={stepWorkCenterOptions}
                                             value={r.work_center_id ? String(r.work_center_id) : ""}
                                             disabled={isVersionLocked}
                                             onValueChange={(val) => {
-                                                handleUpdateRoute(r.route_id, "work_center_id", val ? parseInt(val) : null);
-                                                const selectedWorkCenter = workCenters.find(wc => wc.work_center_id === (val ? parseInt(val) : null));
-                                                if (selectedWorkCenter && selectedWorkCenter.capacity_per_hour) {
-                                                    // Capacity applies to RUN time only: setup produces nothing.
-                                                    const runDuration = Number(r.run_time_hours) > 0 ? Number(r.run_time_hours) : 1;
-                                                    const dynamicBatchCap = parseFloat((Number(selectedWorkCenter.capacity_per_hour) * runDuration).toFixed(4));
-                                                    handleUpdateRoute(r.route_id, "step_batch_size", dynamicBatchCap);
+                                                const parsedWcId = val ? parseInt(val, 10) : null;
+                                                handleUpdateRoute(r.route_id, "work_center_id", parsedWcId);
+                                                const selectedWorkCenter = workCenters.find(wc => wc.work_center_id === parsedWcId);
+                                                if (selectedWorkCenter) {
+                                                    if (!stepLineId && selectedWorkCenter.production_line_id) {
+                                                        handleUpdateRoute(r.route_id, "production_line_id", selectedWorkCenter.production_line_id);
+                                                        if (selectedWorkCenter.production_line_name) {
+                                                            handleUpdateRoute(r.route_id, "production_line_name", selectedWorkCenter.production_line_name);
+                                                        }
+                                                    }
+                                                    if (selectedWorkCenter.capacity_per_hour) {
+                                                        // Capacity applies to RUN time only: setup produces nothing.
+                                                        const runDuration = Number(r.run_time_hours) > 0 ? Number(r.run_time_hours) : 1;
+                                                        const dynamicBatchCap = parseFloat((Number(selectedWorkCenter.capacity_per_hour) * runDuration).toFixed(4));
+                                                        handleUpdateRoute(r.route_id, "step_batch_size", dynamicBatchCap);
+                                                    }
                                                 }
                                             }}
-                                            placeholder="Select Work Center..."
+                                            placeholder={stepLineId ? "Select machine on line..." : "Select Work Center..."}
                                             className={`h-9 text-xs ${!r.work_center_id ? "border-red-500 focus:ring-red-500" : ""}`}
                                         />
                                         {!r.work_center_id ? (
                                             <span className="text-[10px] font-semibold text-red-600 block leading-tight">
-                                                Work Center required
+                                                {stepLineId && stepWorkCenterOptions.length === 0
+                                                    ? "No machines assigned to this line"
+                                                    : "Work Center required"}
                                             </span>
                                         ) : (() => {
                                             const selectedWorkCenter = workCenters.find(wc => wc.work_center_id === r.work_center_id);
@@ -1179,6 +1262,8 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                         </select>
                                     </div>
                                 </div>
+                                    );
+                                })()}
 
                                 {/* Nested BOM Ingredients Table */}
                                 <div className="border-t border-muted/50 p-4 bg-muted/5">

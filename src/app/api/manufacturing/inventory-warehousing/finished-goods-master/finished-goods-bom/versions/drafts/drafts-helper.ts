@@ -242,6 +242,7 @@ export async function getDraftById(
                 sequence_order: Number(r.sequence_order || 1),
                 operation_id: resolvedOpId,
                 operation_name: resolvedOpName,
+                production_line_id: r.production_line_id ? Number(r.production_line_id) : null,
                 work_center_id: r.work_center_id ? Number(r.work_center_id) : null,
                 run_time_hours: r.standard_time_minutes != null ? Number(r.standard_time_minutes) / 60 : 0,
                 setup_time_hours: r.setup_time_minutes != null ? Number(r.setup_time_minutes) / 60 : 0,
@@ -699,6 +700,7 @@ export async function createDraft(options: {
                 draft_id: draftId,
                 sequence_order: (r.sequence_order as number) || i + 1,
                 operation_name: opName,
+                production_line_id: r.production_line_id ? Number(r.production_line_id) : null,
                 work_center_id: r.work_center_id ? Number(r.work_center_id) : null,
                 standard_time_minutes: r.run_time_hours != null ? Math.round(Number(r.run_time_hours) * 60 * 100) / 100 : (r.standard_time_minutes ? Number(r.standard_time_minutes) : 0),
                 setup_time_minutes: r.setup_time_hours != null ? Math.round(Number(r.setup_time_hours) * 60 * 100) / 100 : (r.setup_time_minutes ? Number(r.setup_time_minutes) : 0),
@@ -1034,6 +1036,12 @@ export async function saveDraftDetails(
             }
         }
 
+        const wcLineRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_work_centers?fields=work_center_id,production_line_id&limit=-1`, { headers, cache: "no-store" });
+        const wcLineRows: Record<string, unknown>[] = wcLineRes.ok ? (await wcLineRes.json()).data || [] : [];
+        const lineByWorkCenter = new Map<number, number>(
+            wcLineRows.filter(w => Number(w.production_line_id) > 0).map(w => [Number(w.work_center_id), Number(w.production_line_id)])
+        );
+
         // Insert or update incoming routes and their BOM items
         for (let i = 0; i < routePlan.length; i++) {
             const { incoming: r, targetDraftRouteId, isNew } = routePlan[i];
@@ -1072,6 +1080,7 @@ export async function saveDraftDetails(
                 sequence_order: Number(r.sequence_order || i + 1),
                 operation_name: resolvedOpName,
                 operation_id: resolvedOpId,
+                production_line_id: r.production_line_id ? Number(r.production_line_id) : (r.work_center_id ? (lineByWorkCenter.get(Number(r.work_center_id)) ?? null) : null),
                 work_center_id: r.work_center_id ? Number(r.work_center_id) : null,
                 standard_time_minutes: stdTimeMinutes,
                 setup_time_minutes: setupTimeMinutes,
@@ -1082,7 +1091,7 @@ export async function saveDraftDetails(
             };
 
             if (!isNew && activeDraftRouteId) {
-                await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_routes/${activeDraftRouteId}`, {
+                const patchRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_routes/${activeDraftRouteId}`, {
                     method: "PATCH",
                     headers,
                     body: JSON.stringify({
@@ -1091,6 +1100,10 @@ export async function saveDraftDetails(
                         updated_at: nowIso
                     })
                 });
+                if (!patchRes.ok) {
+                    const errText = await patchRes.text().catch(() => "");
+                    throw new Error(`Failed to save route step #${baseRoutePayload.sequence_order} (${patchRes.status})${errText ? `: ${errText}` : ""}`);
+                }
             } else {
                 const newRRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_routes`, {
                     method: "POST",
@@ -1700,6 +1713,8 @@ export async function applyApprovedDraft(
             id: 0,
             draft_route_id: undefined,
             operation_id: r.operation_id ? Number(r.operation_id) : (r.operationId ? Number(r.operationId) : null),
+            production_line_id: r.production_line_id ? Number(r.production_line_id) : null,
+            production_line_name: (r.production_line_name as string) || undefined,
             step_number: (r.sequence_order as number) || (r.step_number as number),
             stage: (r.operation_name as string) || (r.stage as string),
             setup_time_hours: Number(r.setup_time_hours || 0),

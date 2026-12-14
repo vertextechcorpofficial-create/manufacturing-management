@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { GitFork, Save, CheckCircle2, Loader2, AlertCircle, RotateCcw, Plus } from "lucide-react";
@@ -24,6 +24,7 @@ import {
 } from "./components/DraftContextHeader";
 import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { VersionRecipeSkeleton } from "./components/FinishedGoodsSkeleton";
+import { ScrollTopBottomButtons } from "./components/ScrollTopBottomButtons";
 import {
     fetchCatalogAndFinishedGoods,
     fetchOperations,
@@ -38,6 +39,7 @@ import {
 } from "./services/bom-api";
 
 export default function FinishedGoodsBomModule() {
+    const containerRef = useRef<HTMLDivElement>(null);
     const searchParams = useSearchParams();
     const router = useRouter();
     const requestedProductId = searchParams.get("productId");
@@ -350,7 +352,7 @@ export default function FinishedGoodsBomModule() {
     };
 
     return (
-        <div className="space-y-4">
+        <div ref={containerRef} className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                 <div className="space-y-0.5">
                     <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
@@ -474,6 +476,8 @@ export default function FinishedGoodsBomModule() {
                     onSubmit={handleCreateVersion}
                 />
             )}
+
+            <ScrollTopBottomButtons containerRef={containerRef} />
         </div>
     );
 }
