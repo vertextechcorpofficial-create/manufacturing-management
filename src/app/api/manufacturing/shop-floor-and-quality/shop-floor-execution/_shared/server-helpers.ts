@@ -560,6 +560,74 @@ export async function fetchSpringInventoryMovements(
     });
 }
 
+export interface SpringBatchOnhandRow {
+    product_id: number;
+    branch_id: number | null;
+    mm_lot_id: number | null;
+    inventory_lot_id: number | null;
+    batch_no: string | null;
+    inventory_condition: string | null;
+    onhand_quantity: number;
+    expiration_date: string | null;
+    manufacturing_date: string | null;
+}
+
+export async function fetchSpringBatchOnhand(
+    filters: { branch?: number; product?: number; inventoryCondition?: string },
+    bearerToken: string
+): Promise<SpringBatchOnhandRow[]> {
+    const springBase = process.env.SPRING_API_BASE_URL?.trim().replace(/\/+$/, "");
+    if (!springBase) {
+        throw new TerminalApiError(503, "Batch on-hand service is not configured.");
+    }
+
+    const params = new URLSearchParams();
+    if (filters.branch) params.set("branch", String(filters.branch));
+    if (filters.product) params.set("product", String(filters.product));
+    if (filters.inventoryCondition) params.set("inventoryCondition", filters.inventoryCondition);
+
+    const hasServerFilter = params.size > 0;
+    const endpoint = hasServerFilter ? "/api/mm-batch-onhand/filter" : "/api/mm-batch-onhand/all";
+    const url = `${springBase}${endpoint}${hasServerFilter ? `?${params.toString()}` : ""}`;
+
+    const res = await fetch(url, {
+        headers: {
+            Authorization: `Bearer ${bearerToken}`,
+            Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(SPRING_TIMEOUT_MS),
+    });
+
+    const payload = (await res.json().catch(() => null)) as unknown;
+    if (!res.ok) {
+        throw new TerminalApiError(
+            res.status >= 500 ? 502 : res.status,
+            `Failed to load batch on-hand stock (${res.status}).`
+        );
+    }
+
+    const list: DirectusRow[] = Array.isArray(payload)
+        ? payload.filter(isRecord)
+        : isRecord(payload) && Array.isArray(payload.data)
+            ? payload.data.filter(isRecord)
+            : isRecord(payload) && Array.isArray(payload.content)
+                ? payload.content.filter(isRecord)
+                : [];
+
+    return list.map((raw) => ({
+        product_id: positiveInt(raw.productId ?? raw.product_id) || 0,
+        branch_id: positiveInt(raw.branchId ?? raw.branch_id),
+        mm_lot_id: positiveInt(raw.mmLotId ?? raw.mm_lot_id ?? raw.lotId ?? raw.lot_id),
+        inventory_lot_id: positiveInt(raw.inventoryLotId ?? raw.inventory_lot_id),
+        batch_no: cleanText(raw.batchNo ?? raw.batch_no),
+        inventory_condition: cleanText(raw.inventoryCondition ?? raw.inventory_condition),
+        onhand_quantity: Number(raw.onhandQuantity ?? raw.onhand_quantity ?? raw.availableQuantity ?? raw.available_quantity ?? 0) || 0,
+        expiration_date: cleanText(raw.expirationDate ?? raw.expiration_date ?? raw.expiryDate ?? raw.expiry_date),
+        manufacturing_date: cleanText(raw.manufacturingDate ?? raw.manufacturing_date),
+    }));
+}
+
 export function classifyInventoryPolicy(productTypeName: string | null, inventoryType: string | null): "FEFO" | "FIFO" {
     const combined = `${productTypeName || ""} ${inventoryType || ""}`.toLowerCase();
     return combined.includes("packag") ? "FIFO" : "FEFO";

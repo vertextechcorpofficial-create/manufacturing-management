@@ -558,7 +558,7 @@ export function ProductionStepsTab({
                                                             </span>
                                                         </div>
 
-                                                        {!isCompleted && !readOnly ? (
+                                                        {isRunning || (!isCompleted && !readOnly) ? (
                                                             <div className="flex items-center gap-1.5 pt-1">
                                                                 {isRunning ? (
                                                                     <Button
@@ -584,35 +584,36 @@ export function ProductionStepsTab({
                                                                     </Button>
                                                                 )}
 
-                                                                <DropdownMenu>
-                                                                    <DropdownMenuTrigger asChild>
-                                                                        <Button
-                                                                            type="button"
-                                                                            variant="outline"
-                                                                            size="icon-sm"
-                                                                            aria-label={`Manage ${op.name}`}
-                                                                            className="shrink-0"
-                                                                        >
-                                                                            <MoreHorizontal className="h-4 w-4" />
-                                                                        </Button>
-                                                                    </DropdownMenuTrigger>
-                                                                    <DropdownMenuContent align="end" className="w-48">
-                                                                        <DropdownMenuItem
-                                                                            onClick={() =>
-                                                                                onOpenRosterModal({
-                                                                                    mode: "swap",
-                                                                                    step,
-                                                                                    operatorUserId: op.userId,
-                                                                                    operatorName: op.name,
-                                                                                })
-                                                                            }
-                                                                            className="min-h-10 cursor-pointer"
-                                                                        >
-                                                                            <ArrowLeftRight className="mr-2 h-4 w-4" />
-                                                                            Swap Operator
-                                                                        </DropdownMenuItem>
-                                                                        {op.latestCompletedSession ? (
+                                                                {!isCompleted && !readOnly ? (
+                                                                    <DropdownMenu>
+                                                                        <DropdownMenuTrigger asChild>
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="outline"
+                                                                                size="icon-sm"
+                                                                                aria-label={`Manage ${op.name}`}
+                                                                                className="shrink-0"
+                                                                            >
+                                                                                <MoreHorizontal className="h-4 w-4" />
+                                                                            </Button>
+                                                                        </DropdownMenuTrigger>
+                                                                        <DropdownMenuContent align="end" className="w-48">
                                                                             <DropdownMenuItem
+                                                                                onClick={() =>
+                                                                                    onOpenRosterModal({
+                                                                                        mode: "swap",
+                                                                                        step,
+                                                                                        operatorUserId: op.userId,
+                                                                                        operatorName: op.name,
+                                                                                    })
+                                                                                }
+                                                                                className="min-h-10 cursor-pointer"
+                                                                            >
+                                                                                <ArrowLeftRight className="mr-2 h-4 w-4" />
+                                                                                Swap Operator
+                                                                            </DropdownMenuItem>
+                                                                            {op.latestCompletedSession ? (
+                                                                                <DropdownMenuItem
                                                                                 onClick={() =>
                                                                                     onOpenRosterModal({
                                                                                         mode: "edit-times",
@@ -648,6 +649,7 @@ export function ProductionStepsTab({
                                                                         ) : null}
                                                                     </DropdownMenuContent>
                                                                 </DropdownMenu>
+                                                                ) : null}
                                                             </div>
                                                         ) : null}
                                                     </div>

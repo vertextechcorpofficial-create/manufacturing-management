@@ -568,44 +568,55 @@ export async function topUpWipMaterial(body: Record<string, unknown>, actorUserI
         throw new TerminalApiError(422, "A valid top-up request identifier is required.");
     }
 
-    const collection = "manufacturing_job_order_material_topups";
+    const nowUtc = nowUtcSql();
+    if (!nowUtc) throw new TerminalApiError(500, "Unable to generate a valid UTC timestamp.");
+
+    const collection = "manufacturing_job_order_materials_reservations";
+    const uomId = positiveInt(matRow.uom_id);
     const rows = allocations.map((line, index) => {
         const qty = isRecord(line) ? round6(Number(line.quantity)) : 0;
         if (!isRecord(line) || qty <= 0 || !positiveInt(line.mmLotId) || !cleanText(line.batchNo)) {
             throw new TerminalApiError(422, "Each top-up needs a storage lot, batch and positive quantity.");
         }
         return {
-            request_key: operationKey,
-            line_no: index + 1,
             jo_material_id: joMaterialId,
             product_id: productId,
             branch_id: branchId,
             mm_lot_id: positiveInt(line.mmLotId),
             inventory_lot_id: positiveInt(line.inventoryLotId),
             batch_no: cleanText(line.batchNo),
-            quantity: qty,
+            uom_id: uomId,
+            reserved_quantity: qty,
+            staged_quantity: qty,
+            issued_to_wip_quantity: qty,
+            actual_used_quantity: 0,
+            returned_quantity: 0,
+            remaining_wip_quantity: qty,
+            reservation_status: "WIP",
+            staging_bin: "WIP Floor",
+            staging_operation_id: operationKey,
+            source_event_key: `wip-top-up:${jobOrderId}:${operationKey}:${index + 1}`,
+            exception_reason: remarks,
             created_by: actorUserId,
-            remarks,
+            created_at: nowUtc,
         };
     });
 
-    // Directus bulk creation and the reservation trigger share one database transaction.
-    try {
+    // Check idempotency before writing so retries do not create duplicate reservations.
+    const existing = await directusOptionalRows(
+        collection,
+        {
+            "filter[staging_operation_id][_eq]": operationKey,
+            fields: "jo_materials_reservation_id,jo_material_id,staged_quantity",
+        },
+        "Check previously submitted top-up"
+    );
+
+    if (existing.length === 0) {
         await directusPost(collection, rows, "Issue additional floor material");
-    } catch (error) {
-        const existing = await directusRows(collection, {
-            "filter[request_key][_eq]": operationKey,
-            sort: "line_no",
-        }, "Check previously submitted top-up");
-        const sameRequest = existing.length === rows.length && rows.every((row, index) =>
-            Object.entries(row).every(([key, value]) => {
-                const saved = existing[index][key];
-                return typeof value === "number" ? Number(saved) === value : saved === value;
-            })
-        );
-        if (!sameRequest) throw error;
     }
-    const totalAdded = round6(rows.reduce((sum, row) => sum + row.quantity, 0));
+
+    const totalAdded = round6(rows.reduce((sum, row) => sum + row.staged_quantity, 0));
     return {
         success: true,
         message: `Added ${totalAdded} unit(s) to floor stock for this Job Order.`,
