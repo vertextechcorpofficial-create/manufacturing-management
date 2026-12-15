@@ -5,6 +5,7 @@ import {
     calculateRouteBreakdown
 } from "../../finished-goods-master/costing";
 import { DecimalValue } from "../../decimal";
+import { calculatePerUnitMaterialRequirement } from "./production-timing";
 
 export const MANUFACTURING_MONEY_DECIMAL_SCALE = 2;
 export const MANUFACTURING_UNIT_COST_DECIMAL_SCALE = 4;
@@ -116,17 +117,70 @@ export function calculateMaterialSpend(
     );
 }
 
+export interface StandardCostMaterialLineInput {
+    targetQuantity: number;
+    quantityPerFinishedUnit: number;
+    wastageFactorPercentage?: number;
+    unitCost: number;
+    baseQuantity?: number;
+}
+
+export interface StandardCostMaterialLineResult {
+    totalQty: number;
+    unitCost: number;
+    spend: number;
+}
+
 /**
- * BOM quantities used by the planning wizard are per finished unit. Match the
- * finished-goods master material-cost rule for wastage without dividing by
- * recipe batch size.
+ * Computes the estimated total quantity and extended cost for a single BOM
+ * material line in Standard Cost Estimate. Components returned by
+ * `wizard-step-2` already have `quantity_required` normalized per finished unit
+ * (`baseQuantity` defaults to 1); pass `baseQuantity > 1` only when given raw
+ * per-batch `manufacturing_routes_bom` quantities.
  */
-export function calculateRecipeMaterialCostPerUnit(bomItems: RouteBOMCosting[]): number {
-    return calculateMaterialsCostPerUnit(bomItems.map((item) => ({
+export function calculateStandardCostEstimateMaterialLine(
+    input: StandardCostMaterialLineInput
+): StandardCostMaterialLineResult {
+    const unitCost = Math.max(0, Number(input.unitCost) || 0);
+    const totalQty = calculatePerUnitMaterialRequirement(
+        input.targetQuantity,
+        input.quantityPerFinishedUnit,
+        input.wastageFactorPercentage ?? 0,
+        input.baseQuantity ?? 1
+    );
+    const spend = roundManufacturingMoney(
+        DecimalValue.from(totalQty)
+            .multiply(unitCost)
+            .toFixed(MANUFACTURING_UNIT_COST_DECIMAL_SCALE + 4)
+    );
+    return {
+        totalQty,
+        unitCost,
+        spend
+    };
+}
+
+/**
+ * Computes direct material cost per finished unit. When raw recipe-batch BOM
+ * items (`manufacturing_routes_bom`) are passed with `baseQuantity > 1`, the
+ * batch material cost is divided by `baseQuantity` to match Finished Goods BOM
+ * and Production Costing. When `baseQuantity` is omitted (default 1), BOM
+ * quantities are assumed to already be normalized per finished unit.
+ */
+export function calculateRecipeMaterialCostPerUnit(
+    bomItems: RouteBOMCosting[],
+    baseQuantity = 1
+): number {
+    const baseQty = Number(baseQuantity);
+    if (!Number.isFinite(baseQty) || baseQty <= 0) {
+        throw new Error("Recipe base quantity must be greater than zero.");
+    }
+    const totalMaterialCost = calculateMaterialsCostPerUnit(bomItems.map((item) => ({
         quantity: Number(item.quantity_required || 0),
         unitCost: Number(item.cost_per_unit || 0),
         wastagePercent: Number(item.wastage_factor_percentage || 0)
     })));
+    return totalMaterialCost / baseQty;
 }
 
 export function calculateUnitCOGSBreakdown(

@@ -12,6 +12,7 @@ export const JOB_ORDER_STATUS = {
     IN_PRODUCTION: "In Production",
     PRODUCTION_COMPLETED: "Production Completed",
     FOR_QA_RECONCILIATION: "For QA and Reconciliation",
+    FOR_CLOSING: "For Closing",
 
     // Deprecated aliases retained while the existing UI and API callers are
     // migrated to the canonical workflow actions.
@@ -38,6 +39,7 @@ export const SHOP_FLOOR_QUEUE_STATUSES: CanonicalJobOrderStatus[] = [
     JOB_ORDER_STATUS.ON_HOLD,
     JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
     JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+    JOB_ORDER_STATUS.FOR_CLOSING,
     JOB_ORDER_STATUS.QA_HOLD,
     JOB_ORDER_STATUS.CLOSED,
     JOB_ORDER_STATUS.CANCELLED
@@ -75,6 +77,7 @@ const STATUS_BY_KEY = new Map<string, CanonicalJobOrderStatus>([
     ["finished", JOB_ORDER_STATUS.PRODUCTION_COMPLETED],
     ["for qa and reconciliation", JOB_ORDER_STATUS.FOR_QA_RECONCILIATION],
     ["completed", JOB_ORDER_STATUS.FOR_QA_RECONCILIATION],
+    ["for closing", JOB_ORDER_STATUS.FOR_CLOSING],
     ["closed", JOB_ORDER_STATUS.CLOSED],
     ["cancelled", JOB_ORDER_STATUS.CANCELLED],
     ["canceled", JOB_ORDER_STATUS.CANCELLED],
@@ -183,6 +186,7 @@ export function isActiveJobOrderStatus(value: unknown): boolean {
         JOB_ORDER_STATUS.IN_PRODUCTION,
         JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
         JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+        JOB_ORDER_STATUS.FOR_CLOSING,
         JOB_ORDER_STATUS.ON_HOLD,
         JOB_ORDER_STATUS.QA_HOLD
     );

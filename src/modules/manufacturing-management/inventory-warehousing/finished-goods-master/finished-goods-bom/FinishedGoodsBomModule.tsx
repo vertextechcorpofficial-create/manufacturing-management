@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { GitFork, Save, CheckCircle2, Loader2, AlertCircle, RotateCcw, Plus } from "lucide-react";
@@ -24,6 +24,7 @@ import {
 } from "./components/DraftContextHeader";
 import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { VersionRecipeSkeleton } from "./components/FinishedGoodsSkeleton";
+import { ScrollTopBottomButtons } from "./components/ScrollTopBottomButtons";
 import {
     fetchCatalogAndFinishedGoods,
     fetchOperations,
@@ -38,6 +39,7 @@ import {
 } from "./services/bom-api";
 
 export default function FinishedGoodsBomModule() {
+    const containerRef = useRef<HTMLDivElement>(null);
     const searchParams = useSearchParams();
     const router = useRouter();
     const requestedProductId = searchParams.get("productId");
@@ -192,7 +194,11 @@ export default function FinishedGoodsBomModule() {
             }));
 
             const mappedDrafts = draftList as unknown as DraftSummaryInfo[];
-            setVersions(mappedVersions);
+            const draftNames = new Set(mappedDrafts.map(d => d.version_name.trim().toLowerCase()));
+            const visibleVersions = mappedVersions.filter(
+                v => !(v.status === "Draft" && draftNames.has(v.version_name.trim().toLowerCase()))
+            );
+            setVersions(visibleVersions);
             setDrafts(mappedDrafts);
             setRawDrafts(draftList);
 
@@ -200,25 +206,25 @@ export default function FinishedGoodsBomModule() {
             let nextSel: VersionSelection = null;
             if (preferredSelection?.kind === "draft" && mappedDrafts.some(d => d.draft_id === preferredSelection.id)) {
                 nextSel = preferredSelection;
-            } else if (preferredSelection?.kind === "version" && mappedVersions.some(v => v.version_id === preferredSelection.id)) {
+            } else if (preferredSelection?.kind === "version" && visibleVersions.some(v => v.version_id === preferredSelection.id)) {
                 nextSel = preferredSelection;
             } else if (requestedDraftId && mappedDrafts.some(d => d.draft_id === Number(requestedDraftId))) {
                 nextSel = { kind: "draft", id: Number(requestedDraftId) };
-            } else if (requestedVersionId && mappedVersions.some(v => v.version_id === Number(requestedVersionId))) {
+            } else if (requestedVersionId && visibleVersions.some(v => v.version_id === Number(requestedVersionId))) {
                 nextSel = { kind: "version", id: Number(requestedVersionId) };
             } else {
                 const firstEditableDraft = mappedDrafts.find(d => d.status === "Draft" || d.status === "Revision Required");
                 const firstPendingDraft = mappedDrafts.find(d => d.status === "Pending Approval");
-                const primaryActive = mappedVersions.find(v => v.is_primary && v.status === "Active")
-                    || mappedVersions.find(v => v.status === "Active")
-                    || mappedVersions[0];
+                const primaryActive = visibleVersions.find(v => v.is_primary && v.status === "Active")
+                    || visibleVersions.find(v => v.status === "Active")
+                    || visibleVersions[0];
 
                 if (firstEditableDraft) nextSel = { kind: "draft", id: firstEditableDraft.draft_id };
                 else if (firstPendingDraft) nextSel = { kind: "draft", id: firstPendingDraft.draft_id };
                 else if (primaryActive) nextSel = { kind: "version", id: primaryActive.version_id };
             }
 
-            await applySelection(productId, nextSel, mappedVersions, draftList);
+            await applySelection(productId, nextSel, visibleVersions, draftList);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to load product BOM.");
         } finally {
@@ -276,6 +282,7 @@ export default function FinishedGoodsBomModule() {
                 sourceVersionId: payload.sourceVersionId ?? null,
                 sourceDraftId: payload.sourceDraftId ?? null,
                 baseQuantity: payload.baseQuantity,
+                uomId: selectedProduct.baseUomId ?? undefined,
                 expectedYieldPercentage: payload.expectedYieldPercentage
             });
             const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
@@ -323,7 +330,8 @@ export default function FinishedGoodsBomModule() {
                 details: {
                     base_quantity: baseQty,
                     expected_yield_percentage: expectedYield,
-                    is_auto_base_qty: Boolean(editedVersionDetails.is_auto_base_qty)
+                    is_auto_base_qty: Boolean(editedVersionDetails.is_auto_base_qty),
+                    uom_id: selectedProduct.baseUomId ?? undefined
                 },
                 routes: editedRoutes,
                 bomStatus: markReady ? "Ready" : undefined
@@ -350,7 +358,7 @@ export default function FinishedGoodsBomModule() {
     };
 
     return (
-        <div className="space-y-4">
+        <div ref={containerRef} className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                 <div className="space-y-0.5">
                     <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
@@ -454,6 +462,7 @@ export default function FinishedGoodsBomModule() {
                         setHasUnsavedChanges={setHasUnsavedChanges}
                         editedVersionDetails={editedVersionDetails}
                         setEditedVersionDetails={setEditedVersionDetails}
+                        productBaseUom={selectedProduct?.baseUom}
                         isVersionLocked={isVersionLocked}
                     />
                 </motion.div>
@@ -474,6 +483,8 @@ export default function FinishedGoodsBomModule() {
                     onSubmit={handleCreateVersion}
                 />
             )}
+
+            <ScrollTopBottomButtons containerRef={containerRef} />
         </div>
     );
 }

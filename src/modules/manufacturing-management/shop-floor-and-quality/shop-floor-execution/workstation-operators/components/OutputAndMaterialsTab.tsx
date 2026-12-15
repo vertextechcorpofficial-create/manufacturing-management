@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/badge";
 import { SortablePaginatedTable, type TableColumnDef } from "../../shared/components/SortablePaginatedTable";
 import { dash, formatQty, formatStockStatusLabel } from "../../shared/labels";
 import type {
-    FinishedGoodsProgressLine,
     JobOrderDetail,
     JobOrderProgressData,
     RawMaterialProgressLine,
@@ -43,20 +42,6 @@ export function OutputAndMaterialsTab({
         ),
     };
 
-    const outputRows = useMemo(
-        () => [
-            ...(progress?.finishedGoods?.salesOrders || []).map((item) => ({
-                ...item,
-                sourceType: "Customer Order",
-            })),
-            ...(progress?.finishedGoods?.bufferStock || []).map((item) => ({
-                ...item,
-                sourceType: "Buffer / Stock Build",
-            })),
-        ],
-        [progress]
-    );
-
     const materialRows = useMemo<FlatMaterialRow[]>(() => {
         const lines = progress?.rawMaterials?.lines || [];
         return lines.flatMap((line) => {
@@ -68,82 +53,6 @@ export function OutputAndMaterialsTab({
             }));
         });
     }, [progress]);
-
-    const outputColumns = useMemo<TableColumnDef<FinishedGoodsProgressLine & { sourceType: string }>[]>(
-        () => [
-            {
-                id: "orderNo",
-                header: "Order / Stock Allocation",
-                width: "30%",
-                sortable: true,
-                sortValue: (row) => row.orderNo,
-                render: (row) => (
-                    <div>
-                        <p className="font-semibold text-foreground">{dash(row.orderNo)}</p>
-                        <p className="text-xs text-muted-foreground">{row.sourceType}</p>
-                    </div>
-                ),
-            },
-            {
-                id: "target",
-                header: "Target",
-                width: "14%",
-                sortable: true,
-                align: "right",
-                sortValue: (row) => row.targetQuantity,
-                render: (row) => <span className="font-mono text-xs font-semibold tabular-nums">{formatQty(row.targetQuantity)}</span>,
-            },
-            {
-                id: "good",
-                header: "Good Output",
-                width: "14%",
-                sortable: true,
-                align: "right",
-                sortValue: (row) => row.good,
-                render: (row) => (
-                    <span className="font-mono text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {formatQty(row.good)}
-                    </span>
-                ),
-            },
-            {
-                id: "defective",
-                header: "Rejected / Defective",
-                width: "14%",
-                sortable: true,
-                align: "right",
-                sortValue: (row) => row.nad,
-                render: (row) => (
-                    <span className="font-mono text-xs tabular-nums text-destructive">
-                        {formatQty(row.nad)}
-                    </span>
-                ),
-            },
-            {
-                id: "produced",
-                header: "Total Made",
-                width: "14%",
-                sortable: true,
-                align: "right",
-                sortValue: (row) => row.totalProduced,
-                render: (row) => <span className="font-mono text-xs font-semibold tabular-nums">{formatQty(row.totalProduced)}</span>,
-            },
-            {
-                id: "remaining",
-                header: "Remaining",
-                width: "14%",
-                sortable: true,
-                align: "right",
-                sortValue: (row) => row.remaining,
-                render: (row) => (
-                    <span className="font-mono text-xs font-bold tabular-nums text-foreground">
-                        {formatQty(row.remaining)}
-                    </span>
-                ),
-            },
-        ],
-        []
-    );
 
     const materialColumns = useMemo<TableColumnDef<FlatMaterialRow>[]>(
         () => [
@@ -273,27 +182,6 @@ export function OutputAndMaterialsTab({
                     </div>
                 ))}
             </div>
-
-            {/* Linked Customer Orders & Buffer */}
-            <section className="space-y-2.5 rounded-2xl border border-border/80 bg-card p-4 sm:p-5">
-                <div>
-                    <h3 className="text-base font-bold text-foreground">Finished Goods Output Breakdown</h3>
-                    <p className="text-xs text-muted-foreground">
-                        Progress toward linked customer orders and stock buffer targets.
-                    </p>
-                </div>
-                <SortablePaginatedTable
-                    data={outputRows}
-                    columns={outputColumns}
-                    getRowKey={(r, i) => `${r.orderNo}-${i}`}
-                    searchPlaceholder="Search customer order..."
-                    isRefreshing={isRefreshing}
-                    defaultPageSize={10}
-                    minHeightClass="min-h-[220px]"
-                    emptyTitle="No linked order allocations"
-                    emptyDescription="This production order has no separate customer order or buffer breakdown rows yet."
-                />
-            </section>
 
             {/* Floor Material Balances */}
             <section className="space-y-2.5 rounded-2xl border border-border/80 bg-card p-4 sm:p-5">

@@ -6,10 +6,7 @@ import { fetchMmInventoryMovements, MmInventoryMovementError, type NormalizedMmI
 import {
     branchProductKey,
     isExpired,
-    mergeMaterialStagingMovements,
-    normalizeDirectusStagingMovement,
-    sumMovementQuantitiesByBranchProduct,
-    type MaterialStagingStockMovement
+    sumMovementQuantitiesByBranchProduct
 } from "../../material-staging/_stock";
 import { loadMmInventoryLots, loadMmLots, mmInventoryLotId, mmLotId, resolveProductUnitId } from "../../services/mm-lots.service";
 import { JOB_ORDER_STATUS } from "@/modules/manufacturing-management/job-order-status";
@@ -46,38 +43,6 @@ const RESERVABLE_QA_STATUSES = new Set([
 ]);
 
 const INVENTORY_MOVEMENT_REQUEST_CONCURRENCY = 2;
-
-async function fetchDirectusMovementFallback(
-    productIds: number[],
-    branchId: number
-): Promise<NormalizedMmInventoryMovement[]> {
-    if (productIds.length === 0) return [];
-
-    const filter = encodeURIComponent(JSON.stringify({
-        _and: [
-            { branch_id: { _eq: branchId } },
-            { product_id: { _in: productIds } }
-        ]
-    }));
-
-    try {
-        const response = await fetch(
-            `${DIRECTUS_URL}/items/inventory_movements?filter=${filter}&fields=*&limit=-1`,
-            { headers, cache: "no-store" }
-        );
-        if (!response.ok) return [];
-
-        const payload = await response.json().catch(() => null);
-        const rows = payload && typeof payload === "object" && Array.isArray((payload as any).data)
-            ? (payload as { data: Record<string, unknown>[] }).data
-            : [];
-
-        return rows.map((row) => normalizeDirectusStagingMovement(row) as unknown as NormalizedMmInventoryMovement);
-    } catch (error) {
-        console.warn("Directus inventory movement fallback could not be loaded:", error);
-        return [];
-    }
-}
 
 async function mapWithConcurrency<T, R>(
     values: T[],
@@ -184,14 +149,13 @@ export async function getAvailableInventoryLots(
                 { jo_material_id: { job_order_id: { status: { _in: ACTIVE_JOB_ORDER_STATUSES } } } }
             ]
         }))}&fields=product_id,batch_no,mm_lot_id,inventory_lot_id,reserved_quantity,staged_quantity,issued_to_wip_quantity&limit=-1`, { headers, cache: "no-store" });
-    const [springMovements, receiptsRes, yieldsRes, reservationsRes, eligibleStorageLots, inventoryLots, directusMovementsRes] = await Promise.all([
+    const [springMovements, receiptsRes, yieldsRes, reservationsRes, eligibleStorageLots, inventoryLots] = await Promise.all([
         movementRowsPromise,
         fetch(`${DIRECTUS_URL}/items/purchase_order_receiving?filter[product_id][_eq]=${numericProductId}&filter[branch_id][_eq]=${numericBranchId}&fields=purchase_order_product_id,product_id,batch_no,lot_no,qa_status,is_reverted,received_quantity,mm_lot_id,expiry_date,manufacturing_date,created_at&limit=-1`, { headers, cache: "no-store" }),
         fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_yield_ledger?filter[job_order_id][product_id][_eq]=${numericProductId}&fields=lot_number,qa_status,job_order_id.product_id&limit=-1`, { headers, cache: "no-store" }),
         reservationsResPromise,
         loadMmLots({ branchId: numericBranchId, unitId: productUnitId }),
-        loadMmInventoryLots({ branchId: numericBranchId, productId: numericProductId, onlyActive: true }),
-        fetch(`${DIRECTUS_URL}/items/inventory_movements?filter[branch_id][_eq]=${numericBranchId}&filter[product_id][_eq]=${numericProductId}&fields=*&limit=-1`, { headers, cache: "no-store" }).catch(() => null)
+        loadMmInventoryLots({ branchId: numericBranchId, productId: numericProductId, onlyActive: true })
     ]);
     const eligibleStorageLotIds = new Set(
         eligibleStorageLots
@@ -208,15 +172,8 @@ export async function getAvailableInventoryLots(
     const receipts = receiptsRes.ok ? (await receiptsRes.json()).data || [] : [];
     const yields = yieldsRes.ok ? (await yieldsRes.json()).data || [] : [];
     const reservations = reservationsRes?.ok ? (await reservationsRes.json()).data || [] : [];
-    const directusMovements = directusMovementsRes?.ok
-        ? (((await directusMovementsRes.json()).data || []) as unknown[])
-            .filter((row: unknown): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
-            .map(normalizeDirectusStagingMovement)
-        : [];
-    // Spring is the canonical movement ledger used by Lot Management. Directus
-    // is only a fallback for environments where that ledger has no rows; merging
-    // both sources double-counts the same stock movements.
-    const movements = springMovements.length > 0 ? springMovements : directusMovements;
+    // Spring Boot /api/mm-inventory-movements is the authoritative movement view.
+    const movements = springMovements;
 
     type InventoryMetadata = {
         inventoryLotId: number;
@@ -700,44 +657,16 @@ export async function getProductInventoryAndSafetyStock(
                     branch: bId,
                     product: productId
                 })
-            ).catch(async (error) => {
-                if (!(error instanceof MmInventoryMovementError) || error.status !== 429) throw error;
-
-                console.warn("Spring inventory movements are rate-limited; using the Directus movement fallback for the planning preview.");
-                return [await fetchDirectusMovementFallback(allProductIds, bId)];
-            })
+            )
             : fetchMmInventoryMovements({
                 branch: bId,
                 product: null
             }).then((rows) => [rows]);
 
-        const stagingMovementFilter = encodeURIComponent(JSON.stringify({
-            _and: [
-                { branch_id: { _eq: bId } },
-                { product_id: { _in: allProductIds } },
-                { remarks: { _contains: "[MM-MATERIAL-STAGING]" } }
-            ]
-        }));
-        const stagingMovementsPromise = fetch(
-            `${DIRECTUS_URL}/items/inventory_movements?filter=${stagingMovementFilter}&fields=movement_id,product_id,branch_id,quantity,remarks&limit=-1`,
-            { headers, cache: "no-store" }
-        )
-            .then(async (response) => {
-                if (!response.ok) return [];
-                const payload = await response.json().catch(() => null);
-                if (!Array.isArray(payload?.data)) return [];
-                return payload.data.map((row: Record<string, unknown>) => normalizeDirectusStagingMovement(row));
-            })
-            .catch((error) => {
-                console.warn("Directus material-staging movements could not be loaded for Main Store On-Hand:", error);
-                return [];
-            });
-
-        const [recRes, yieldRes, movementResponses, stagingMovements, versionsRes, unitsRes, inventoryLotsRes] = await Promise.all([
+        const [recRes, yieldRes, movementResponses, versionsRes, unitsRes, inventoryLotsRes] = await Promise.all([
             fetch(`${DIRECTUS_URL}/items/purchase_order_receiving?${recFilter}filter[branch_id][_eq]=${bId}&limit=-1`, { headers, cache: "no-store" }),
             fetch(`${DIRECTUS_URL}/items/manufacturing_job_order_yield_ledger?${yieldFilter}fields=*,job_order_id.product_id,job_order_id.job_order_no&limit=-1`, { headers, cache: "no-store" }),
             movementResponsesPromise,
-            stagingMovementsPromise,
             fetch(`${DIRECTUS_URL}/items/product_manufacturing_version?filter=${versionFilter}&fields=product_id&limit=-1`, { headers, cache: "no-store" }),
             fetch(`${DIRECTUS_URL}/items/units?limit=-1`, { headers, cache: "no-store" }),
             fetch(`${DIRECTUS_URL}/items/mm_inventory_lots?filter=${inventoryLotFilter}&fields=inventory_lot_id,product_id,branch_id,lot_id,batch_no,qa_status,expiry_date,manufacturing_date,status&limit=-1`, { headers, cache: "no-store" }).catch(() => null)
@@ -745,10 +674,7 @@ export async function getProductInventoryAndSafetyStock(
 
         const receipts = recRes.ok ? (await recRes.json()).data || [] : [];
         const yields = yieldRes.ok ? (await yieldRes.json()).data || [] : [];
-        const movements = mergeMaterialStagingMovements<NormalizedMmInventoryMovement | MaterialStagingStockMovement>(
-            movementResponses.flat(),
-            stagingMovements
-        );
+        const movements = movementResponses.flat();
         const mainStoreStockByBranchProduct = sumMovementQuantitiesByBranchProduct(movements);
         const versionData = versionsRes.ok ? (await versionsRes.json()).data || [] : [];
         const unitsData = unitsRes.ok ? (await unitsRes.json()).data || [] : [];

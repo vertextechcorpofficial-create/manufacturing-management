@@ -108,6 +108,7 @@ export async function submitCancellationOrReturn(
 
 export async function fetchAssignableWorkstations(jobOrderId?: number, signal?: AbortSignal): Promise<{
     data: WorkCenterInfo[];
+    productionLines: Array<{ production_line_id: number; line_name: string }>;
     applicableWorkCenterIds: number[];
     routeOptions: Array<{
         joRouteId: number;
@@ -122,6 +123,9 @@ export async function fetchAssignableWorkstations(jobOrderId?: number, signal?: 
     const json = await parseJsonOrThrow<Record<string, unknown>>(res, "Unable to load workstations.");
     return {
         data: Array.isArray(json.data) ? (json.data as WorkCenterInfo[]) : [],
+        productionLines: Array.isArray(json.productionLines)
+            ? (json.productionLines as Array<{ production_line_id: number; line_name: string }>)
+            : [],
         applicableWorkCenterIds: Array.isArray(json.applicableWorkCenterIds) ? (json.applicableWorkCenterIds as number[]) : [],
         routeOptions: Array.isArray(json.routeOptions) ? (json.routeOptions as Array<{
             joRouteId: number;

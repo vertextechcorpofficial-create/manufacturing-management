@@ -16,6 +16,32 @@ import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } 
  * ============================================================================
  */
 
+function parsePositiveId(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "object") {
+        const obj = value as { unit_id?: unknown; id?: unknown };
+        const nested = Number(obj.unit_id ?? obj.id);
+        return Number.isFinite(nested) && nested > 0 ? nested : null;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+async function resolveProductUomId(productId: number): Promise<number | null> {
+    if (!Number.isFinite(productId) || productId <= 0) return null;
+    try {
+        const res = await fetch(
+            `${DIRECTUS_URL}/items/products/${productId}?fields=unit_of_measurement`,
+            { headers, cache: "no-store" }
+        );
+        if (!res.ok) return null;
+        const data = (await res.json()).data;
+        return parsePositiveId(data?.unit_of_measurement);
+    } catch {
+        return null;
+    }
+}
+
 export interface VersionDraftHeader {
     draft_id: number;
     product_id: number;
@@ -150,6 +176,7 @@ export async function getDraftById(
                 sequence_order: Number(r.sequence_order || 1),
                 operation_id: resolvedOpId,
                 operation_name: resolvedOpName,
+                production_line_id: r.production_line_id ? Number(r.production_line_id) : null,
                 work_center_id: r.work_center_id ? Number(r.work_center_id) : null,
                 run_time_hours: r.standard_time_minutes != null ? Number(r.standard_time_minutes) / 60 : 0,
                 setup_time_hours: r.setup_time_minutes != null ? Number(r.setup_time_minutes) / 60 : 0,
@@ -443,7 +470,14 @@ export async function createDraft(options: {
 
     // 4. Resolve baseline values
     const baseQuantity = Number(options.baseQuantity ?? sourceVer?.base_quantity ?? 1);
-    const uomId = Number(options.uomId ?? sourceVer?.uom_id ?? 1);
+    const productUomId = await resolveProductUomId(productId);
+    const uomId =
+        parsePositiveId(options.uomId) ??
+        productUomId ??
+        parsePositiveId(sourceVer?.uom_id);
+    if (!uomId) {
+        throw new Error(`Product #${productId} is missing a valid unit of measurement (uom_id).`);
+    }
     const expectedYieldPercentage = Number(options.expectedYieldPercentage ?? sourceVer?.expected_yield_percentage ?? 100);
     const customOverhead = Number(options.customOverhead ?? sourceVer?.custom_overhead ?? 0);
 
@@ -509,6 +543,7 @@ export async function createDraft(options: {
                 draft_id: draftId,
                 sequence_order: (r.sequence_order as number) || i + 1,
                 operation_name: opName,
+                production_line_id: r.production_line_id ? Number(r.production_line_id) : null,
                 work_center_id: r.work_center_id ? Number(r.work_center_id) : null,
                 standard_time_minutes: r.run_time_hours != null ? Math.round(Number(r.run_time_hours) * 60 * 100) / 100 : (r.standard_time_minutes ? Number(r.standard_time_minutes) : 0),
                 setup_time_minutes: r.setup_time_hours != null ? Math.round(Number(r.setup_time_hours) * 60 * 100) / 100 : (r.setup_time_minutes ? Number(r.setup_time_minutes) : 0),
@@ -709,6 +744,13 @@ export async function saveDraftDetails(
         if (data.details.base_quantity !== undefined) headerUpdate.base_quantity = Number(data.details.base_quantity);
         if (data.details.expected_yield_percentage !== undefined) headerUpdate.expected_yield_percentage = Number(data.details.expected_yield_percentage);
         if (data.details.custom_overhead !== undefined) headerUpdate.custom_overhead = Number(data.details.custom_overhead);
+        const incomingUomId = parsePositiveId(data.details.uom_id);
+        if (incomingUomId) {
+            headerUpdate.uom_id = incomingUomId;
+        } else if (!parsePositiveId(draft.uom_id)) {
+            const productUomId = await resolveProductUomId(Number(draft.product_id));
+            if (productUomId) headerUpdate.uom_id = productUomId;
+        }
 
         await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${draftId}`, {
             method: "PATCH",
@@ -770,6 +812,12 @@ export async function saveDraftDetails(
             }
         }
 
+        const wcLineRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_work_centers?fields=work_center_id,production_line_id&limit=-1`, { headers, cache: "no-store" });
+        const wcLineRows: Record<string, unknown>[] = wcLineRes.ok ? (await wcLineRes.json()).data || [] : [];
+        const lineByWorkCenter = new Map<number, number>(
+            wcLineRows.filter(w => Number(w.production_line_id) > 0).map(w => [Number(w.work_center_id), Number(w.production_line_id)])
+        );
+
         // Insert or update incoming routes and their BOM items
         for (let i = 0; i < routePlan.length; i++) {
             const { incoming: r, targetDraftRouteId, isNew } = routePlan[i];
@@ -808,6 +856,7 @@ export async function saveDraftDetails(
                 sequence_order: Number(r.sequence_order || i + 1),
                 operation_name: resolvedOpName,
                 operation_id: resolvedOpId,
+                production_line_id: r.production_line_id ? Number(r.production_line_id) : (r.work_center_id ? (lineByWorkCenter.get(Number(r.work_center_id)) ?? null) : null),
                 work_center_id: r.work_center_id ? Number(r.work_center_id) : null,
                 standard_time_minutes: stdTimeMinutes,
                 setup_time_minutes: setupTimeMinutes,
@@ -1370,11 +1419,18 @@ export async function applyApprovedDraft(
         }
 
         // 6. INSERT new row in product_manufacturing_version
+        const resolvedVersionUomId = (await resolveProductUomId(Number(draft.product_id))) ?? parsePositiveId(draft.uom_id);
+        if (!resolvedVersionUomId) {
+            return {
+                success: false,
+                error: `Cannot promote draft #${draft.draft_id}: product #${draft.product_id} is missing a valid unit of measurement (uom_id).`
+            };
+        }
         const newVerPayload = {
             product_id: draft.product_id,
             version_name: draft.version_name,
             base_quantity: draft.base_quantity,
-            uom_id: draft.uom_id,
+            uom_id: resolvedVersionUomId,
             expected_yield_percentage: draft.expected_yield_percentage,
             custom_overhead: draft.custom_overhead,
             status: "Active",
@@ -1408,6 +1464,8 @@ export async function applyApprovedDraft(
             id: 0,
             draft_route_id: undefined,
             operation_id: r.operation_id ? Number(r.operation_id) : (r.operationId ? Number(r.operationId) : null),
+            production_line_id: r.production_line_id ? Number(r.production_line_id) : null,
+            production_line_name: (r.production_line_name as string) || undefined,
             step_number: (r.sequence_order as number) || (r.step_number as number),
             stage: (r.operation_name as string) || (r.stage as string),
             setup_time_hours: Number(r.setup_time_hours || 0),

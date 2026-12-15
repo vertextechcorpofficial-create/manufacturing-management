@@ -5,7 +5,7 @@ import { normalizeOperatorAssignments, synchronizeJobOrderOperatorAssignments } 
 import { getBOMDetailsForVersion } from "../../finished-goods/versions/versions-helper";
 import { calculateProductionMetrics } from "@/modules/manufacturing-management/planning-engineering/utils/production-metrics";
 import { calculateRecipeMaterialCostPerUnit, roundManufacturingUnitCost } from "@/modules/manufacturing-management/planning-engineering/utils/cogs-helper";
-import { calculateFullBatchTarget, calculateReleaseMaterialRequirementPlan, readUomId, resolveProductionShiftHours, roundProductionValue } from "@/modules/manufacturing-management/planning-engineering/utils/production-timing";
+import { calculateFullBatchTarget, calculateReleaseMaterialRequirementPlan, normalizeBomQuantityPerFinishedUnit, readUomId, resolveProductionShiftHours, roundProductionValue } from "@/modules/manufacturing-management/planning-engineering/utils/production-timing";
 import { groupMaterialRequirements } from "@/modules/manufacturing-management/planning-engineering/utils/material-requirement-groups";
 
 async function readDirectusRows(collection: string, filter: string): Promise<Record<string, any>[]> {
@@ -93,7 +93,10 @@ async function rebuildDraftWorkplan(
         if (sourceCount > 0 && recipeCount > 0) productionTarget *= sourceCount / recipeCount;
         metricsTargetUomId = readUomId(version.uom_id) || normalizedTargetUomId;
     }
-    productionTarget = calculateFullBatchTarget(productionTarget, baseQuantity);
+    const useExactTargetQuantity = Boolean(patchData.use_exact_target_quantity ?? patchData.useExactTargetQuantity);
+    if (!useExactTargetQuantity) {
+        productionTarget = calculateFullBatchTarget(productionTarget, baseQuantity);
+    }
 
     const bomItems = routes.flatMap((route: any) => Array.isArray(route.bom_items) ? route.bom_items : []);
     const materialCostPerUnit = roundManufacturingUnitCost(calculateRecipeMaterialCostPerUnit(
@@ -101,7 +104,8 @@ async function rebuildDraftWorkplan(
             quantity_required: Number(item.quantity_required || 0),
             wastage_factor_percentage: Number(item.wastage_factor_percentage || 0),
             cost_per_unit: Number(item.cost_per_unit || 0)
-        }))
+        })),
+        baseQuantity
     ));
     const metrics = calculateProductionMetrics({
         targetQuantity: productionTarget,
@@ -124,7 +128,7 @@ async function rebuildDraftWorkplan(
             work_center_capacity_per_hour: Number(route.work_center?.capacity_per_hour || 0)
         })),
         bomItems: bomItems.map((item: any) => ({
-            quantity_required: Number(item.quantity_required || 0),
+            quantity_required: normalizeBomQuantityPerFinishedUnit(Number(item.quantity_required || 0), baseQuantity),
             wastage_factor_percentage: Number(item.wastage_factor_percentage || 0),
             cost_per_unit: Number(item.cost_per_unit || 0)
         })),
@@ -142,7 +146,9 @@ async function rebuildDraftWorkplan(
             productionTarget,
             productionTarget,
             Number(item.quantity_required || 0),
-            Number(item.wastage_factor_percentage || 0)
+            Number(item.wastage_factor_percentage || 0),
+            undefined,
+            baseQuantity
         ).plannedRequired
     }));
     const groupedRequirements = groupMaterialRequirements(requirements, {
@@ -235,10 +241,9 @@ async function rebuildDraftWorkplan(
         };
     });
 
-    const [existingMaterials, existingRoutes, existingOperations, children, allocations] = await Promise.all([
+    const [existingMaterials, existingRoutes, children, allocations] = await Promise.all([
         readDirectusRows("manufacturing_job_order_materials", `filter[job_order_id][_eq]=${jobOrderId}&fields=*`),
         readDirectusRows("manufacturing_job_order_routes", `filter[job_order_id][_eq]=${jobOrderId}&fields=*`),
-        readDirectusRows("manufacturing_job_order_operations", `filter[job_order_id][_eq]=${jobOrderId}&fields=*`),
         readDirectusRows("manufacturing_job_orders", `filter[parent_job_order_id][_eq]=${jobOrderId}&fields=job_order_id&limit=1`),
         readDirectusRows("manufacturing_job_order_allocations", `filter[job_order_id][_eq]=${jobOrderId}&fields=id,allocated_quantity&limit=1`)
     ]);
@@ -279,14 +284,13 @@ async function rebuildDraftWorkplan(
     };
     const restoreOld = async () => {
         for (const item of [...created].reverse()) await deleteDirectusRow(item.collection, item.row, item.idFields).catch(() => undefined);
-        const restoreOrder = ["manufacturing_job_order_materials", "manufacturing_job_order_routes", "manufacturing_job_order_operations"];
+        const restoreOrder = ["manufacturing_job_order_materials", "manufacturing_job_order_routes"];
         for (const item of [...removed].filter((entry) => entry.collection !== "manufacturing_job_order_route_operators")
             .sort((left, right) => restoreOrder.indexOf(left.collection) - restoreOrder.indexOf(right.collection))) {
             const snapshot = { ...item.row };
             delete snapshot.id;
             delete snapshot.jo_material_id;
             delete snapshot.jo_route_id;
-            delete snapshot.jo_operation_id;
             await fetch(`${DIRECTUS_URL}/items/${item.collection}`, {
                 method: "POST", headers, body: JSON.stringify(snapshot), cache: "no-store"
             }).catch(() => undefined);
@@ -308,13 +312,10 @@ async function rebuildDraftWorkplan(
             await deleteDirectusRow("manufacturing_job_order_route_operators", row, ["jo_route_operator_id"]);
             removed.push({ collection: "manufacturing_job_order_route_operators", row, idFields: ["jo_route_operator_id"] });
         }
-        await remove("manufacturing_job_order_operations", existingOperations, ["jo_operation_id"]);
         await remove("manufacturing_job_order_routes", existingRoutes, ["jo_route_id"]);
         await remove("manufacturing_job_order_materials", existingMaterials, ["jo_material_id"]);
 
         for (const route of routePayloads) {
-            const operation = await createDirectusRow("manufacturing_job_order_operations", route.operation);
-            created.push({ collection: "manufacturing_job_order_operations", row: operation, idFields: ["jo_operation_id"] });
             let createdRoute: Record<string, any>;
             try {
                 createdRoute = await createDirectusRow("manufacturing_job_order_routes", route.route);

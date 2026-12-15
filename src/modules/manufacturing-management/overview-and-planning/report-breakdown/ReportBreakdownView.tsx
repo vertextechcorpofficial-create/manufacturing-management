@@ -37,6 +37,8 @@ interface ReportBreakdownViewProps {
     machines: MachineItem[];
     tickets: BreakdownTicket[];
     nowMs: number;
+    initialMachineId?: number | null;
+    initialDescription?: string;
     onCreateTicket: (input: CreateTicketInput) => Promise<BreakdownTicket>;
     onPatchTicket: (ticketId: number, input: TicketPatchInput) => Promise<BreakdownTicket>;
     onUploadMedia: (file: File) => Promise<MediaAttachmentInput>;
@@ -50,16 +52,20 @@ export function ReportBreakdownView({
     machines,
     tickets,
     nowMs,
+    initialMachineId = null,
+    initialDescription = "",
     onCreateTicket,
     onPatchTicket,
     onUploadMedia,
     onOpenTicket,
     onSubmitted,
 }: ReportBreakdownViewProps) {
-    const [machineIdStr, setMachineIdStr] = useState("");
+    const [machineIdStr, setMachineIdStr] = useState(() =>
+        initialMachineId && initialMachineId > 0 ? String(initialMachineId) : ""
+    );
     const [category, setCategory] = useState("");
     const [severity, setSeverity] = useState<TicketSeverity | "">("");
-    const [description, setDescription] = useState("");
+    const [description, setDescription] = useState(() => initialDescription);
     const [productionStopped, setProductionStopped] = useState(true);
     const [media, setMedia] = useState<MediaAttachmentInput[]>([]);
     const [uploading, setUploading] = useState(false);

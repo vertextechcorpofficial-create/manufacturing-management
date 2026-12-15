@@ -78,9 +78,20 @@ export const VersionReviewModal: React.FC<VersionReviewModalProps> = ({
             setLoading(true);
             setErrorMsg(null);
             try {
-                const targetId = item.version_id;
+                const isDraftItem = Boolean(item.is_draft || item.draft_id);
+                const targetId = isDraftItem ? (item.draft_id ?? item.version_id) : item.version_id;
                 const baseId = item.base_version_id || "";
-                const url = `/api/manufacturing/finished-goods/versions/approvals/compare?targetVersionId=${targetId}${baseId ? `&baseVersionId=${baseId}` : ""}`;
+                const params = new URLSearchParams({
+                    targetVersionId: String(targetId),
+                    isDraft: isDraftItem ? "true" : "false",
+                });
+                if (isDraftItem) {
+                    params.set("draftId", String(targetId));
+                }
+                if (baseId) {
+                    params.set("baseVersionId", String(baseId));
+                }
+                const url = `/api/manufacturing/finished-goods/versions/approvals/compare?${params.toString()}`;
 
                 const res = await fetch(url, { signal: controller.signal });
                 const json = await res.json().catch(() => ({}));
@@ -138,8 +149,11 @@ export const VersionReviewModal: React.FC<VersionReviewModalProps> = ({
 
         setSubmitting(true);
 
+        const isDraftItem = Boolean(item.is_draft || item.draft_id);
         const payload: DecisionPayload = {
             versionId: item.version_id,
+            isDraft: isDraftItem,
+            draftId: isDraftItem ? (item.draft_id ?? item.version_id) : null,
             action: action,
             setActive: action === "approve" ? setActive : false,
             remarks: remarks.trim() || undefined,

@@ -10,6 +10,7 @@ import {
 import {
     calculateMaterialSpend,
     calculateRecipeMaterialCostPerUnit,
+    calculateStandardCostEstimateMaterialLine,
     formatManufacturingMoney,
     formatManufacturingUnitCostForDisplay,
     roundManufacturingMoney
@@ -24,6 +25,7 @@ import {
     calculateReleaseMaterialRequirementPlan,
     calculateRequiredBatchCount,
     formatProductionValue,
+    normalizeBomQuantityPerFinishedUnit,
     normalizeProductionOutputQuantity,
     resolveProductionShiftHours
 } from "./production-timing";
@@ -766,3 +768,48 @@ assert.throws(
 );
 
 assert.equal(formatProductionValue(0.04925), "0.0493");
+
+// Recipe-batch BOM scaling regression (Bihon E2E: baseQuantity = 10 PCS, 100% yield,
+// BOM authored per base batch = 1 BAG Flour, 1 BAG Starch, 10 PCS Inner Wrapper).
+assert.equal(normalizeBomQuantityPerFinishedUnit(1, 10), 0.1);
+assert.equal(normalizeBomQuantityPerFinishedUnit(10, 10), 1);
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(10, 1, 0, 10)), "1.0000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(10, 10, 0, 10)), "10.0000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(20, 1, 0, 10)), "2.0000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(5, 1, 0, 10)), "0.5000");
+assert.equal(formatProductionValue(calculatePerUnitMaterialRequirement(3, 1, 0, 3)), "1.0000");
+assert.equal(
+    formatProductionValue(calculateMaterialRequirementPlan(10, 10, 1, 0, 10).plannedRequired),
+    "1.0000"
+);
+assert.equal(
+    formatProductionValue(calculateReleaseMaterialRequirementPlan(10, 10, 1, 0, undefined, 10).plannedRequired),
+    "1.0000"
+);
+assert.equal(
+    formatProductionValue(calculateReleaseMaterialRequirementPlan(10, 10, 10, 0, undefined, 10).plannedRequired),
+    "10.0000"
+);
+assert.equal(
+    formatProductionValue(calculateRecipeMaterialCostPerUnit([
+        { quantity_required: 1, cost_per_unit: 300 },
+        { quantity_required: 1, cost_per_unit: 291.54 },
+        { quantity_required: 10, cost_per_unit: 5 }
+    ], 10)),
+    "64.1540"
+);
+
+// Standard Cost Estimate breakdown regression (Palm Oil E2E: base_quantity = 1500 BOX,
+// target_quantity = 10 BOX, raw batch qty = 18000 L -> wizard-step-2 normalizes to 12 L/BOX).
+// Breakdown must multiply normalized per-unit qty by targetQuantity (120 L), never divide by baseQuantity again (0.08 L).
+const palmOilPerBox = normalizeBomQuantityPerFinishedUnit(18000, 1500);
+assert.equal(palmOilPerBox, 12);
+const palmOilEstimateLine = calculateStandardCostEstimateMaterialLine({
+    targetQuantity: 10,
+    quantityPerFinishedUnit: palmOilPerBox,
+    wastageFactorPercentage: 0,
+    unitCost: 24.0549
+});
+assert.equal(palmOilEstimateLine.totalQty, 120);
+assert.notEqual(palmOilEstimateLine.totalQty, 0.08);
+assert.equal(palmOilEstimateLine.spend, 2886.59);

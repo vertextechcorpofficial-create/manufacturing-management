@@ -15,7 +15,7 @@ import CostingJournalModule from "@/modules/manufacturing-management/overview-an
 
 export const metadata = {
     title: "Costing Journal | Production Costing | VOS ERP",
-    description: "Immutable PAS 2 / IAS 2 Job Close-Out journal entries and reversals.",
+    description: "Immutable PAS 2 / IAS 2 Producation Finalization journal entries and reversals.",
 };
 
 export const runtime = "nodejs";

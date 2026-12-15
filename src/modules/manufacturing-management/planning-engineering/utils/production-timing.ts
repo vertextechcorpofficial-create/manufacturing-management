@@ -175,22 +175,46 @@ function requireNonNegativeProductionNumber(value: number, label: string): numbe
 }
 
 /**
- * BOM quantities in manufacturing_routes_bom are normalized to one finished
- * output unit. Batch sizing affects the finished output target, not the BOM
- * quantity basis.
+ * Converts a recipe-batch BOM quantity (`manufacturing_routes_bom.quantity_required`,
+ * authored for one full recipe base batch) into the per-finished-unit quantity.
+ */
+export function normalizeBomQuantityPerFinishedUnit(
+    quantityRequiredPerBatch: number,
+    baseQuantity: number
+): number {
+    const quantity = requireNonNegativeProductionNumber(Number(quantityRequiredPerBatch), "BOM quantity required");
+    const base = requirePositiveProductionNumber(baseQuantity, "Recipe base quantity");
+
+    return Number(
+        DecimalValue.from(quantity)
+            .divideRounded(DecimalValue.from(base), 8)
+            .toFixed(8)
+    );
+}
+
+/**
+ * Calculates required material quantity for a given output quantity.
+ * When `baseQuantity` > 1 is provided, `quantityRequired` is treated as the
+ * recipe-batch quantity (`manufacturing_routes_bom.quantity_required` for one
+ * full `base_quantity` batch) and divided by `baseQuantity` before scaling.
+ * When `baseQuantity` is omitted (default 1), `quantityRequired` is already
+ * normalized to one finished output unit.
  */
 export function calculatePerUnitMaterialRequirement(
     outputQuantity: number,
     quantityPerFinishedUnit: number,
-    wastageFactorPercentage = 0
+    wastageFactorPercentage = 0,
+    baseQuantity = 1
 ): number {
     const output = requireNonNegativeProductionNumber(Number(outputQuantity), "Output quantity");
     const quantity = requireNonNegativeProductionNumber(Number(quantityPerFinishedUnit), "BOM quantity required");
     const wastage = requireNonNegativeProductionNumber(Number(wastageFactorPercentage), "BOM wastage percentage");
+    const base = requirePositiveProductionNumber(baseQuantity, "Recipe base quantity");
 
     return Number(
         DecimalValue.from(output)
             .multiply(quantity)
+            .divideRounded(DecimalValue.from(base), 8)
             .multiply(DecimalValue.from(1).add(DecimalValue.from(wastage).divideRounded(100, 8)))
             .toFixed(PRODUCTION_DECIMAL_SCALE)
     );
@@ -200,26 +224,30 @@ export function calculateMaterialRequirementPlan(
     requestedQuantity: number,
     plannedQuantity: number,
     quantityPerFinishedUnit: number,
-    wastageFactorPercentage = 0
+    wastageFactorPercentage = 0,
+    baseQuantity = 1
 ): MaterialRequirementPlan {
     const requested = requireNonNegativeProductionNumber(Number(requestedQuantity), "Requested output quantity");
     const planned = requireNonNegativeProductionNumber(Number(plannedQuantity), "Planned output quantity");
+    const base = requirePositiveProductionNumber(baseQuantity, "Recipe base quantity");
     if (DecimalValue.from(planned).add(BATCH_BOUNDARY_TOLERANCE).compare(DecimalValue.from(requested)) < 0) {
         throw new Error("Planned output quantity cannot be less than requested output quantity.");
     }
 
     return {
         quantityBasis: "PER_FINISHED_UNIT",
-        quantityPerFinishedUnit: roundProductionValue(Number(quantityPerFinishedUnit)),
+        quantityPerFinishedUnit: roundProductionValue(
+            normalizeBomQuantityPerFinishedUnit(Number(quantityPerFinishedUnit), base)
+        ),
         wastageFactorPercentage: roundProductionValue(Number(wastageFactorPercentage)),
-        demandRequired: calculatePerUnitMaterialRequirement(requested, quantityPerFinishedUnit, wastageFactorPercentage),
-        plannedRequired: calculatePerUnitMaterialRequirement(planned, quantityPerFinishedUnit, wastageFactorPercentage)
+        demandRequired: calculatePerUnitMaterialRequirement(requested, quantityPerFinishedUnit, wastageFactorPercentage, base),
+        plannedRequired: calculatePerUnitMaterialRequirement(planned, quantityPerFinishedUnit, wastageFactorPercentage, base)
     };
 }
 
 /**
  * Release Production Run uses the displayed net output target and the BOM
- * quantity as the complete per-unit requirement; applying BOM wastage again
+ * quantity as the complete requirement; applying BOM wastage again
  * would double-count it for this flow.
  */
 export function calculateReleaseMaterialRequirementPlan(
@@ -227,7 +255,8 @@ export function calculateReleaseMaterialRequirementPlan(
     plannedQuantity: number,
     quantityPerFinishedUnit: number,
     wastageFactorPercentage: number,
-    netOutputTargetQuantity?: number | null
+    netOutputTargetQuantity?: number | null,
+    baseQuantity = 1
 ): MaterialRequirementPlan {
     const netOutputTarget = Number(netOutputTargetQuantity);
     if (Number.isFinite(netOutputTarget) && netOutputTarget > 0) {
@@ -236,7 +265,8 @@ export function calculateReleaseMaterialRequirementPlan(
             normalizedNetOutputTarget,
             normalizedNetOutputTarget,
             quantityPerFinishedUnit,
-            0
+            0,
+            baseQuantity
         );
     }
 
@@ -244,7 +274,8 @@ export function calculateReleaseMaterialRequirementPlan(
         requestedQuantity,
         plannedQuantity,
         quantityPerFinishedUnit,
-        wastageFactorPercentage
+        wastageFactorPercentage,
+        baseQuantity
     );
 }
 

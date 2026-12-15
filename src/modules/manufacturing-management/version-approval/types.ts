@@ -30,6 +30,8 @@ export interface VersionApprovalItem {
     remarks?: string | null;
     base_version_id?: number | null;
     approved_by_name?: string | null;
+    is_draft?: boolean;
+    draft_id?: number | null;
 }
 
 export interface VersionApprovalKPISummary {
@@ -117,6 +119,8 @@ export interface VersionComparisonData {
 
 export interface DecisionPayload {
     versionId: number;
+    draftId?: number | null;
+    isDraft?: boolean;
     action: "approve" | "reject" | "request_revision" | "revision";
     setActive?: boolean;
     remarks?: string;

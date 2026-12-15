@@ -46,6 +46,7 @@ export interface Product {
     identityKey?: string | null;
     barcode: string;
     baseUom: string;
+    baseUomId?: number | null;
     expectedYieldPercent: number;
     yield_factor?: number;
     standard_scrap_rate?: number;

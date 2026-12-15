@@ -158,7 +158,7 @@ export const VersionApprovalTable: React.FC<VersionApprovalTableProps> = ({
                     </TableHeader>
                     <TableBody>
                         {paginatedItems.map((item) => (
-                            <TableRow key={item.id} className="border-b border-border/60 hover:bg-muted/40">
+                            <TableRow key={`${item.is_draft ? "draft" : "version"}-${item.draft_id ?? item.version_id ?? item.id}`} className="border-b border-border/60 hover:bg-muted/40">
                                 <TableCell>
                                     <div className="va-product-cell">
                                         <div className="va-product-name-row">
