@@ -7,6 +7,7 @@ import type {
     BadOrderQueueItem,
     BadOrderSourceType,
     DispositionAction,
+    DispositionLotAllocationInput,
     QueueFilterMeta,
     QueueFilters,
     SelectedTarget,
@@ -126,6 +127,10 @@ export function useBadOrderDisposition() {
             reworkRouteIds?: number[];
             targetBranchId?: number | null;
             targetMmLotId?: number | null;
+            targetBatchNo?: string | null;
+            targetManufacturingDate?: string | null;
+            targetExpiryDate?: string | null;
+            allocations?: DispositionLotAllocationInput[];
             rejectionReasonId?: number | null;
             remarks?: string;
             idempotencyKey: string;

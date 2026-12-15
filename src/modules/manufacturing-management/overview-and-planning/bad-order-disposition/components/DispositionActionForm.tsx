@@ -1,14 +1,24 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, RefreshCcw, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Package, RefreshCcw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { SearchableSelect, type SearchableSelectOption } from "./SearchableSelect";
-import type { BadOrderDetailResponse, BadOrderSourceType, DispositionAction } from "../types";
+import {
+    BadOrderLotBatchModal,
+    type LotBatchSelectionResult,
+} from "./BadOrderLotBatchModal";
+import type { LotAllocationGroup } from "@/modules/manufacturing-management/shared/types/lot-tracking.types";
+import type {
+    BadOrderDetailResponse,
+    BadOrderSourceType,
+    DispositionAction,
+    DispositionLotAllocationInput,
+} from "../types";
 
 interface DispositionActionFormProps {
     detail: BadOrderDetailResponse;
@@ -22,6 +32,10 @@ interface DispositionActionFormProps {
         reworkRouteIds?: number[];
         targetBranchId?: number | null;
         targetMmLotId?: number | null;
+        targetBatchNo?: string | null;
+        targetManufacturingDate?: string | null;
+        targetExpiryDate?: string | null;
+        allocations?: DispositionLotAllocationInput[];
         rejectionReasonId?: number | null;
         remarks?: string;
         idempotencyKey: string;
@@ -55,7 +69,9 @@ export function DispositionActionForm({
     );
     const [selectedRouteIds, setSelectedRouteIds] = useState<number[]>([]);
     const [targetBranchId, setTargetBranchId] = useState(String(defaultGoodBranchId));
-    const [targetLotId, setTargetLotId] = useState("none");
+    const [lotModalOpen, setLotModalOpen] = useState(false);
+    const [lotAllocations, setLotAllocations] = useState<DispositionLotAllocationInput[]>([]);
+    const [rawLotGroups, setRawLotGroups] = useState<LotAllocationGroup[]>([]);
     const [rejectionReasonId, setRejectionReasonId] = useState("");
     const [remarks, setRemarks] = useState("");
     const [localError, setLocalError] = useState<string | null>(null);
@@ -85,18 +101,42 @@ export function DispositionActionForm({
         }));
     }, [action, badStockBranches, goodStockBranches]);
 
-    const filteredLots = useMemo<SearchableSelectOption[]>(() => {
+    const branchLots = useMemo(() => {
         const bId = Number(targetBranchId);
-        return [
-            { value: "none", label: "Auto / Unspecified Lot" },
-            ...lots
-                .filter((l) => !bId || l.branchId === bId)
-                .map((l) => ({
-                    value: String(l.lotId),
-                    label: l.lotName,
-                })),
-        ];
+        return lots.filter((l) => !bId || l.branchId === bId);
     }, [lots, targetBranchId]);
+
+    const handleLotModalConfirm = (result: LotBatchSelectionResult) => {
+        if (result.lot_allocations && result.lot_allocations.length > 0) {
+            setRawLotGroups(result.lot_allocations);
+            const flattened: DispositionLotAllocationInput[] = [];
+            for (const group of result.lot_allocations) {
+                for (const b of group.batches) {
+                    const q = Number(b.quantity) || 0;
+                    if (q <= 0) continue;
+                    flattened.push({
+                        targetMmLotId: group.lot_id > 0 ? group.lot_id : null,
+                        quantity: q,
+                        targetBatchNo: b.batch_no?.trim() || null,
+                        targetManufacturingDate: b.manufacturing_date || null,
+                        targetExpiryDate: b.expiry_date || null,
+                    });
+                }
+            }
+            setLotAllocations(flattened);
+        } else {
+            setRawLotGroups([]);
+            setLotAllocations([
+                {
+                    targetMmLotId: result.lot_id && result.lot_id > 0 ? result.lot_id : null,
+                    quantity: Number(quantity) || item.remainingQuantity,
+                    targetBatchNo: result.batch_no?.trim() || null,
+                    targetManufacturingDate: result.manufacturing_date || null,
+                    targetExpiryDate: result.expiry_date || null,
+                },
+            ]);
+        }
+    };
 
     const reasonOptions = useMemo<SearchableSelectOption[]>(
         () =>
@@ -129,6 +169,14 @@ export function DispositionActionForm({
             setLocalError("Select at least one route / production line for Rework.");
             return;
         }
+        if (action === "APPROVE") {
+            const parsedTarget = Number(targetBranchId);
+            const validGoodBranch = goodStockBranches.some((b) => b.id === parsedTarget);
+            if (!parsedTarget || !validGoodBranch) {
+                setLocalError("Please select a valid Good / Finished Goods branch.");
+                return;
+            }
+        }
         if (action === "REJECT") {
             if (!rejectionReasonId) {
                 setLocalError("Select a rejection reason.");
@@ -145,6 +193,9 @@ export function DispositionActionForm({
                 ? crypto.randomUUID()
                 : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+        const normalizedAllocations: DispositionLotAllocationInput[] | undefined =
+            action !== "REWORK" && lotAllocations.length > 0 ? lotAllocations : undefined;
+
         const ok = await onCommit({
             sourceType: item.sourceType,
             sourceReferenceId: item.sourceReferenceId,
@@ -158,7 +209,7 @@ export function DispositionActionForm({
                     : action === "REJECT"
                       ? Number(targetBranchId) || defaultBadBranchId
                       : null,
-            targetMmLotId: targetLotId === "none" ? null : Number(targetLotId),
+            allocations: normalizedAllocations,
             rejectionReasonId: action === "REJECT" ? Number(rejectionReasonId) : null,
             remarks: remarks.trim() || undefined,
             idempotencyKey,
@@ -200,6 +251,8 @@ export function DispositionActionForm({
                     onClick={() => {
                         setAction("REJECT");
                         setTargetBranchId(String(defaultBadBranchId));
+                        setLotAllocations([]);
+                        setRawLotGroups([]);
                         setLocalError(null);
                     }}
                 >
@@ -213,7 +266,8 @@ export function DispositionActionForm({
                     onClick={() => {
                         setAction("APPROVE");
                         setTargetBranchId(String(defaultGoodBranchId));
-                        setTargetLotId("none");
+                        setLotAllocations([]);
+                        setRawLotGroups([]);
                         setLocalError(null);
                     }}
                 >
@@ -248,15 +302,21 @@ export function DispositionActionForm({
                 {action !== "REWORK" && (
                     <div className="space-y-1.5">
                         <Label>
-                            {action === "APPROVE"
-                                ? "Target Good / Finished Goods Branch"
-                                : "Target Bad Order Branch"}
+                            {action === "APPROVE" ? (
+                                <>
+                                    Target Good / Finished Goods Branch{" "}
+                                    <span className="text-destructive">*</span>
+                                </>
+                            ) : (
+                                "Target Bad Order Branch"
+                            )}
                         </Label>
                         <SearchableSelect
                             value={targetBranchId}
                             onValueChange={(val) => {
                                 setTargetBranchId(val);
-                                setTargetLotId("none");
+                                setLotAllocations([]);
+                                setRawLotGroups([]);
                             }}
                             options={branchOptions}
                             placeholder="Select branch..."
@@ -265,15 +325,73 @@ export function DispositionActionForm({
                     </div>
                 )}
 
-                {action === "APPROVE" && (
+                {(action === "APPROVE" || action === "REJECT") && (
                     <div className="space-y-1.5 sm:col-span-2">
-                        <Label>Target Lot (Optional)</Label>
-                        <SearchableSelect
-                            value={targetLotId}
-                            onValueChange={setTargetLotId}
-                            options={filteredLots}
-                            placeholder="Select target lot..."
-                            searchPlaceholder="Search lot..."
+                        <Label>Target Lot &amp; Batch Allocation</Label>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-xs">
+                            <div className="space-y-0.5">
+                                {lotAllocations.length === 0 ? (
+                                    <div>
+                                        <span className="text-muted-foreground">Default: </span>
+                                        <strong>Auto-select active branch lot</strong>
+                                        {" • "}
+                                        <span className="text-muted-foreground">Batch: </span>
+                                        <strong className="font-mono">
+                                            {item.batchNo || "Auto"}
+                                        </strong>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-0.5">
+                                        <div className="font-medium text-emerald-700 dark:text-emerald-400">
+                                            {lotAllocations.length} lot allocation(s) configured (
+                                            {lotAllocations.reduce((s, a) => s + a.quantity, 0)}{" "}
+                                            {item.uomLabel})
+                                        </div>
+                                        <div className="text-[11px] text-muted-foreground">
+                                            {lotAllocations
+                                                .map((a) => {
+                                                    const lotObj = branchLots.find(
+                                                        (l) => l.lotId === a.targetMmLotId
+                                                    );
+                                                    return `${lotObj?.lotName ?? "Auto Lot"} (${a.quantity} ${item.uomLabel})`;
+                                                })
+                                                .join(" • ")}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => setLotModalOpen(true)}
+                            >
+                                <Package className="mr-1.5 h-3.5 w-3.5" />
+                                Allocate Lots &amp; Batches
+                            </Button>
+                        </div>
+                        <BadOrderLotBatchModal
+                            open={lotModalOpen}
+                            onOpenChange={setLotModalOpen}
+                            branchId={Number(targetBranchId) || undefined}
+                            productId={item.productId}
+                            productName={item.productName}
+                            productCode={item.productCode}
+                            productUomId={item.unitId}
+                            productUomName={item.uomLabel}
+                            requestedQuantity={Number(quantity) || item.remainingQuantity}
+                            returnType={action === "REJECT" ? "Bad Stock" : "Good Stock"}
+                            adjustmentType="IN"
+                            mode="CREATE_OR_ASSIGN"
+                            initialValues={{
+                                batch_no: item.batchNo ?? "",
+                                manufacturing_date: item.manufacturingDate ?? "",
+                                expiry_date: item.expiryDate ?? "",
+                                qa_status: action === "APPROVE" ? "GOOD" : "DAMAGED",
+                            }}
+                            initialLotAllocations={rawLotGroups.length > 0 ? rawLotGroups : undefined}
+                            onConfirm={handleLotModalConfirm}
                         />
                     </div>
                 )}

@@ -28,6 +28,36 @@ export const commitDispositionSchema = z
         reworkRouteIds: z.array(z.coerce.number().int().positive()).optional().default([]),
         targetBranchId: z.coerce.number().int().positive().nullable().optional(),
         targetMmLotId: z.coerce.number().int().positive().nullable().optional(),
+        targetBatchNo: z.string().trim().max(255).nullable().optional(),
+        targetManufacturingDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .optional(),
+        targetExpiryDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .nullable()
+            .optional(),
+        allocations: z
+            .array(
+                z.object({
+                    targetMmLotId: z.coerce.number().int().positive().nullable().optional(),
+                    quantity: z.coerce.number().positive("Allocation quantity must be > 0."),
+                    targetBatchNo: z.string().trim().max(255).nullable().optional(),
+                    targetManufacturingDate: z
+                        .string()
+                        .regex(/^\d{4}-\d{2}-\d{2}$/)
+                        .nullable()
+                        .optional(),
+                    targetExpiryDate: z
+                        .string()
+                        .regex(/^\d{4}-\d{2}-\d{2}$/)
+                        .nullable()
+                        .optional(),
+                })
+            )
+            .optional(),
         rejectionReasonId: z.coerce.number().int().positive().nullable().optional(),
         remarks: z.string().trim().max(2000).optional(),
         idempotencyKey: z.string().trim().min(8).max(120).optional(),

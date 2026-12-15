@@ -5,6 +5,7 @@ export type {
     BranchOption,
     DispositionAction,
     DispositionHistoryItem,
+    DispositionLotAllocationInput,
     DispositionQueueStatus,
     LotOption,
     ProductFilterOption,

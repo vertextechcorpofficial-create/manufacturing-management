@@ -109,6 +109,172 @@ export async function findDispositionByIdempotencyKey(
     return rows[0] ?? null;
 }
 
+export async function resolveOrCreateTargetInventoryLot(input: {
+    targetBranchId: number;
+    requestedMmLotId: number | null;
+    productId: number;
+    batchNo: string;
+    manufacturingDate: string | null;
+    expiryDate: string | null;
+    unitCost: number;
+    action: "APPROVE" | "REJECT";
+    dispositionNo: string;
+    remarks: string | null;
+    actorId: number;
+    createdAt?: string;
+}): Promise<{ targetMmLotId: number | null; targetInventoryLotId: number | null }> {
+    let resolvedLotId: number | null = null;
+
+    if (input.requestedMmLotId) {
+        const matched = await fetchDirectus("mm_lots", {
+            limit: "1",
+            "filter[lot_id][_eq]": String(input.requestedMmLotId),
+            "filter[branch_id][_eq]": String(input.targetBranchId),
+            fields: "lot_id",
+        }).catch(() => []);
+        if (matched[0]) {
+            resolvedLotId = posId(matched[0].lot_id);
+        }
+    }
+
+    if (!resolvedLotId) {
+        const branchLots = await fetchDirectus("mm_lots", {
+            limit: "1",
+            sort: "lot_id",
+            "filter[branch_id][_eq]": String(input.targetBranchId),
+            "filter[status][_eq]": "ACTIVE",
+            fields: "lot_id",
+        }).catch(() => []);
+        if (branchLots[0]) {
+            resolvedLotId = posId(branchLots[0].lot_id);
+        }
+    }
+
+    if (!resolvedLotId) {
+        return { targetMmLotId: null, targetInventoryLotId: null };
+    }
+
+    const findExistingInventoryLot = async (): Promise<number | null> => {
+        const existing = await fetchDirectus("mm_inventory_lots", {
+            limit: "1",
+            "filter[lot_id][_eq]": String(resolvedLotId),
+            "filter[product_id][_eq]": String(input.productId),
+            "filter[batch_no][_eq]": input.batchNo,
+            fields: "inventory_lot_id",
+        }).catch(() => []);
+        return existing[0] ? posId(existing[0].inventory_lot_id) : null;
+    };
+
+    const existingId = await findExistingInventoryLot();
+    if (existingId) {
+        return { targetMmLotId: resolvedLotId, targetInventoryLotId: existingId };
+    }
+
+    try {
+        const created = await createDirectusItem<Row>("mm_inventory_lots", {
+            lot_id: resolvedLotId,
+            branch_id: input.targetBranchId,
+            product_id: input.productId,
+            batch_no: input.batchNo,
+            manufacturing_date: input.manufacturingDate,
+            expiry_date: input.expiryDate,
+            unit_cost: input.unitCost,
+            qa_status: input.action === "APPROVE" ? "GOOD" : "DAMAGED",
+            status: "ACTIVE",
+            source_type: "BAD_ORDER_DISPOSITION",
+            source_reference: input.dispositionNo,
+            remarks: input.remarks || `Created via Bad Order Disposition (${input.dispositionNo})`,
+            created_by: input.actorId,
+            ...(input.createdAt ? { created_at: input.createdAt } : {}),
+        });
+        return {
+            targetMmLotId: resolvedLotId,
+            targetInventoryLotId: posId(created.inventory_lot_id),
+        };
+    } catch {
+        // Handle concurrent duplicate-key creation gracefully by re-querying
+        const retryId = await findExistingInventoryLot();
+        return { targetMmLotId: resolvedLotId, targetInventoryLotId: retryId };
+    }
+}
+
+export async function createReworkJobOrder(input: {
+    sourceType: BadOrderSourceType;
+    sourceReferenceId: number;
+    sourceReferenceNo: string;
+    dispositionNo: string;
+    branchId: number;
+    productId: number;
+    versionId: number;
+    quantity: number;
+    unitId: number | null;
+    routes: Array<{
+        route_id: number;
+        work_center_id: number | null;
+        operation_id: number;
+        sequence_order: number;
+    }>;
+    remarks: string | null;
+    actorId: number;
+    createdAt?: string;
+    ymdCompact?: string;
+}): Promise<{ jobOrderId: number; jobOrderNo: string }> {
+    const ymd =
+        input.ymdCompact ??
+        (() => {
+            const now = new Date();
+            return [
+                now.getFullYear(),
+                String(now.getMonth() + 1).padStart(2, "0"),
+                String(now.getDate()).padStart(2, "0"),
+            ].join("");
+        })();
+    const rand = Math.floor(1000 + Math.random() * 9000);
+    const jobOrderNo = `JO-RWK-${ymd}-${rand}`;
+
+    const createdJo = await createDirectusItem<Row>("manufacturing_job_orders", {
+        parent_job_order_id: input.sourceType === "JOB_ORDER" ? input.sourceReferenceId : null,
+        job_order_no: jobOrderNo,
+        branch_id: input.branchId,
+        product_id: input.productId,
+        version_id: input.versionId,
+        target_quantity: input.quantity,
+        status: "Draft",
+        planning_stage: "job_order_request",
+        primary_work_center_id: input.routes[0]?.work_center_id ?? null,
+        uom_id: input.unitId,
+        created_by: input.actorId,
+        ...(input.createdAt ? { created_at: input.createdAt } : {}),
+        remarks:
+            input.remarks
+                ? `Rework from ${input.sourceReferenceNo} (${input.dispositionNo}): ${input.remarks}`
+                : `Rework from ${input.sourceReferenceNo} (${input.dispositionNo})`,
+    });
+
+    const jobOrderId = num(createdJo.job_order_id, 0);
+
+    if (jobOrderId > 0 && input.routes.length > 0) {
+        await Promise.all(
+            input.routes.map((r, idx) =>
+                createDirectusItem("manufacturing_job_order_routes", {
+                    job_order_id: jobOrderId,
+                    sequence_order: r.sequence_order || idx + 1,
+                    work_center_id: r.work_center_id ?? 1,
+                    operation_id: r.operation_id || 1,
+                    planned_setup_hours: 0,
+                    planned_run_hours: 0,
+                    estimated_labor_cost: 0,
+                    status: "Pending",
+                    routing_id: r.route_id,
+                    requires_qa: 0,
+                }).catch(() => null)
+            )
+        );
+    }
+
+    return { jobOrderId, jobOrderNo };
+}
+
 export async function fetchBadOrderQueue(filters: {
     search?: string;
     sourceType?: BadOrderSourceType;
@@ -633,7 +799,7 @@ export async function fetchBadOrderDetail(
     const item = queue.items.find((i) => i.sourceDetailId === sourceDetailId);
     if (!item) return null;
 
-    const [routeBundle, reasonsRaw, lotsRaw, historyRaw] = await Promise.all([
+    const [routeBundle, reasonsRaw, lotsRaw, unitsRaw, historyRaw] = await Promise.all([
         fetchProductAlignedRoutes(item.productId, item.versionId),
         fetchDirectus("qa_rejection_reasons", {
             limit: "-1",
@@ -645,7 +811,11 @@ export async function fetchBadOrderDetail(
             limit: "-1",
             "filter[status][_eq]": "ACTIVE",
             sort: "lot_name",
-            fields: "lot_id,lot_name,branch_id,unit_id",
+            fields: "lot_id,lot_name,branch_id,unit_id,max_batch_capacity",
+        }).catch(() => []),
+        fetchDirectus("units", {
+            limit: "-1",
+            fields: "unit_id,unit_name,unit_shortcut",
         }).catch(() => []),
         fetchDirectus("mm_rejection_dispositions", {
             limit: "-1",
@@ -660,6 +830,7 @@ export async function fetchBadOrderDetail(
                 "target_branch_id",
                 "target_mm_lot_id",
                 "rework_routes_json",
+                "rework_job_order_id",
                 "rejection_reason_id",
                 "remarks",
                 "status",
@@ -672,14 +843,27 @@ export async function fetchBadOrderDetail(
     const userIds = historyRaw
         .map((h) => posId(h.created_by))
         .filter((id): id is number => id !== null);
-    const users = await fetchByIds(
-        "user",
-        "user_id",
-        userIds,
-        "user_id,user_fname,user_lname,user_email"
-    ).catch(() => []);
+    const reworkJoIds = historyRaw
+        .map((h) => posId(h.rework_job_order_id))
+        .filter((id): id is number => id !== null);
+
+    const [users, reworkJos] = await Promise.all([
+        fetchByIds(
+            "user",
+            "user_id",
+            userIds,
+            "user_id,user_fname,user_lname,user_email"
+        ).catch(() => []),
+        fetchByIds(
+            "manufacturing_job_orders",
+            "job_order_id",
+            reworkJoIds,
+            "job_order_id,job_order_no"
+        ).catch(() => []),
+    ]);
 
     const userMap = new Map(users.map((u) => [posId(u.user_id)!, u]));
+    const reworkJoMap = new Map(reworkJos.map((j) => [posId(j.job_order_id)!, str(j.job_order_no)]));
     const branchMap = new Map(queue.meta.branches.map((b) => [b.id, b]));
     const lotMap = new Map(lotsRaw.map((l) => [posId(l.lot_id)!, l]));
     const reasonMap = new Map(reasonsRaw.map((r) => [posId(r.id)!, r]));
@@ -688,6 +872,7 @@ export async function fetchBadOrderDetail(
         const tgtBranchId = posId(h.target_branch_id);
         const tgtLotId = posId(h.target_mm_lot_id);
         const rId = posId(h.rejection_reason_id);
+        const reworkJoId = posId(h.rework_job_order_id);
         const actorId = num(h.created_by, 0);
 
         let reworkRoutes: ReworkRouteSnapshot[] = [];
@@ -712,6 +897,8 @@ export async function fetchBadOrderDetail(
             targetLotId: tgtLotId,
             targetLotName: tgtLotId ? str(lotMap.get(tgtLotId)?.lot_name, `Lot #${tgtLotId}`) : null,
             reworkRoutes,
+            reworkJobOrderId: reworkJoId,
+            reworkJobOrderNo: reworkJoId ? (reworkJoMap.get(reworkJoId) ?? `JO #${reworkJoId}`) : null,
             reasonId: rId,
             reasonName: rId ? str(reasonMap.get(rId)?.reason_name, `Reason #${rId}`) : null,
             remarks: nullableStr(h.remarks),
@@ -729,12 +916,22 @@ export async function fetchBadOrderDetail(
         category: nullableStr(r.category),
     }));
 
-    const lots: LotOption[] = lotsRaw.map((l) => ({
-        lotId: num(l.lot_id),
-        lotName: str(l.lot_name),
-        branchId: num(l.branch_id),
-        unitId: num(l.unit_id),
-    }));
+    const unitMap = new Map(unitsRaw.map((u) => [posId(u.unit_id)!, u]));
+
+    const lots: LotOption[] = lotsRaw.map((l) => {
+        const lotId = num(l.lot_id);
+        const uId = num(l.unit_id);
+        const unit = unitMap.get(uId);
+        return {
+            lotId,
+            lotName: str(l.lot_name),
+            branchId: num(l.branch_id),
+            unitId: uId,
+            unitLabel: str(unit?.unit_shortcut || unit?.unit_name, "pcs"),
+            maxBatchCapacity: num(l.max_batch_capacity, 0),
+            currentStock: 0,
+        };
+    });
 
     return {
         item,

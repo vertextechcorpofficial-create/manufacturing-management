@@ -53,6 +53,17 @@ export interface LotOption {
     lotName: string;
     branchId: number;
     unitId: number;
+    unitLabel: string;
+    maxBatchCapacity: number;
+    currentStock: number;
+}
+
+export interface DispositionLotAllocationInput {
+    targetMmLotId?: number | null;
+    quantity: number;
+    targetBatchNo?: string | null;
+    targetManufacturingDate?: string | null;
+    targetExpiryDate?: string | null;
 }
 
 export interface ProductFilterOption {
@@ -100,6 +111,8 @@ export interface DispositionHistoryItem {
     targetLotId: number | null;
     targetLotName: string | null;
     reworkRoutes: ReworkRouteSnapshot[];
+    reworkJobOrderId: number | null;
+    reworkJobOrderNo: string | null;
     reasonId: number | null;
     reasonName: string | null;
     remarks: string | null;
