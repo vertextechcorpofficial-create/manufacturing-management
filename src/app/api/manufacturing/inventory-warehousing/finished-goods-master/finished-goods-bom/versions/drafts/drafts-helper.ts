@@ -18,6 +18,32 @@ import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } 
 
 export type DraftSectionStatus = "Pending" | "Ready" | "Inherited" | "Needs Recheck" | "N/A";
 
+function parsePositiveId(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "object") {
+        const obj = value as { unit_id?: unknown; id?: unknown };
+        const nested = Number(obj.unit_id ?? obj.id);
+        return Number.isFinite(nested) && nested > 0 ? nested : null;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+async function resolveProductUomId(productId: number): Promise<number | null> {
+    if (!Number.isFinite(productId) || productId <= 0) return null;
+    try {
+        const res = await fetch(
+            `${DIRECTUS_URL}/items/products/${productId}?fields=unit_of_measurement`,
+            { headers, cache: "no-store" }
+        );
+        if (!res.ok) return null;
+        const data = (await res.json()).data;
+        return parsePositiveId(data?.unit_of_measurement);
+    } catch {
+        return null;
+    }
+}
+
 let sectionReadinessSchemaChecked = false;
 export async function ensureDraftSectionReadinessSchema(): Promise<void> {
     if (sectionReadinessSchemaChecked) return;
@@ -374,6 +400,7 @@ export async function getActiveDraftsForProduct(
                 if (legacyRows.length > 0) {
                     await ensureDraftSectionReadinessSchema();
                     const legacy = legacyRows[0] as Record<string, unknown>;
+                    const migratedUomId = (await resolveProductUomId(productId)) ?? parsePositiveId(legacy.uom_id);
                     const nowIso = nowUtcSql();
                     const createDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft`, {
                         method: "POST",
@@ -382,7 +409,7 @@ export async function getActiveDraftsForProduct(
                             product_id: productId,
                             version_name: String(legacy.version_name || "v1.0"),
                             base_quantity: Number(legacy.base_quantity ?? 1) || 1,
-                            uom_id: legacy.uom_id ? Number(legacy.uom_id) : 1,
+                            uom_id: migratedUomId ?? 1,
                             expected_yield_percentage: Number(legacy.expected_yield_percentage ?? 100) || 100,
                             custom_overhead: Number(legacy.custom_overhead ?? 0) || 0,
                             status: "Draft",
@@ -657,7 +684,15 @@ export async function createDraft(options: {
 
     // 4. Resolve baseline values
     const baseQuantity = Number(options.baseQuantity ?? sourceVer?.base_quantity ?? sourceDraftFull?.base_quantity ?? 1);
-    const uomId = Number(options.uomId ?? sourceVer?.uom_id ?? sourceDraftFull?.uom_id ?? 1);
+    const productUomId = await resolveProductUomId(productId);
+    const uomId =
+        parsePositiveId(options.uomId) ??
+        productUomId ??
+        parsePositiveId(sourceVer?.uom_id) ??
+        parsePositiveId(sourceDraftFull?.uom_id);
+    if (!uomId) {
+        throw new Error(`Product #${productId} is missing a valid unit of measurement (uom_id).`);
+    }
     const expectedYieldPercentage = Number(options.expectedYieldPercentage ?? sourceVer?.expected_yield_percentage ?? sourceDraftFull?.expected_yield_percentage ?? 100);
     const customOverhead = Number(options.customOverhead ?? sourceVer?.custom_overhead ?? sourceDraftFull?.custom_overhead ?? 0);
 
@@ -974,6 +1009,13 @@ export async function saveDraftDetails(
         }
         if (data.details.custom_overhead !== undefined) headerUpdate.custom_overhead = Number(data.details.custom_overhead);
         if (data.details.is_auto_base_qty !== undefined) headerUpdate.is_auto_base_qty = data.details.is_auto_base_qty ? 1 : 0;
+        const incomingUomId = parsePositiveId(data.details.uom_id);
+        if (incomingUomId) {
+            headerUpdate.uom_id = incomingUomId;
+        } else if (!parsePositiveId(draft.uom_id)) {
+            const productUomId = await resolveProductUomId(Number(draft.product_id));
+            if (productUomId) headerUpdate.uom_id = productUomId;
+        }
 
         // Stale Cost Guard: changing base_quantity or expected_yield_percentage flips Ready/Inherited DL & MOH to Needs Recheck
         if (batchBasisChanged) {
@@ -1717,13 +1759,20 @@ export async function applyApprovedDraft(
 
         // 6. INSERT new row in product_manufacturing_version (preserving lineage + N/A status)
         await ensureDraftSectionReadinessSchema();
+        const resolvedVersionUomId = (await resolveProductUomId(Number(draft.product_id))) ?? parsePositiveId(draft.uom_id);
+        if (!resolvedVersionUomId) {
+            return {
+                success: false,
+                error: `Cannot promote draft #${draft.draft_id}: product #${draft.product_id} is missing a valid unit of measurement (uom_id).`
+            };
+        }
         const newVerPayload = {
             product_id: draft.product_id,
             source_version_id: draft.source_version_id || null,
             copied_from_name: draft.copied_from_name || null,
             version_name: draft.version_name,
             base_quantity: draft.base_quantity,
-            uom_id: draft.uom_id,
+            uom_id: resolvedVersionUomId,
             expected_yield_percentage: draft.expected_yield_percentage,
             custom_overhead: draft.custom_overhead,
             is_auto_base_qty: draft.is_auto_base_qty ? 1 : 0,

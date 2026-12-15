@@ -266,6 +266,7 @@ export default function ManufacturingOverheadModule() {
                 sourceVersionId: payload.sourceVersionId ?? null,
                 sourceDraftId: payload.sourceDraftId ?? null,
                 baseQuantity: payload.baseQuantity,
+                uomId: selectedProduct.baseUomId ?? undefined,
                 expectedYieldPercentage: payload.expectedYieldPercentage
             });
             const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);

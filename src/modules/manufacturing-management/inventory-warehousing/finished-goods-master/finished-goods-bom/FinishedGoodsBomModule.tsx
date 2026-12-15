@@ -282,6 +282,7 @@ export default function FinishedGoodsBomModule() {
                 sourceVersionId: payload.sourceVersionId ?? null,
                 sourceDraftId: payload.sourceDraftId ?? null,
                 baseQuantity: payload.baseQuantity,
+                uomId: selectedProduct.baseUomId ?? undefined,
                 expectedYieldPercentage: payload.expectedYieldPercentage
             });
             const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
@@ -329,7 +330,8 @@ export default function FinishedGoodsBomModule() {
                 details: {
                     base_quantity: baseQty,
                     expected_yield_percentage: expectedYield,
-                    is_auto_base_qty: Boolean(editedVersionDetails.is_auto_base_qty)
+                    is_auto_base_qty: Boolean(editedVersionDetails.is_auto_base_qty),
+                    uom_id: selectedProduct.baseUomId ?? undefined
                 },
                 routes: editedRoutes,
                 bomStatus: markReady ? "Ready" : undefined
@@ -460,6 +462,7 @@ export default function FinishedGoodsBomModule() {
                         setHasUnsavedChanges={setHasUnsavedChanges}
                         editedVersionDetails={editedVersionDetails}
                         setEditedVersionDetails={setEditedVersionDetails}
+                        productBaseUom={selectedProduct?.baseUom}
                         isVersionLocked={isVersionLocked}
                     />
                 </motion.div>

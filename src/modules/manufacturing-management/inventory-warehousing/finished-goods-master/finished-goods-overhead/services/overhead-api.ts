@@ -27,22 +27,29 @@ export async function fetchFinishedGoods(): Promise<Product[]> {
     const res = await fetch(`${API_BASE}/products?limit=-1&excludeRollup=true`, { cache: "no-store" });
     if (!res.ok) throw await parseError(res, "Failed to load finished goods.");
     const raw: BFFCatalogProduct[] = await res.json();
-    return raw.filter(isFinishedGood).map((p) => ({
-        id: String(p.product_id),
-        sku: p.product_code || `SKU-${p.product_id}`,
-        title: p.product_name,
-        description: p.short_description || p.description || "",
-        identityKey: p.description || null,
-        barcode: p.barcode || "",
-        baseUom: p.unit_of_measurement?.unit_shortcut || p.unit_of_measurement?.unit_name || "PCS",
-        expectedYieldPercent: 100,
-        targetSellingPrice: Number(p.price_per_unit || 0),
-        parentProduct: !p.parent_id,
-        status: (p.isActive === false ? "Inactive" : "Active") as "Active" | "Inactive",
-        isActive: p.isActive !== false,
-        bom: [],
-        routings: []
-    }));
+    return raw.filter(isFinishedGood).map((p) => {
+        const rawUom: unknown = p.unit_of_measurement;
+        const parsedUomId = rawUom && typeof rawUom === "object"
+            ? Number((rawUom as { unit_id?: unknown; id?: unknown }).unit_id ?? (rawUom as { id?: unknown }).id)
+            : Number(rawUom);
+        return {
+            id: String(p.product_id),
+            sku: p.product_code || `SKU-${p.product_id}`,
+            title: p.product_name,
+            description: p.short_description || p.description || "",
+            identityKey: p.description || null,
+            barcode: p.barcode || "",
+            baseUom: p.unit_of_measurement?.unit_shortcut || p.unit_of_measurement?.unit_name || "PCS",
+            baseUomId: Number.isFinite(parsedUomId) && parsedUomId > 0 ? parsedUomId : null,
+            expectedYieldPercent: 100,
+            targetSellingPrice: Number(p.price_per_unit || 0),
+            parentProduct: !p.parent_id,
+            status: (p.isActive === false ? "Inactive" : "Active") as "Active" | "Inactive",
+            isActive: p.isActive !== false,
+            bom: [],
+            routings: []
+        };
+    });
 }
 
 export async function fetchOverheadTypes(): Promise<OverheadType[]> {
@@ -77,6 +84,7 @@ export async function initiateDraft(payload: {
     sourceDraftId?: number | null;
     versionName?: string;
     baseQuantity?: number;
+    uomId?: number;
     expectedYieldPercentage?: number;
 }): Promise<{ draftId?: number; versionName?: string; draft?: Record<string, unknown> }> {
     const res = await fetch(`${API_BASE}/versions/drafts`, {

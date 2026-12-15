@@ -47,6 +47,7 @@ interface RoutesBOMTabProps {
     setOperationTypes?: React.Dispatch<React.SetStateAction<OperationType[]>>;
     editedVersionDetails?: any;
     setEditedVersionDetails?: any;
+    productBaseUom?: string;
     /** When true, all fields are read-only. */
     isVersionLocked?: boolean;
 }
@@ -63,6 +64,7 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
     setOperationTypes,
     editedVersionDetails,
     setEditedVersionDetails,
+    productBaseUom,
     isVersionLocked = false
 }) => {
     const [productionLines, setProductionLines] = React.useState<ProductionLineOption[]>([]);
@@ -403,7 +405,10 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
     // Derived Version Direct Labor Calculations
     const versionLaborPositions: VersionLaborPosition[] = editedVersionDetails?.labor_positions || [];
     const baseQuantity = Number(editedVersionDetails?.base_quantity) > 0 ? Number(editedVersionDetails.base_quantity) : 1;
-    const unitShortcut = units.find(u => u.unit_id === editedVersionDetails?.uom_id)?.unit_shortcut || "Units";
+    const unitShortcut =
+        units.find(u => Number(u.unit_id) === Number(editedVersionDetails?.uom_id))?.unit_shortcut ||
+        productBaseUom ||
+        "Units";
 
     const totalLaborBatchCost = React.useMemo(() => {
         return versionLaborPositions.reduce((sum, pos) => sum + calculatePositionBatchCost(pos), 0);

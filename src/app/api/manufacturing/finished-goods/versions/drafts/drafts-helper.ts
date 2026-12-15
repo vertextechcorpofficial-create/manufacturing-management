@@ -16,6 +16,32 @@ import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } 
  * ============================================================================
  */
 
+function parsePositiveId(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "object") {
+        const obj = value as { unit_id?: unknown; id?: unknown };
+        const nested = Number(obj.unit_id ?? obj.id);
+        return Number.isFinite(nested) && nested > 0 ? nested : null;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+async function resolveProductUomId(productId: number): Promise<number | null> {
+    if (!Number.isFinite(productId) || productId <= 0) return null;
+    try {
+        const res = await fetch(
+            `${DIRECTUS_URL}/items/products/${productId}?fields=unit_of_measurement`,
+            { headers, cache: "no-store" }
+        );
+        if (!res.ok) return null;
+        const data = (await res.json()).data;
+        return parsePositiveId(data?.unit_of_measurement);
+    } catch {
+        return null;
+    }
+}
+
 export interface VersionDraftHeader {
     draft_id: number;
     product_id: number;
@@ -444,7 +470,14 @@ export async function createDraft(options: {
 
     // 4. Resolve baseline values
     const baseQuantity = Number(options.baseQuantity ?? sourceVer?.base_quantity ?? 1);
-    const uomId = Number(options.uomId ?? sourceVer?.uom_id ?? 1);
+    const productUomId = await resolveProductUomId(productId);
+    const uomId =
+        parsePositiveId(options.uomId) ??
+        productUomId ??
+        parsePositiveId(sourceVer?.uom_id);
+    if (!uomId) {
+        throw new Error(`Product #${productId} is missing a valid unit of measurement (uom_id).`);
+    }
     const expectedYieldPercentage = Number(options.expectedYieldPercentage ?? sourceVer?.expected_yield_percentage ?? 100);
     const customOverhead = Number(options.customOverhead ?? sourceVer?.custom_overhead ?? 0);
 
@@ -711,6 +744,13 @@ export async function saveDraftDetails(
         if (data.details.base_quantity !== undefined) headerUpdate.base_quantity = Number(data.details.base_quantity);
         if (data.details.expected_yield_percentage !== undefined) headerUpdate.expected_yield_percentage = Number(data.details.expected_yield_percentage);
         if (data.details.custom_overhead !== undefined) headerUpdate.custom_overhead = Number(data.details.custom_overhead);
+        const incomingUomId = parsePositiveId(data.details.uom_id);
+        if (incomingUomId) {
+            headerUpdate.uom_id = incomingUomId;
+        } else if (!parsePositiveId(draft.uom_id)) {
+            const productUomId = await resolveProductUomId(Number(draft.product_id));
+            if (productUomId) headerUpdate.uom_id = productUomId;
+        }
 
         await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${draftId}`, {
             method: "PATCH",
@@ -1379,11 +1419,18 @@ export async function applyApprovedDraft(
         }
 
         // 6. INSERT new row in product_manufacturing_version
+        const resolvedVersionUomId = (await resolveProductUomId(Number(draft.product_id))) ?? parsePositiveId(draft.uom_id);
+        if (!resolvedVersionUomId) {
+            return {
+                success: false,
+                error: `Cannot promote draft #${draft.draft_id}: product #${draft.product_id} is missing a valid unit of measurement (uom_id).`
+            };
+        }
         const newVerPayload = {
             product_id: draft.product_id,
             version_name: draft.version_name,
             base_quantity: draft.base_quantity,
-            uom_id: draft.uom_id,
+            uom_id: resolvedVersionUomId,
             expected_yield_percentage: draft.expected_yield_percentage,
             custom_overhead: draft.custom_overhead,
             status: "Active",
