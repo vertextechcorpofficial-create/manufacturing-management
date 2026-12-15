@@ -23,6 +23,7 @@ import type {
     BadOrderDetailResponse,
     BadOrderSourceType,
     DispositionAction,
+    DispositionLotAllocationInput,
 } from "../types";
 
 interface BadOrderDetailModalProps {
@@ -42,6 +43,10 @@ interface BadOrderDetailModalProps {
         reworkRouteIds?: number[];
         targetBranchId?: number | null;
         targetMmLotId?: number | null;
+        targetBatchNo?: string | null;
+        targetManufacturingDate?: string | null;
+        targetExpiryDate?: string | null;
+        allocations?: DispositionLotAllocationInput[];
         rejectionReasonId?: number | null;
         remarks?: string;
         idempotencyKey: string;
@@ -203,6 +208,14 @@ export function BadOrderDetailModal({
                                                             detail.item.uomLabel
                                                         )}
                                                     </span>
+                                                    {h.reworkJobOrderNo && (
+                                                        <Badge
+                                                            variant="outline"
+                                                            className="border-blue-300 bg-blue-50 font-mono text-[10px] text-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
+                                                        >
+                                                            Rework JO: {h.reworkJobOrderNo}
+                                                        </Badge>
+                                                    )}
                                                     {h.reasonName && (
                                                         <Badge
                                                             variant="secondary"

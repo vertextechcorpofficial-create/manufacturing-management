@@ -102,14 +102,21 @@ export function validateAndResolveReworkRoutes(
     };
 }
 
-export function generateDispositionNo(action: "REWORK" | "REJECT" | "APPROVE"): string {
+export function generateDispositionNo(
+    action: "REWORK" | "REJECT" | "APPROVE",
+    ymdCompact?: string
+): string {
     const prefix = action === "REWORK" ? "RWK" : action === "REJECT" ? "REJ" : "APR";
-    const now = new Date();
-    const ymd = [
-        now.getFullYear(),
-        String(now.getMonth() + 1).padStart(2, "0"),
-        String(now.getDate()).padStart(2, "0"),
-    ].join("");
+    const ymd =
+        ymdCompact ??
+        (() => {
+            const now = new Date();
+            return [
+                now.getFullYear(),
+                String(now.getMonth() + 1).padStart(2, "0"),
+                String(now.getDate()).padStart(2, "0"),
+            ].join("");
+        })();
     const rand = Math.floor(1000 + Math.random() * 9000);
     return `BOD-${prefix}-${ymd}-${rand}`;
 }
