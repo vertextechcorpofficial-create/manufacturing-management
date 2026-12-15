@@ -859,7 +859,7 @@ export async function loadJobCloseOutDetail(
         directusByIds("products", "product_id", [productId], "product_id,description,product_code,unit_of_measurement,product_type", "Load product"),
         directusReq<Row[]>("/items/units?fields=unit_id,unit_shortcut,unit_name&limit=-1", {}, "Load units"),
         directusReq<Row[]>("/items/branches?fields=id,branch_name,isActive&filter[isActive][_eq]=1&limit=-1", {}, "Load active branches"),
-        directusByIds("product_manufacturing_version", "version_id", [versionId], "version_id,base_quantity,expected_yield_percentage,custom_overhead", "Load recipe version"),
+        directusByIds("product_manufacturing_version", "version_id", [versionId], "version_id,base_quantity,expected_yield_percentage,custom_overhead,labor_status,overhead_status", "Load recipe version"),
         directusByIds("product_version_positions", "version_id", [versionId], "id,version_id,manpower_count,hourly_rate,hours_required,category,ot_hours,include_mandates,sss_amount,phic_amount,hdmf_amount", "Load version staffing"),
         directusByIds("product_version_overheads", "version_id", [versionId], "id,version_id,overhead_type_id,cost,allocation_basis,is_active,remarks", "Load version overheads", { "filter[is_active][_eq]": "1" }).catch(() => []),
         directusByIds("manufacturing_routes", "version_id", [versionId], "route_id,work_center_id,setup_time_hours,run_time_hours,expected_labor_cost", "Load recipe routes"),
@@ -1176,6 +1176,7 @@ export async function loadJobCloseOutDetail(
         const actLabor = num(r.actual_labor_cost);
         if (rid && actLabor > 0) routeLaborFallbackByRouteId.set(rid, actLabor);
     }
+    const isLaborNA = str(version?.labor_status).toUpperCase() === "N/A";
     const appliedRouteFallbackIds = new Set<number>();
     const laborMissingSet = new Set<string>();
     let laborActualCost = 0;
@@ -1201,7 +1202,7 @@ export async function loadJobCloseOutDetail(
                     laborActualCost += routeLaborFallbackByRouteId.get(joRtId)!;
                     appliedRouteFallbackIds.add(joRtId);
                 }
-            } else {
+            } else if (!isLaborNA) {
                 const opName = (opId ? userMap.get(opId) : null) || `Operator #${op.operator_id}`;
                 laborMissingSet.add(`Missing hourly rate for ${opName} (configure in User Wage Management or Positions)`);
             }
@@ -1212,6 +1213,9 @@ export async function loadJobCloseOutDetail(
     const laborMissing = [...laborMissingSet];
 
     // Actual Manufacturing Overhead (work center machine/setup hours + version factory/other overheads)
+    const hasVersionOverhead =
+        versionOverheadsRaw.some((ov) => num(ov.cost) > 0) || num(version?.custom_overhead) > 0;
+    const isOverheadNA = str(version?.overhead_status).toUpperCase() === "N/A";
     const overheadMissingSet = new Set<string>();
     let overheadActualCost = 0;
     let actualMachineHours = 0;
@@ -1226,7 +1230,9 @@ export async function loadJobCloseOutDetail(
         const wc = wcMap.get(posId(r.work_center_id, ["work_center_id", "id"]) ?? -1);
         const rate = num(wc?.overhead_cost_per_hour);
         if (hrs > 0 && rate <= 0) {
-            overheadMissingSet.add(`Missing overhead rate for work center ${str(wc?.work_center_name) || `#${r.work_center_id}`}`);
+            if (!hasVersionOverhead && !isOverheadNA) {
+                overheadMissingSet.add(`Missing overhead rate for work center ${str(wc?.work_center_name) || `#${r.work_center_id}`}`);
+            }
         } else {
             overheadActualCost += hrs * rate;
         }

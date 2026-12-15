@@ -83,7 +83,7 @@ export const StrictReversalModal: React.FC<StrictReversalModalProps> = ({
                             </div>
                             <div className="space-y-1">
                                 <h2 id="strict-reversal-title" className="text-base font-bold text-destructive">
-                                    Reverse Posted Job Close-Out ({closeNo})?
+                                    Reverse Posted Production Finalization ({closeNo})?
                                 </h2>
                                 <p className="text-xs text-muted-foreground leading-relaxed">
                                     This is a high-impact accounting and inventory action. No records are deleted —

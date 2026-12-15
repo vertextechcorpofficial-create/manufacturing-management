@@ -53,7 +53,7 @@ export default function ProductionFinalizationModule({
             setRegisterData(data);
             setRegisterError(null);
         } catch (err) {
-            const msg = err instanceof Error ? err.message : "Failed to refresh Job Close-Out register.";
+            const msg = err instanceof Error ? err.message : "Failed to refresh Production Finalization register.";
             setRegisterError(msg);
             if (!silent) toast.error(msg);
         } finally {
@@ -69,7 +69,7 @@ export default function ProductionFinalizationModule({
             setDetailData(data);
             if (!isRefresh) setView("detail");
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to load Job Close-Out details.");
+            toast.error(err instanceof Error ? err.message : "Failed to load Production Finalization details.");
         } finally {
             setDetailLoading(false);
             setDetailRefreshing(false);
@@ -156,7 +156,7 @@ export default function ProductionFinalizationModule({
                 loadRegister(true),
             ]);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to reverse Job Close-Out.");
+            toast.error(err instanceof Error ? err.message : "Failed to reverse Production Finalization.");
         } finally {
             setReversing(false);
         }

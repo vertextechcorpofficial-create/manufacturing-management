@@ -73,7 +73,7 @@ export default async function JobCloseOutPage({
                                 </BreadcrumbItem>
                                 <BreadcrumbSeparator className="hidden md:block shrink-0" />
                                 <BreadcrumbItem className="min-w-0 overflow-hidden">
-                                    <BreadcrumbPage className="truncate">Job Close-Out</BreadcrumbPage>
+                                    <BreadcrumbPage className="truncate">Production Finalization</BreadcrumbPage>
                                 </BreadcrumbItem>
                             </BreadcrumbList>
                         </Breadcrumb>

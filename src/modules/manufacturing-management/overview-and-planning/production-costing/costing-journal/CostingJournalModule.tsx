@@ -221,7 +221,7 @@ export default function CostingJournalModule({
                         </h1>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                        Balanced PAS 2 / IAS 2 job close-out journal entries and reversals (immutable audit ledger).
+                        Balanced PAS 2 / IAS 2 Production Finalization journal entries and reversals (immutable audit ledger).
                     </p>
                 </div>
 
@@ -343,7 +343,7 @@ export default function CostingJournalModule({
                             <BookOpen className="h-10 w-10 text-muted-foreground/40" />
                             <h2 className="text-sm font-bold text-foreground">No costing journal entries yet</h2>
                             <p className="max-w-md text-xs text-muted-foreground">
-                                Balanced costing journal entries are automatically created whenever a Job Order is closed in Job Close-Out.
+                                Balanced costing journal entries are automatically created whenever a Job Order is closed in Production Finalization.
                             </p>
                         </div>
                     ) : (
@@ -442,13 +442,12 @@ export default function CostingJournalModule({
                                                 </td>
                                                 <td className="px-3 py-2.5">
                                                     <span
-                                                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                                                            entry.entryType === "REVERSAL"
-                                                                ? "border-destructive/40 bg-destructive/10 text-destructive"
-                                                                : entry.status === "REVERSED"
-                                                                  ? "border-muted-foreground/30 bg-muted text-muted-foreground"
-                                                                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                                        }`}
+                                                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${entry.entryType === "REVERSAL"
+                                                            ? "border-destructive/40 bg-destructive/10 text-destructive"
+                                                            : entry.status === "REVERSED"
+                                                                ? "border-muted-foreground/30 bg-muted text-muted-foreground"
+                                                                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                                            }`}
                                                     >
                                                         {entry.entryType === "REVERSAL" ? "Reversal" : entry.status}
                                                     </span>

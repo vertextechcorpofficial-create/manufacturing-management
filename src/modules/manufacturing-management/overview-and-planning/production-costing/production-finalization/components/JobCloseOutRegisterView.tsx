@@ -255,7 +255,7 @@ export const JobCloseOutRegisterView: React.FC<JobCloseOutRegisterViewProps> = (
                     <div className="flex items-center gap-2">
                         <Calculator className="h-5 w-5 text-primary" />
                         <h1 className="text-lg font-bold tracking-tight text-foreground">
-                            Production Costing · Job Close-Out
+                            Production Finalization
                         </h1>
                     </div>
                     <p className="text-xs text-muted-foreground">

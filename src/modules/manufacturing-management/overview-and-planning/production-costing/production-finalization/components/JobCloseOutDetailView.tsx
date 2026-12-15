@@ -72,14 +72,20 @@ function renderVariancePill(variance: number | null) {
     if (variance === 0) return <span className="font-medium text-muted-foreground">{formatPeso(0)}</span>;
     if (variance > 0) {
         return (
-            <span className="inline-flex items-center rounded bg-destructive/10 px-1.5 py-0.5 font-semibold text-destructive tabular-nums">
-                U {formatPeso(variance)}
+            <span
+                title="Actual cost exceeded standard cost"
+                className="inline-flex items-center whitespace-nowrap rounded bg-destructive/10 px-1.5 py-0.5 font-semibold text-destructive tabular-nums"
+            >
+                +{formatPeso(variance)} Unfavorable
             </span>
         );
     }
     return (
-        <span className="inline-flex items-center rounded bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-            F {formatPeso(Math.abs(variance))}
+        <span
+            title="Actual cost came in below standard cost"
+            className="inline-flex items-center whitespace-nowrap rounded bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums"
+        >
+            -{formatPeso(Math.abs(variance))} Favorable
         </span>
     );
 }
@@ -397,6 +403,20 @@ export const JobCloseOutDetailView: React.FC<JobCloseOutDetailViewProps> = ({
                         <p className="text-xs text-muted-foreground">
                             Actual cost per good unit is capitalized into Finished Goods inventory; standard cost is shown for variance analysis.
                         </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="inline-flex items-center rounded bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                    - Favorable
+                                </span>
+                                <span>Actual cost is lower than standard (savings)</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="inline-flex items-center rounded bg-destructive/10 px-1.5 py-0.5 font-semibold text-destructive">
+                                    + Unfavorable
+                                </span>
+                                <span>Actual cost is higher than standard (over standard)</span>
+                            </span>
+                        </div>
                     </div>
                     {!costCard.isCostComplete && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
@@ -418,12 +438,12 @@ export const JobCloseOutDetailView: React.FC<JobCloseOutDetailViewProps> = ({
                 )}
 
                 <div className="overflow-x-auto rounded-lg border">
-                    <table className="w-full min-w-[720px] table-fixed border-collapse text-xs">
+                    <table className="w-full min-w-[760px] table-fixed border-collapse text-xs">
                         <colgroup>
-                            <col className="w-[46%]" />
-                            <col className="w-[18%]" />
-                            <col className="w-[18%]" />
-                            <col className="w-[18%]" />
+                            <col className="w-[40%]" />
+                            <col className="w-[17%]" />
+                            <col className="w-[17%]" />
+                            <col className="w-[26%]" />
                         </colgroup>
                         <thead>
                             <tr className="border-b bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -435,55 +455,19 @@ export const JobCloseOutDetailView: React.FC<JobCloseOutDetailViewProps> = ({
                         </thead>
                         <tbody className="divide-y">
                             {costCard.elements.map((el) => (
-                                <React.Fragment key={el.key}>
-                                    <tr className="bg-background">
-                                        <td className="px-3.5 py-2.5">
-                                            <div className="font-bold text-foreground">{el.label}</div>
-                                            <div className="text-[11px] text-muted-foreground">{el.subtitle}</div>
-                                        </td>
-                                        <td className="px-3.5 py-2.5 text-right tabular-nums font-medium">
-                                            {formatPeso(el.standardCost)}
-                                        </td>
-                                        <td className="px-3.5 py-2.5 text-right tabular-nums font-semibold">
-                                            {formatPeso(el.actualCost)}
-                                        </td>
-                                        <td className="px-3.5 py-2.5 text-right">{renderVariancePill(el.variance)}</td>
-                                    </tr>
-                                    {el.subBreakdown && (
-                                        <>
-                                            <tr className="bg-muted/15 text-[11px]">
-                                                <td className="py-1.5 pl-8 pr-3 text-muted-foreground">
-                                                    of which price (actual lot cost vs standard BOM)
-                                                </td>
-                                                <td />
-                                                <td />
-                                                <td className="px-3.5 py-1.5 text-right">
-                                                    {renderVariancePill(el.subBreakdown.priceVariance)}
-                                                </td>
-                                            </tr>
-                                            <tr className="bg-muted/15 text-[11px]">
-                                                <td className="py-1.5 pl-8 pr-3 text-muted-foreground">
-                                                    of which usage (actual consumed vs theoretical BOM)
-                                                </td>
-                                                <td />
-                                                <td />
-                                                <td className="px-3.5 py-1.5 text-right">
-                                                    {renderVariancePill(el.subBreakdown.usageVariance)}
-                                                </td>
-                                            </tr>
-                                            <tr className="bg-muted/15 text-[11px]">
-                                                <td className="py-1.5 pl-8 pr-3 text-muted-foreground">
-                                                    of which yield (actual vs standard {costCard.spoilage.expectedYieldPct}% yield)
-                                                </td>
-                                                <td />
-                                                <td />
-                                                <td className="px-3.5 py-1.5 text-right">
-                                                    {renderVariancePill(el.subBreakdown.yieldVariance)}
-                                                </td>
-                                            </tr>
-                                        </>
-                                    )}
-                                </React.Fragment>
+                                <tr key={el.key} className="bg-background">
+                                    <td className="px-3.5 py-2.5">
+                                        <div className="font-bold text-foreground">{el.label}</div>
+                                        <div className="text-[11px] text-muted-foreground">{el.subtitle}</div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-right tabular-nums font-medium">
+                                        {formatPeso(el.standardCost)}
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-right tabular-nums font-semibold">
+                                        {formatPeso(el.actualCost)}
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-right">{renderVariancePill(el.variance)}</td>
+                                </tr>
                             ))}
                             <tr className="bg-muted/40 font-bold">
                                 <td className="px-3.5 py-3 text-foreground">Total Production Cost</td>

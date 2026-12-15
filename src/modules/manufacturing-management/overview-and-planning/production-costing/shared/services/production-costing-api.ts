@@ -36,14 +36,14 @@ async function parseJson<T>(res: Response, fallback: string): Promise<T> {
 
 export async function fetchJobCloseOutRegister(): Promise<JobCloseOutRegisterResponse> {
     const res = await fetch(JOB_CLOSE_OUT_API, { cache: "no-store" });
-    return parseJson<JobCloseOutRegisterResponse>(res, "Failed to load Job Close-Out register");
+    return parseJson<JobCloseOutRegisterResponse>(res, "Failed to load Production Finalization register");
 }
 
 export async function fetchJobCloseOutDetail(
     jobOrderId: number
 ): Promise<JobCloseOutDetailResponse> {
     const res = await fetch(`${JOB_CLOSE_OUT_API}/${jobOrderId}`, { cache: "no-store" });
-    return parseJson<JobCloseOutDetailResponse>(res, "Failed to load Job Close-Out details");
+    return parseJson<JobCloseOutDetailResponse>(res, "Failed to load Production Finalization details");
 }
 
 export async function executeJobOrderCloseOut(
@@ -85,7 +85,7 @@ export async function reverseJobOrderCloseOut(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
     });
-    return parseJson(res, "Failed to reverse Job Close-Out");
+    return parseJson(res, "Failed to reverse Production Finalization");
 }
 
 export async function returnRemainingWipMaterials(
