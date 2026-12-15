@@ -1,6 +1,6 @@
-import { IncomingShipment } from "../types";
+import type { CalendarPlanningFeedResponse, IncomingShipment } from "../types";
 
-async function handleResponse(res: Response, fallbackMessage: string) {
+async function handleResponse<T>(res: Response, fallbackMessage: string): Promise<T> {
     if (!res.ok) {
         let errMsg = fallbackMessage;
         try {
@@ -9,10 +9,15 @@ async function handleResponse(res: Response, fallbackMessage: string) {
         } catch {}
         throw new Error(errMsg);
     }
-    return res.json();
+    return res.json() as Promise<T>;
 }
 
 export async function fetchShipments(): Promise<IncomingShipment[]> {
     const res = await fetch("/api/manufacturing/procurement/shipments");
-    return handleResponse(res, "Failed to load shipments");
+    return handleResponse<IncomingShipment[]>(res, "Failed to load shipments");
+}
+
+export async function fetchCalendarPlanningFeed(): Promise<CalendarPlanningFeedResponse> {
+    const res = await fetch("/api/manufacturing/calendar-of-schedule", { cache: "no-store" });
+    return handleResponse<CalendarPlanningFeedResponse>(res, "Failed to load calendar planning feed");
 }
