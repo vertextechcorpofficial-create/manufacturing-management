@@ -250,7 +250,7 @@ function buildNextAction(
             if (isJobOrderStatus(input.status, JOB_ORDER_STATUS.FOR_CLOSING)) {
                 return {
                     label: "Close Job Order",
-                    description: "Return remaining WIP, assign finished-goods lots, and post job close-out in Production Costing."
+                    description: "Return remaining WIP, assign finished-goods lots, and post Production Finalization in Production Costing."
                 };
             }
             return {

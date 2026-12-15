@@ -10,6 +10,7 @@ import {
 import {
     calculateMaterialSpend,
     calculateRecipeMaterialCostPerUnit,
+    calculateStandardCostEstimateMaterialLine,
     formatManufacturingMoney,
     formatManufacturingUnitCostForDisplay,
     roundManufacturingMoney
@@ -797,3 +798,18 @@ assert.equal(
     ], 10)),
     "64.1540"
 );
+
+// Standard Cost Estimate breakdown regression (Palm Oil E2E: base_quantity = 1500 BOX,
+// target_quantity = 10 BOX, raw batch qty = 18000 L -> wizard-step-2 normalizes to 12 L/BOX).
+// Breakdown must multiply normalized per-unit qty by targetQuantity (120 L), never divide by baseQuantity again (0.08 L).
+const palmOilPerBox = normalizeBomQuantityPerFinishedUnit(18000, 1500);
+assert.equal(palmOilPerBox, 12);
+const palmOilEstimateLine = calculateStandardCostEstimateMaterialLine({
+    targetQuantity: 10,
+    quantityPerFinishedUnit: palmOilPerBox,
+    wastageFactorPercentage: 0,
+    unitCost: 24.0549
+});
+assert.equal(palmOilEstimateLine.totalQty, 120);
+assert.notEqual(palmOilEstimateLine.totalQty, 0.08);
+assert.equal(palmOilEstimateLine.spend, 2886.59);

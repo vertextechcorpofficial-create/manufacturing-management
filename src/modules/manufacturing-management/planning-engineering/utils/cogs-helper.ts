@@ -5,6 +5,7 @@ import {
     calculateRouteBreakdown
 } from "../../finished-goods-master/costing";
 import { DecimalValue } from "../../decimal";
+import { calculatePerUnitMaterialRequirement } from "./production-timing";
 
 export const MANUFACTURING_MONEY_DECIMAL_SCALE = 2;
 export const MANUFACTURING_UNIT_COST_DECIMAL_SCALE = 4;
@@ -114,6 +115,49 @@ export function calculateMaterialSpend(
             .round(MANUFACTURING_MONEY_DECIMAL_SCALE)
             .toFixed(MANUFACTURING_MONEY_DECIMAL_SCALE)
     );
+}
+
+export interface StandardCostMaterialLineInput {
+    targetQuantity: number;
+    quantityPerFinishedUnit: number;
+    wastageFactorPercentage?: number;
+    unitCost: number;
+    baseQuantity?: number;
+}
+
+export interface StandardCostMaterialLineResult {
+    totalQty: number;
+    unitCost: number;
+    spend: number;
+}
+
+/**
+ * Computes the estimated total quantity and extended cost for a single BOM
+ * material line in Standard Cost Estimate. Components returned by
+ * `wizard-step-2` already have `quantity_required` normalized per finished unit
+ * (`baseQuantity` defaults to 1); pass `baseQuantity > 1` only when given raw
+ * per-batch `manufacturing_routes_bom` quantities.
+ */
+export function calculateStandardCostEstimateMaterialLine(
+    input: StandardCostMaterialLineInput
+): StandardCostMaterialLineResult {
+    const unitCost = Math.max(0, Number(input.unitCost) || 0);
+    const totalQty = calculatePerUnitMaterialRequirement(
+        input.targetQuantity,
+        input.quantityPerFinishedUnit,
+        input.wastageFactorPercentage ?? 0,
+        input.baseQuantity ?? 1
+    );
+    const spend = roundManufacturingMoney(
+        DecimalValue.from(totalQty)
+            .multiply(unitCost)
+            .toFixed(MANUFACTURING_UNIT_COST_DECIMAL_SCALE + 4)
+    );
+    return {
+        totalQty,
+        unitCost,
+        spend
+    };
 }
 
 /**

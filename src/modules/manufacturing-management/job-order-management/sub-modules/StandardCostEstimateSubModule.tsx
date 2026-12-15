@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Calculator, Loader2 } from "lucid
 import { Button } from "@/components/ui/button";
 import { calculateProductionMetrics } from "../../planning-engineering/utils/production-metrics";
 import {
-    calculateMaterialSpend,
+    calculateStandardCostEstimateMaterialLine,
     formatManufacturingMoney,
     formatManufacturingUnitCostForDisplay,
     getFactoryOverheadBasisLabel
@@ -71,12 +71,12 @@ export function StandardCostEstimateSubModule() {
             });
 
             const materialLines = (details.components || []).map((comp: ComponentRecord) => {
-                const qtyRequired = Number(comp.quantity_required || 0);
-                const wastage = Number(comp.wastage_factor_percentage || 0);
-                const batches = baseQuantity > 0 ? targetQuantity / baseQuantity : 1;
-                const totalQty = qtyRequired * (1 + wastage / 100) * batches;
-                const unitCost = Number(comp.cost_per_unit || comp.unit_cost || 0);
-                const spend = calculateMaterialSpend(totalQty, unitCost);
+                const { totalQty, unitCost, spend } = calculateStandardCostEstimateMaterialLine({
+                    targetQuantity,
+                    quantityPerFinishedUnit: Number(comp.quantity_required || 0),
+                    wastageFactorPercentage: Number(comp.wastage_factor_percentage || 0),
+                    unitCost: Number(comp.cost_per_unit || comp.unit_cost || 0)
+                });
                 const prodObj = comp.component_product_id && typeof comp.component_product_id === "object"
                     ? comp.component_product_id
                     : (comp.product_id && typeof comp.product_id === "object" ? comp.product_id : null);
