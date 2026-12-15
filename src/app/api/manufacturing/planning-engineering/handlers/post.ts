@@ -612,6 +612,7 @@ async function handleReleaseMultiple(body: Record<string, any>, encoderId: numbe
             branch_id: branchId,
             shiftOption: String(resolveProductionShiftHours(shared.shiftOption)),
             remarks: String(shared.remarks || ""),
+            use_exact_target_quantity: Boolean(job?.useExactTargetQuantity ?? job?.use_exact_target_quantity ?? body.useExactTargetQuantity),
             bom: { version_id: bomVersionId },
             subAssemblyVersionMap: job?.subAssemblyVersionMap || {},
             assignments: job?.assignments || {},
@@ -656,7 +657,8 @@ async function handleReleaseMultiple(body: Record<string, any>, encoderId: numbe
                 validation.schedulingPlan,
                 {
                     initialize: shouldInitialize,
-                    usePhysicalOnHand: shouldInitialize && usePhysicalOnHand
+                    usePhysicalOnHand: shouldInitialize && usePhysicalOnHand,
+                    useExactTargetQuantity: body.useExactTargetQuantity === true || Boolean(validation.job.use_exact_target_quantity)
                 }
             );
             createdJobOrderNos.push(String(validation.job.jo_id));
@@ -1685,7 +1687,10 @@ export async function handlePOST(request: Request) {
             {
                 initialize: body.initialize === true,
                 physicalOnHandInitialization: body.isBuffer === true && body.initialize === true,
-                usePhysicalOnHand: body.usePhysicalOnHand === true && body.initialize === true
+                usePhysicalOnHand: body.usePhysicalOnHand === true && body.initialize === true,
+                useExactTargetQuantity: body.useExactTargetQuantity === true
+                    || Boolean(jo.use_exact_target_quantity)
+                    || Boolean(jo.useExactTargetQuantity)
             }
         );
         createdJobOrderNo = result.jo_id ? String(result.jo_id).trim() : null;

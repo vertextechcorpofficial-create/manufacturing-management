@@ -124,6 +124,7 @@ export const JOB_ORDER_STATUS_DESCRIPTIONS: Partial<Record<CanonicalJobOrderStat
     "In Production": "Production is running on the shop floor.",
     "Production Completed": "Production finished; waiting for QA and reconciliation.",
     "For QA and Reconciliation": "Production output is ready for QA and material reconciliation.",
+    "For Closing": "Final QA inspection is complete; ready for job cost close-out and finished-goods receipt.",
     "On Hold": "Temporarily stopped; resolve the hold before continuing.",
     "QA Hold": "Held by quality assurance pending a disposition decision.",
     Closed: "Completed and closed.",
@@ -191,7 +192,7 @@ function resolveStage(input: JobOrderJourneyInput): JobOrderJourneyStage {
     const status = input.status;
     if (isCancelledJobOrderStatus(status)) return "cancelled";
     if (isTerminalJobOrderStatus(status)) return "done";
-    if (isJobOrderStatus(status, JOB_ORDER_STATUS.FOR_QA_RECONCILIATION, JOB_ORDER_STATUS.QA_HOLD)) return "qa";
+    if (isJobOrderStatus(status, JOB_ORDER_STATUS.FOR_QA_RECONCILIATION, JOB_ORDER_STATUS.FOR_CLOSING, JOB_ORDER_STATUS.QA_HOLD)) return "qa";
     if (isJobOrderStatus(status, JOB_ORDER_STATUS.PRODUCTION_COMPLETED)) return "qa";
     if (isJobOrderStatus(status, JOB_ORDER_STATUS.IN_PRODUCTION, JOB_ORDER_STATUS.ON_HOLD)) return "production";
     if (isJobOrderStatus(status, JOB_ORDER_STATUS.PICKED)) {
@@ -246,6 +247,12 @@ function buildNextAction(
                 description: "Log shift runs and completion progress from the shop-floor workspace."
             };
         case "qa":
+            if (isJobOrderStatus(input.status, JOB_ORDER_STATUS.FOR_CLOSING)) {
+                return {
+                    label: "Close Job Order",
+                    description: "Return remaining WIP, assign finished-goods lots, and post Production Finalization in Production Costing."
+                };
+            }
             return {
                 label: "QA & yield closing",
                 description: "Resolve the QA hold or close the final yield from the QA workspace to post finished goods."

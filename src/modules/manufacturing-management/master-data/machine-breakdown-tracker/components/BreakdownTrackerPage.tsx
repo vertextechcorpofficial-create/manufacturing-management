@@ -63,7 +63,13 @@ const VIEW_META: Record<BreakdownViewTab, { title: string; subtitle: string }> =
     },
 };
 
-export function BreakdownTrackerPage() {
+export function BreakdownTrackerPage({
+    initialMachineId = null,
+    initialDescription = "",
+}: {
+    initialMachineId?: number | null;
+    initialDescription?: string;
+} = {}) {
     const {
         currentUser,
         machines,
@@ -352,6 +358,8 @@ export function BreakdownTrackerPage() {
                             machines={machines}
                             tickets={tickets}
                             nowMs={nowMs}
+                            initialMachineId={initialMachineId}
+                            initialDescription={initialDescription}
                             onCreateTicket={createTicket}
                             onPatchTicket={patchTicket}
                             onUploadMedia={uploadMediaFile}

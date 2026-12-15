@@ -22,7 +22,7 @@ import {
     Wrench,
     XCircle,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -125,6 +125,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
     } = useJobOrderQueue(initialSearch);
 
     const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+    const [navigatingJoId, setNavigatingJoId] = useState<number | null>(null);
 
     const [lifecycleModal, setLifecycleModal] = useState<{
         joId: number;
@@ -138,6 +139,19 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
         mode: "cancel" | "return";
     } | null>(null);
 
+    const handlePrimaryLinkClick = (
+        event: React.MouseEvent<HTMLAnchorElement>,
+        href: string,
+        joId: number
+    ) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+            return;
+        }
+        event.preventDefault();
+        setNavigatingJoId(joId);
+        router.push(href);
+    };
+
     const renderPrimaryAction = (jo: QueueJobOrderItem) => {
         const joId = jo.job_order_id || jo.order_id;
         const joNo = jo.job_order_no || jo.jo_id;
@@ -145,15 +159,28 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
         const isPicked = isJobOrderStatus(jo.status, JOB_ORDER_STATUS.PICKED);
         const isOnHold = isJobOrderStatus(jo.status, JOB_ORDER_STATUS.ON_HOLD, JOB_ORDER_STATUS.QA_HOLD);
         const crewReady = (jo.crew_summary?.understaffedSteps ?? 0) === 0;
+        const isNavigating = navigatingJoId === joId;
 
         if (isForPicking) {
+            const stagingHref = `${TERMINAL_ROUTES.materialStaging}?jo=${encodeURIComponent(joNo)}`;
             return (
-                <Button asChild size="sm" variant="outline" className="gap-1.5 text-xs font-semibold">
-                    <Link href={`${TERMINAL_ROUTES.materialStaging}?jo=${encodeURIComponent(joNo)}`}>
-                        Stage Materials
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Link>
-                </Button>
+                <Link
+                    href={stagingHref}
+                    prefetch={true}
+                    onMouseDown={(e) => {
+                        if (e.button === 0) e.preventDefault();
+                    }}
+                    onClick={(e) => handlePrimaryLinkClick(e, stagingHref, joId)}
+                    aria-disabled={isNavigating}
+                    className={cn(
+                        buttonVariants({ size: "sm", variant: "outline" }),
+                        "gap-1.5 whitespace-nowrap text-xs font-semibold",
+                        isNavigating && "pointer-events-none opacity-80"
+                    )}
+                >
+                    {isNavigating ? "Opening..." : "Stage Materials"}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
             );
         }
 
@@ -167,7 +194,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                         const ok = await executeWorkflow(joId, "start-production");
                         if (ok) router.push(buildTerminalHref(TERMINAL_ROUTES.floor, joId, joNo));
                     }}
-                    className="gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500"
+                    className="gap-1.5 whitespace-nowrap bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     {actionLoadingId === joId ? "Starting..." : "Start Production"}
@@ -175,13 +202,26 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             );
         }
 
+        const floorHref = buildTerminalHref(TERMINAL_ROUTES.floor, joId, joNo);
+        const label = isPicked ? "Assign Crew" : isOnHold ? "Review Hold" : "Open Floor";
         return (
-            <Button asChild size="sm" className="gap-1.5 text-xs font-semibold">
-                <Link href={buildTerminalHref(TERMINAL_ROUTES.floor, joId, joNo)}>
-                    {isPicked ? "Assign Crew" : isOnHold ? "Review Hold" : "Open Floor"}
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-            </Button>
+            <Link
+                href={floorHref}
+                prefetch={true}
+                onMouseDown={(e) => {
+                    if (e.button === 0) e.preventDefault();
+                }}
+                onClick={(e) => handlePrimaryLinkClick(e, floorHref, joId)}
+                aria-disabled={isNavigating}
+                className={cn(
+                    buttonVariants({ size: "sm" }),
+                    "gap-1.5 whitespace-nowrap text-xs font-semibold",
+                    isNavigating && "pointer-events-none opacity-80"
+                )}
+            >
+                {isNavigating ? "Opening..." : label}
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
         );
     };
 
@@ -196,6 +236,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             JOB_ORDER_STATUS.CANCELLED,
             JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
             JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+            JOB_ORDER_STATUS.FOR_CLOSING,
             JOB_ORDER_STATUS.CLOSED
         );
         const canReturn = isHeld || isCompletedOrCancelled;
@@ -329,7 +370,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "product",
                 header: "Product",
-                width: "25%",
+                width: "23%",
                 sortable: true,
                 sortValue: (jo) => jo.product_description || "",
                 render: (jo) => {
@@ -394,6 +435,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                             jo.status,
                             JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
                             JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+                            JOB_ORDER_STATUS.FOR_CLOSING,
                             JOB_ORDER_STATUS.QA_HOLD
                         )
                     ) {
@@ -407,6 +449,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                         jo.status,
                         JOB_ORDER_STATUS.PRODUCTION_COMPLETED,
                         JOB_ORDER_STATUS.FOR_QA_RECONCILIATION,
+                        JOB_ORDER_STATUS.FOR_CLOSING,
                         JOB_ORDER_STATUS.QA_HOLD
                     );
                     const isInProd = isJobOrderStatus(jo.status, JOB_ORDER_STATUS.IN_PRODUCTION);
@@ -475,7 +518,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             {
                 id: "actions",
                 header: "Action",
-                width: "18%",
+                width: "20%",
                 align: "right",
                 render: (jo) => (
                     <div className="flex items-center justify-end gap-1.5">
@@ -486,7 +529,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
             },
         ],
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [timeZone, actionLoadingId]
+        [timeZone, actionLoadingId, navigatingJoId]
     );
 
     return (
@@ -636,7 +679,7 @@ export default function JobOrderQueueModule({ initialSearch = "" }: { initialSea
                         isRefreshing={isRefreshing}
                         defaultPageSize={10}
                         minHeightClass="min-h-[380px]"
-                        tableMinWidthClass="min-w-[1040px]"
+                        tableMinWidthClass="min-w-[820px]"
                         emptyTitle="No production orders match your filters"
                         emptyDescription="Clear your filters or refresh the queue to check for newly released orders."
                         emptyAction={

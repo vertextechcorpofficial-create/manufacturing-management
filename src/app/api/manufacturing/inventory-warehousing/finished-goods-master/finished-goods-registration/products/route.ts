@@ -14,6 +14,7 @@ import {
     validateProductRegistration
 } from "@/modules/manufacturing-management/inventory-warehousing/finished-goods-master/finished-goods-registration/product-validation";
 import { getTodayDateString } from "@/app/api/manufacturing/directus-api";
+import { nowUtcSql } from "@/lib/datetime";
 import { fetchAllWeightUnits } from "../weight-units/weight-units-helper";
 import { fetchPurchaseOrderPriceTypeRules } from "@/app/api/manufacturing/purchase-orders/_price-type";
 import {
@@ -372,32 +373,38 @@ export async function POST(request: Request) {
         const prodJson = await prodRes.json();
         const productId = prodJson.data?.product_id;
 
-        // 2. Create Product Version (only if hasBom is enabled)
+        // 2. Create initial editable Version Draft (only if hasBom is enabled)
         let createdVersion = null;
         if (validatedDetails.hasBom) {
-            const initialVersionName = validatedDetails.versionName || (validatedDetails.productCode ? `${validatedDetails.productCode} Rev 1` : "Rev 1");
-            const versionPayload = {
+            const skuPrefix = validatedDetails.productCode ? `${validatedDetails.productCode} - ` : "";
+            const rawVerName = (validatedDetails.versionName || "").trim();
+            const initialVersionName = rawVerName && rawVerName.toLowerCase() !== "v1.0"
+                ? rawVerName
+                : `${skuPrefix}v1.0`;
+            const draftPayload = {
                 product_id: productId,
                 version_name: initialVersionName,
                 base_quantity: 1.0,
                 uom_id: validatedDetails.unitOfMeasurement,
                 expected_yield_percentage: validatedDetails.expectedYield ?? 100,
+                custom_overhead: 0,
                 status: "Draft",
-                is_primary: 0,
-                valid_from: todayStr,
+                bom_status: "Pending",
+                labor_status: "Pending",
+                overhead_status: "Pending",
                 created_by: userId ? Number(userId) : null,
-                updated_by: userId ? Number(userId) : null
+                created_at: nowUtcSql()
             };
 
-            const verRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version`, {
+            const verRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft`, {
                 method: "POST",
                 headers,
-                body: JSON.stringify(versionPayload)
+                body: JSON.stringify(draftPayload)
             });
             if (!verRes.ok) {
-                // Rollback product
+                // Rollback newly created product if initial draft fails
                 await fetch(`${DIRECTUS_URL}/items/products/${productId}`, { method: "DELETE", headers }).catch(() => { });
-                throw new Error(`Directus failed to create product version: ${verRes.status}`);
+                throw new Error(`Directus failed to create initial version draft: ${verRes.status}`);
             }
             const verJson = await verRes.json();
             createdVersion = verJson.data;

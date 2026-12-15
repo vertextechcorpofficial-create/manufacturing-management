@@ -333,6 +333,7 @@ export async function POST(request: Request) {
                 for (const step of passedRoutes) {
                     const routePayload = {
                         version_id: createdVersionId,
+                        production_line_id: step.production_line_id ? Number(step.production_line_id) : null,
                         work_center_id: step.work_center_id || null,
                         operation_id: step.operation_id || null,
                         sequence_order: step.sequence_order || 1,
@@ -445,6 +446,7 @@ export async function POST(request: Request) {
                         // Create route step
                         const routePayload = {
                             version_id: createdVersionId,
+                            production_line_id: step.production_line_id ? Number(step.production_line_id) : null,
                             work_center_id: step.work_center_id || null,
                             operation_id: step.operation_id || null,
                             sequence_order: step.sequence_order,

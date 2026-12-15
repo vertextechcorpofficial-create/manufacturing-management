@@ -32,6 +32,7 @@ interface DirectusProduct {
     product_name: string;
     product_code: string;
     product_category?: { category_name?: string } | number | string | null;
+    unit_of_measurement?: { unit_shortcut?: string; unit_name?: string } | number | string | null;
 }
 
 interface DirectusUser {
@@ -68,7 +69,7 @@ export async function GET(request: Request) {
         const [verRes, draftRes, prodRes, usersRes] = await Promise.all([
             fetch(`${DIRECTUS_URL}/items/product_manufacturing_version?limit=-1&fields=version_id,product_id,version_name,base_quantity,uom_id.unit_shortcut,uom_id.unit_name,expected_yield_percentage,custom_overhead,status,valid_from,valid_to,created_by,created_at,approved_by,approved_at,remarks`, { headers, cache: "no-store" }),
             fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft?filter[status][_in]=Pending Approval,Draft,Applied,Rejected&limit=-1`, { headers, cache: "no-store" }).catch(() => null),
-            fetch(`${DIRECTUS_URL}/items/products?limit=-1&fields=product_id,product_name,product_code,product_category.category_name`, { headers, cache: "no-store" }),
+            fetch(`${DIRECTUS_URL}/items/products?limit=-1&fields=product_id,product_name,product_code,product_category.category_name,unit_of_measurement.unit_shortcut,unit_of_measurement.unit_name`, { headers, cache: "no-store" }),
             fetch(`${DIRECTUS_URL}/items/user?limit=-1&fields=user_id,user_fname,user_lname`, { headers, cache: "no-store" }).catch(() => null)
         ]);
 
@@ -81,7 +82,7 @@ export async function GET(request: Request) {
 
         const rawDrafts: DirectusDraftItem[] = draftRes && draftRes.ok ? ((await draftRes.json()).data || []) : [];
 
-        const productsMap = new Map<number, { product_name: string; product_code: string; category_name: string }>();
+        const productsMap = new Map<number, { product_name: string; product_code: string; category_name: string; uom: string }>();
         if (prodRes.ok) {
             const prodJson = await prodRes.json();
             const products: DirectusProduct[] = prodJson.data || [];
@@ -90,10 +91,15 @@ export async function GET(request: Request) {
                 if (typeof p.product_category === "object" && p.product_category !== null) {
                     categoryName = p.product_category.category_name || "Unassigned";
                 }
+                const prodUom =
+                    typeof p.unit_of_measurement === "object" && p.unit_of_measurement !== null
+                        ? (p.unit_of_measurement.unit_shortcut || p.unit_of_measurement.unit_name || "pcs")
+                        : "pcs";
                 productsMap.set(Number(p.product_id), {
                     product_name: p.product_name || "Unknown Product",
                     product_code: p.product_code || "N/A",
-                    category_name: categoryName
+                    category_name: categoryName,
+                    uom: prodUom
                 });
             });
         }
@@ -184,7 +190,7 @@ export async function GET(request: Request) {
                 category: prod?.category_name || "Unassigned",
                 version_name: `${d.version_name} (Draft)`,
                 base_quantity: Number(d.base_quantity || 1),
-                uom: "pcs",
+                uom: prod?.uom || "pcs",
                 expected_yield_percentage: Number(d.expected_yield_percentage || 100),
                 created_by: createdByName,
                 created_at: d.submitted_at || d.created_at || new Date().toISOString(),
@@ -286,21 +292,26 @@ export async function POST(request: Request) {
         const phTimeIso = `${phDate.getFullYear()}-${pad(phDate.getMonth() + 1)}-${pad(phDate.getDate())} ${pad(phDate.getHours())}:${pad(phDate.getMinutes())}:${pad(phDate.getSeconds())}`;
 
         // Check if this is a draft in product_manufacturing_version_draft
-        let isDraftTarget = Boolean(isDraft || draftId);
+        const explicitDraft = isDraft === true || isDraft === "true" || Boolean(draftId);
+        const explicitVersion = (isDraft === false || isDraft === "false") && !draftId;
+        let isDraftTarget = explicitDraft;
         let draftRecord: Record<string, unknown> | null = null;
 
-        if (!isDraftTarget) {
+        if (explicitDraft) {
+            const checkDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${targetId}`, { headers, cache: "no-store" });
+            if (checkDraftRes.ok) {
+                draftRecord = (await checkDraftRes.json()).data;
+            }
+            if (!draftRecord) {
+                return NextResponse.json({ error: `Draft with ID ${targetId} not found` }, { status: 404 });
+            }
+        } else if (!explicitVersion) {
             const checkDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${targetId}`, { headers, cache: "no-store" });
             if (checkDraftRes.ok) {
                 draftRecord = (await checkDraftRes.json()).data;
                 if (draftRecord && (draftRecord as { status?: string }).status === "Pending Approval") {
                     isDraftTarget = true;
                 }
-            }
-        } else {
-            const checkDraftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${targetId}`, { headers, cache: "no-store" });
-            if (checkDraftRes.ok) {
-                draftRecord = (await checkDraftRes.json()).data;
             }
         }
 

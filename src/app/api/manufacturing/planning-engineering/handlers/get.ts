@@ -26,6 +26,7 @@ import {
     calculateFullBatchTarget,
     calculateMaterialRequirementPlan,
     calculatePerUnitMaterialRequirement,
+    normalizeBomQuantityPerFinishedUnit,
     readUomId,
     roundProductionValue,
     requirePositiveProductionNumber,
@@ -52,10 +53,7 @@ import { fetchTerminalJobOrderDetails, fetchTerminalJobOrderQueue } from "../hel
 import { buildWipAdditionalIndex, calculateWipMaterialBalance, getWipAdditionalForLot } from "../helpers/job-order-progress-materials";
 import {
     branchProductKey,
-    mergeMaterialStagingMovements,
-    normalizeDirectusStagingMovement,
-    sumMovementQuantitiesByBranchProduct,
-    type MaterialStagingStockMovement
+    sumMovementQuantitiesByBranchProduct
 } from "../../material-staging/_stock";
 
 const WIZARD_STEP_TIMEOUT_MS = 20000;
@@ -659,40 +657,11 @@ export async function handleGET(request: Request) {
             let mainStoreOnHandByBranchProduct = new Map<string, number>();
 
             if (pIds.length > 0) {
-                const springMovementsPromise = fetchMmInventoryMovements({
+                const springMovements = await fetchMmInventoryMovements({
                     branch: branchId,
                     product: pIds.length === 1 ? pIds[0] : null
                 });
-                const stagingMovementFilter = encodeURIComponent(JSON.stringify({
-                    _and: [
-                        { branch_id: { _eq: branchId } },
-                        { product_id: { _in: pIds } },
-                        { remarks: { _contains: "[MM-MATERIAL-STAGING]" } }
-                    ]
-                }));
-                const directusStagingMovementsPromise: Promise<MaterialStagingStockMovement[]> = fetch(
-                    `${DIRECTUS_URL}/items/inventory_movements?filter=${stagingMovementFilter}&fields=movement_id,product_id,branch_id,quantity,remarks&limit=-1`,
-                    { headers, cache: "no-store" }
-                )
-                    .then(async (response) => {
-                        if (!response.ok) return [];
-                        const payload = await response.json().catch(() => null);
-                        if (!Array.isArray(payload?.data)) return [];
-                        return payload.data.map((row: Record<string, unknown>) => normalizeDirectusStagingMovement(row));
-                    })
-                    .catch((error) => {
-                        console.warn("Directus material-staging movements could not be loaded for Job Order materials:", error);
-                        return [];
-                    });
-                const [springMovements, directusStagingMovements] = await Promise.all([
-                    springMovementsPromise,
-                    directusStagingMovementsPromise
-                ]);
-                const allInventoryMovements = mergeMaterialStagingMovements<NormalizedMmInventoryMovement | MaterialStagingStockMovement>(
-                    springMovements,
-                    directusStagingMovements
-                );
-                const productInventoryMovements = allInventoryMovements.filter((movement) => {
+                const productInventoryMovements = springMovements.filter((movement) => {
                     const productId = Number(movement.product_id || ("productId" in movement ? movement.productId : 0) || 0);
                     return pIds.includes(productId);
                 });
@@ -1081,24 +1050,15 @@ export async function handleGET(request: Request) {
 
             let additionalWipIndex = buildWipAdditionalIndex([]);
             if (materialIds.length > 0) {
-                const topUpParams = new URLSearchParams({
-                    "filter[source_document_id][_eq]": String(numericJoId),
-                    "filter[source_event_key][_starts_with]": `wip-top-up:${numericJoId}:`,
-                    fields: "quantity,mm_lot_id,batch_no,remarks",
-                    limit: "-1"
-                });
-                let topUpMovements: any[] | null = null;
+                let topUpMovements: NormalizedMmInventoryMovement[] | null = null;
                 try {
-                    const topUpMovementsRes = await fetch(
-                        `${DIRECTUS_URL}/items/inventory_movements?${topUpParams.toString()}`,
-                        { headers, cache: "no-store" }
+                    const joMovements = await fetchMmInventoryMovements({
+                        referenceId: numericJoId,
+                        movementDirection: "OUT"
+                    });
+                    topUpMovements = joMovements.filter((movement) =>
+                        /\bjo_material_id=\d+\b/i.test(String(movement.remarks || ""))
                     );
-                    const topUpPayload = await topUpMovementsRes.json().catch(() => null);
-                    if (topUpMovementsRes.ok && Array.isArray(topUpPayload?.data)) {
-                        topUpMovements = topUpPayload.data;
-                    } else {
-                        console.error("Job Order WIP top-up lookup failed:", topUpMovementsRes.status);
-                    }
                 } catch (error) {
                     console.error("Job Order WIP top-up lookup failed:", error);
                 }
@@ -1358,7 +1318,7 @@ export async function handleGET(request: Request) {
             }
 
             // Find master route matching version, sequence, and operation
-            const masterRouteRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_routings?filter[version_id][_eq]=${jo.version_id}&filter[sequence_order][_eq]=${step.sequence_order}&filter[operation_id][_eq]=${step.operation_id}&limit=1`, { headers, cache: "no-store" });
+            const masterRouteRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_routes?filter[version_id][_eq]=${jo.version_id}&filter[sequence_order][_eq]=${step.sequence_order}&filter[operation_id][_eq]=${step.operation_id}&limit=1`, { headers, cache: "no-store" });
             const masterRoutes = masterRouteRes.ok ? (await masterRouteRes.json()).data || [] : [];
             const masterRoute = masterRoutes[0];
             if (!masterRoute) return NextResponse.json([]);
@@ -1380,9 +1340,10 @@ export async function handleGET(request: Request) {
 
             const mapped = bomItems.map((b: any) => {
                 const prod = pMap.get(Number(b.product_id));
-                const qtyPerUnit = Number(b.quantity_required || 0);
+                const rawBatchQty = Number(b.quantity_required || 0);
+                const qtyPerUnit = normalizeBomQuantityPerFinishedUnit(rawBatchQty, baseQuantity);
                 const wastagePercentage = Number(b.wastage_factor_percentage || 0);
-                const totalNeeded = calculatePerUnitMaterialRequirement(quantity, qtyPerUnit, wastagePercentage);
+                const totalNeeded = calculatePerUnitMaterialRequirement(quantity, rawBatchQty, wastagePercentage, baseQuantity);
 
                 return {
                     product_id: b.product_id,
@@ -1827,18 +1788,23 @@ export async function handleGET(request: Request) {
                 return "Material / Component";
             };
 
-            // Build parent components array
+            // Build parent components array (normalize per-batch BOM qty to per-finished-unit)
+            const validParentBaseQuantity = Number.isFinite(recipeBaseQuantity) && recipeBaseQuantity > 0
+                ? recipeBaseQuantity
+                : 1;
             const wizardMaterialComponents = parentBomItems.map(item => {
                 const pId = extractProductId(item.product_id);
                 const pDetails = productsMap.get(pId);
                 const unitCost = Number(item.cost_per_unit ?? item.landed_cost ?? pDetails?.cost_per_unit ?? 0);
-                const quantityRequired = Number(item.quantity_required || 0);
+                const rawBatchQuantity = Number(item.quantity_required || 0);
+                const quantityRequired = normalizeBomQuantityPerFinishedUnit(rawBatchQuantity, validParentBaseQuantity);
                 const wastagePercentage = Number(item.wastage_factor_percentage || 0);
                 const unitOfMeasurement = pDetails?.unit_of_measurement?.unit_name || pDetails?.unit_of_measurement?.unit_shortcut || "pcs";
                 const lineUomId = readUomId(item.uom_id ?? item.unit_of_measurement);
                 return {
                     component_id: item.id,
                     bom_id: version.version_id,
+                    base_quantity: validParentBaseQuantity,
                     uom_id: lineUomId ?? pDetails?.unit_of_measurement?.unit_id ?? unitOfMeasurement,
                     component_product_id: {
                         product_id: pId,
@@ -1851,6 +1817,7 @@ export async function handleGET(request: Request) {
                     },
                     cost_per_unit: unitCost,
                     quantity_required: quantityRequired,
+                    batch_quantity_required: rawBatchQuantity,
                     wastage_factor_percentage: wastagePercentage,
                     quantity_basis: "PER_FINISHED_UNIT",
                     unit_of_measurement: unitOfMeasurement
@@ -1900,6 +1867,7 @@ export async function handleGET(request: Request) {
                     const cPid = extractProductId(item.product_id);
                     const pDetails = productsMap.get(cPid);
                     const unitCost = Number(item.cost_per_unit ?? item.landed_cost ?? pDetails?.cost_per_unit ?? 0);
+                    const rawBatchQuantity = Number(item.quantity_required || 0);
                     return {
                         component_id: item.id,
                         bom_id: subVersionId,
@@ -1914,7 +1882,8 @@ export async function handleGET(request: Request) {
                             kilograms_per_inventory_unit: getKilogramsPerInventoryUnit(pDetails)
                         },
                         cost_per_unit: unitCost,
-                        quantity_required: Number(item.quantity_required || 0),
+                        quantity_required: normalizeBomQuantityPerFinishedUnit(rawBatchQuantity, baseQty),
+                        batch_quantity_required: rawBatchQuantity,
                         wastage_factor_percentage: Number(item.wastage_factor_percentage || 0),
                         unit_of_measurement: pDetails?.unit_of_measurement?.unit_name || pDetails?.unit_of_measurement?.unit_shortcut || "pcs"
                     };
@@ -2080,6 +2049,7 @@ export async function handleGET(request: Request) {
             const bomItems = verBomItems.map((item: any) => {
                 const cPid = extractProductId(item.product_id);
                 const pDetails = productsMap.get(cPid);
+                const rawBatchQuantity = Number(item.quantity_required || 0);
                 return {
                     component_id: item.id,
                     bom_id: vId,
@@ -2092,7 +2062,8 @@ export async function handleGET(request: Request) {
                         product_type: pDetails?.product_type ?? item.product_type,
                         kilograms_per_inventory_unit: getKilogramsPerInventoryUnit(pDetails)
                     },
-                    quantity_required: Number(item.quantity_required || 0),
+                    quantity_required: normalizeBomQuantityPerFinishedUnit(rawBatchQuantity, baseQty),
+                    batch_quantity_required: rawBatchQuantity,
                     wastage_factor_percentage: Number(item.wastage_factor_percentage || 0),
                     unit_of_measurement: pDetails?.unit_of_measurement?.unit_name || pDetails?.unit_of_measurement?.unit_shortcut || "pcs"
                 };
@@ -2177,11 +2148,14 @@ export async function handleGET(request: Request) {
                 }
             }
 
+            const legacyBaseQuantity = Number(version.base_quantity) > 0 ? Number(version.base_quantity) : 1;
             const components = allBomItems.map(item => {
                 const pDetails = productsMap.get(Number(item.product_id));
+                const rawBatchQuantity = Number(item.quantity_required || 0);
                 return {
                     component_id: item.id,
                     bom_id: version.version_id,
+                    base_quantity: legacyBaseQuantity,
                     component_product_id: {
                         product_id: item.product_id,
                         product_name: pDetails?.product_name || `Product #${item.product_id}`,
@@ -2190,7 +2164,8 @@ export async function handleGET(request: Request) {
                         product_type: pDetails?.product_type,
                         kilograms_per_inventory_unit: getKilogramsPerInventoryUnit(pDetails)
                     },
-                    quantity_required: item.quantity_required,
+                    quantity_required: normalizeBomQuantityPerFinishedUnit(rawBatchQuantity, legacyBaseQuantity),
+                    batch_quantity_required: rawBatchQuantity,
                     wastage_factor_percentage: item.wastage_factor_percentage || 0,
                     unit_of_measurement: pDetails?.unit_of_measurement?.unit_shortcut || "pcs"
                 };

@@ -70,6 +70,7 @@ async function runBatch(productIds, deniedVersionReadMode = "none") {
                 product_id: productId,
                 version_id: productId + 10000,
                 version_name: "Standard",
+                base_quantity: productId === 101 ? 10 : 1,
                 status: "Active",
                 is_active: true,
                 is_primary: true
@@ -124,6 +125,8 @@ const small = await runBatch(smallProductIds);
 assert.equal(Object.keys(small).length, smallProductIds.length);
 assert.equal(small["101"][0].bom_id, 10101);
 assert.equal(small["101"][0].component_product_id.product_id, 90001);
+assert.equal(small["101"][0].quantity_required, 0.2);
+assert.equal(small["101"][0].batch_quantity_required, 2);
 assert.deepEqual(small["102"], []);
 
 const largeProductIds = Array.from({ length: 100 }, (_, index) => 1000 + index);

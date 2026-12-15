@@ -1,12 +1,14 @@
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { getActiveVersionForProduct, selectPreferredActiveVersion } from "../../finished-goods/versions/versions-helper";
 import { getKilogramsPerInventoryUnit } from "@/modules/manufacturing-management/planning-engineering/utils/containerization-helper";
+import { normalizeBomQuantityPerFinishedUnit } from "@/modules/manufacturing-management/planning-engineering/utils/production-timing";
 
 type DirectusRow = Record<string, unknown>;
 
 type ComponentEntry = {
     productId: number;
     versionId: number;
+    baseQuantity: number;
     item: DirectusRow;
 };
 
@@ -87,14 +89,19 @@ function mapComponentEntries(
         componentsByProductId[String(productId)] = [];
     });
 
-    entries.forEach(({ productId, versionId, item }) => {
+    entries.forEach(({ productId, versionId, baseQuantity, item }) => {
         const componentProductId = relationId(item.product_id, "product_id");
         const product = productsById.get(componentProductId);
         const category = asRow(product?.product_category);
         const unitOfMeasurement = asRow(product?.unit_of_measurement);
+        const rawBatchQuantity = Number(item.quantity_required ?? 0);
+        const normalizedQty = Number.isFinite(rawBatchQuantity) && rawBatchQuantity >= 0
+            ? normalizeBomQuantityPerFinishedUnit(rawBatchQuantity, baseQuantity)
+            : 0;
         componentsByProductId[String(productId)]?.push({
             component_id: item.id,
             bom_id: versionId,
+            base_quantity: baseQuantity,
             component_product_id: {
                 product_id: componentProductId,
                 product_name: asText(product?.product_name) || `Product #${componentProductId}`,
@@ -103,7 +110,8 @@ function mapComponentEntries(
                 product_type: product?.product_type,
                 kilograms_per_inventory_unit: getKilogramsPerInventoryUnit(product)
             },
-            quantity_required: item.quantity_required,
+            quantity_required: normalizedQty,
+            batch_quantity_required: rawBatchQuantity,
             wastage_factor_percentage: item.wastage_factor_percentage ?? 0,
             uom_id: relationId(product?.unit_of_measurement, "unit_id") || null,
             uom_name: asText(unitOfMeasurement?.unit_name) || null,
@@ -205,19 +213,23 @@ export async function loadSubassemblyBOMComponents(productIds: number[]) {
                 `filter=${directusFilter({ route_id: { _in: routeIds } })}&fields=id,route_id,product_id,quantity_required,wastage_factor_percentage&limit=-1`
             );
             const productIdsByVersionId = new Map<number, number[]>();
+            const baseQtyByVersionId = new Map<number, number>();
             directVersionsByProductId.forEach((version, productId) => {
                 const versionId = relationId(version.version_id, "version_id");
                 const owners = productIdsByVersionId.get(versionId) || [];
                 owners.push(productId);
                 productIdsByVersionId.set(versionId, owners);
+                const parsedBase = Number(version.base_quantity);
+                baseQtyByVersionId.set(versionId, Number.isFinite(parsedBase) && parsedBase > 0 ? parsedBase : 1);
             });
 
             bomItems.forEach((item) => {
                 const routeId = relationId(item.route_id, "route_id");
                 const versionId = versionIdByRouteId.get(routeId);
                 if (!versionId) return;
+                const baseQuantity = baseQtyByVersionId.get(versionId) ?? 1;
                 (productIdsByVersionId.get(versionId) || []).forEach((productId) => {
-                    directEntries.push({ productId, versionId, item });
+                    directEntries.push({ productId, versionId, baseQuantity, item });
                 });
             });
         }
@@ -231,9 +243,11 @@ export async function loadSubassemblyBOMComponents(productIds: number[]) {
     fallbackResults.forEach(({ productId, result }) => {
         const versionId = relationId(result.version?.version_id, "version_id");
         if (!versionId) return;
+        const parsedBase = Number(result.version?.base_quantity);
+        const baseQuantity = Number.isFinite(parsedBase) && parsedBase > 0 ? parsedBase : 1;
         (result.routes || []).forEach((route) => {
             (route.bom_items || []).forEach((item) => {
-                fallbackEntries.push({ productId, versionId, item: item as unknown as DirectusRow });
+                fallbackEntries.push({ productId, versionId, baseQuantity, item: item as unknown as DirectusRow });
             });
         });
     });

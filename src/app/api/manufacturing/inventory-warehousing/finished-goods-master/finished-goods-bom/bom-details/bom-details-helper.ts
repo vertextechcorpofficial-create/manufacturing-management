@@ -266,7 +266,8 @@ export async function syncRoutesAndBOM(
         const unitsList = resUnits.ok ? (await resUnits.json()).data || [] : [];
         const unitsMap = new Map<string, number>(unitsList.map((u: any) => [u.unit_shortcut.toLowerCase(), u.unit_id]));
         const opsList: { id: number; operation_name: string }[] = resOps.ok ? (await resOps.json()).data || [] : [];
-        const wcList: { work_center_id: number; work_center_name: string }[] = resWc.ok ? (await resWc.json()).data || [] : [];
+        const wcList: { work_center_id: number; work_center_name: string; production_line_id?: number | null }[] = resWc.ok ? (await resWc.json()).data || [] : [];
+        const lineByWcId = new Map<number, number>(wcList.filter(w => Number(w.production_line_id) > 0).map(w => [Number(w.work_center_id), Number(w.production_line_id)]));
 
         // 1. Fetch existing routes in DB for this version
         const getUrl = `${DIRECTUS_URL}/items/manufacturing_routes?filter[version_id][_eq]=${versionId}&limit=-1`;
@@ -311,8 +312,33 @@ export async function syncRoutesAndBOM(
                 ? positions.reduce((sum: number, p: any) => sum + (Math.max(1, Number(p.manpower_count || 1)) * Number(p.hourly_rate || 0) * runHours), 0)
                 : Number(step.expected_labor_cost || 0);
 
-            // Resolve operation_id to prevent null validation failure in manufacturing_routes
+            // Resolve operation_id to prevent null validation failure in manufacturing_routes.
+            // When a Production Line is selected in BOM UI, sync operation_id to that line's name.
             let resolvedOpId = Number(step.operation_id || step.operationId || 0);
+            const explicitLineName = String(step.production_line_name || "").trim();
+            if (explicitLineName) {
+                const matchedLineOp = opsList.find(
+                    (o) => o.operation_name.trim().toLowerCase() === explicitLineName.toLowerCase()
+                );
+                if (matchedLineOp) {
+                    resolvedOpId = Number(matchedLineOp.id);
+                } else {
+                    try {
+                        const newOpRes = await fetch(`${DIRECTUS_URL}/items/manufacturing_operations`, {
+                            method: "POST",
+                            headers,
+                            body: JSON.stringify({ operation_name: explicitLineName }),
+                        });
+                        if (newOpRes.ok) {
+                            const newOpData = await newOpRes.json();
+                            resolvedOpId = Number(newOpData.data.id);
+                            opsList.push({ id: resolvedOpId, operation_name: explicitLineName });
+                        }
+                    } catch (e) {
+                        console.error("Failed to auto-create operation from production line:", e);
+                    }
+                }
+            }
             if (!resolvedOpId || isNaN(resolvedOpId) || resolvedOpId <= 0) {
                 const opName = String(step.stage || step.operation_name || step.name || "").trim();
                 if (opName) {
@@ -353,6 +379,7 @@ export async function syncRoutesAndBOM(
 
             const routePayload = {
                 version_id: versionId,
+                production_line_id: step.production_line_id ? Number(step.production_line_id) : (resolvedWcId > 0 ? (lineByWcId.get(resolvedWcId) ?? null) : null),
                 work_center_id: resolvedWcId || null,
                 operation_id: resolvedOpId,
                 sequence_order: Number(step.sequence_order || step.sequence || 0),

@@ -304,7 +304,7 @@ export default function PlanningEngineeringModule({
         closeJobOrderEditor,
         deepLinkNotice,
         setDeepLinkNotice
-    } = usePlanningEngineering();
+    } = usePlanningEngineering({ mode });
 
     const handleTargetBranchChange = (value: string) => {
         const branchId = Number(value);

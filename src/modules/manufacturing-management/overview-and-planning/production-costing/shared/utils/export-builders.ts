@@ -93,8 +93,8 @@ export function buildJobCostSheetHtml(detail: JobCloseOutDetailResponse): string
     const allocRows =
         postedAllocations.length > 0
             ? postedAllocations
-                  .map(
-                      (a) => `<tr>
+                .map(
+                    (a) => `<tr>
                     <td>${esc(a.lotNo)}</td>
                     <td>${esc(a.batchNo)}</td>
                     <td>${esc(a.manufacturingDate)}</td>
@@ -103,8 +103,8 @@ export function buildJobCostSheetHtml(detail: JobCloseOutDetailResponse): string
                     <td class="r">${esc(formatPeso(a.unitCost, 4))}</td>
                     <td class="r">${esc(formatPeso(a.totalCost))}</td>
                   </tr>`
-                  )
-                  .join("")
+                )
+                .join("")
             : `<tr><td colspan="7" class="c">No finished goods lot allocations posted yet.</td></tr>`;
 
     const jRows = journalPreview
@@ -122,7 +122,7 @@ export function buildJobCostSheetHtml(detail: JobCloseOutDetailResponse): string
     return `<div class="pcr">
         <table>
             <tr>
-                <td rowspan="2" style="width:50%"><span class="lbl">Production Costing · Job Close-Out Sheet (PAS 2 / IAS 2)</span><span class="title">${esc(job.jobOrderNo)} — ${esc(job.productDescription)}</span></td>
+                <td rowspan="2" style="width:50%"><span class="lbl">Production Costing · Production Finalization Sheet (PAS 2 / IAS 2)</span><span class="title">${esc(job.jobOrderNo)} — ${esc(job.productDescription)}</span></td>
                 ${cell("Status", job.status)}
                 ${cell("Close-Out No.", detail.activeCloseRun?.closeNo || "Not Yet Closed")}
             </tr>
@@ -196,7 +196,7 @@ export function openJobCostPrintWindow(detail: JobCloseOutDetailResponse): boole
     const html = buildJobCostSheetHtml(detail);
     w.document.open();
     w.document.write(
-        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(detail.job.jobOrderNo)} — Job Close-Out</title><style>body{margin:16px;background:#fff}${COSTING_PRINT_CSS}</style></head><body>${html}</body></html>`
+        `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(detail.job.jobOrderNo)} — Production Finalization</title><style>body{margin:16px;background:#fff}${COSTING_PRINT_CSS}</style></head><body>${html}</body></html>`
     );
     w.document.close();
     w.focus();
@@ -242,7 +242,7 @@ export async function exportJobCostExcel(detail: JobCloseOutDetailResponse): Pro
         { key: "var", width: 22 },
     ];
     wsCard.mergeCells("A1:D1");
-    wsCard.getCell("A1").value = `Job Close-Out Cost Card — ${detail.job.jobOrderNo} (${detail.job.productDescription})`;
+    wsCard.getCell("A1").value = `Production Finalization Cost Card — ${detail.job.jobOrderNo} (${detail.job.productDescription})`;
     wsCard.getCell("A1").font = { bold: true, size: 12, color: { argb: "FFFFFFFF" } };
     wsCard.getCell("A1").fill = darkFill;
     wsCard.getRow(1).height = 26;
@@ -375,7 +375,7 @@ export async function exportJobCostExcel(detail: JobCloseOutDetailResponse): Pro
 export async function exportRegisterExcel(rows: JobCloseOutRegisterRow[]): Promise<string> {
     const ExcelJS = (await import("exceljs")).default;
     const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet("Job Close-Out Register", { views: [{ state: "frozen", ySplit: 2 }] });
+    const ws = wb.addWorksheet("Production Finalization Register", { views: [{ state: "frozen", ySplit: 2 }] });
     ws.columns = [
         { key: "jo", width: 22 },
         { key: "status", width: 24 },
@@ -389,7 +389,7 @@ export async function exportRegisterExcel(rows: JobCloseOutRegisterRow[]): Promi
         { key: "closeNo", width: 20 },
     ];
     ws.mergeCells("A1:J1");
-    ws.getCell("A1").value = `Production Costing — Job Close-Out Register (${rows.length} Job Orders)`;
+    ws.getCell("A1").value = `Production Costing — Production Finalization Register (${rows.length} Job Orders)`;
     ws.getCell("A1").font = { bold: true, size: 12, color: { argb: "FFFFFFFF" } };
     ws.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF18181B" } };
     ws.getRow(1).height = 26;

@@ -79,12 +79,13 @@ export function ProductionStepsTab({
     timeZone,
     canRunTimers,
     readOnly,
+    canChangeWorkstation,
     pendingActionKey,
     onAssignOperator,
     onStartTimer,
     onStopTimer,
     onOpenRosterModal,
-    onOpenBreakdown,
+    onChangeWorkstation,
     onRequestCompleteStep,
 }: {
     detail: JobOrderDetail;
@@ -97,12 +98,13 @@ export function ProductionStepsTab({
     timeZone: string | null;
     canRunTimers: boolean;
     readOnly: boolean;
+    canChangeWorkstation: boolean;
     pendingActionKey: string | null;
     onAssignOperator: (step: ProductionStep, userId: number) => void;
     onStartTimer: (step: ProductionStep, userId: number) => void;
     onStopTimer: (step: ProductionStep, userId: number) => void;
     onOpenRosterModal: (target: RosterModalTarget) => void;
-    onOpenBreakdown: (step: ProductionStep) => void;
+    onChangeWorkstation: (step: ProductionStep) => void;
     onRequestCompleteStep: (step: ProductionStep) => void;
 }) {
     const [search, setSearch] = useState("");
@@ -324,6 +326,15 @@ export function ProductionStepsTab({
                                                 <strong className="text-foreground">
                                                     {dash(step.work_center?.work_center_name || step.work_center_name)}
                                                 </strong>
+                                                {step.work_center?.production_line?.line_name ? (
+                                                    <>
+                                                        {" "}
+                                                        · Line:{" "}
+                                                        <strong className="text-foreground">
+                                                            {step.work_center.production_line.line_name}
+                                                        </strong>
+                                                    </>
+                                                ) : null}
                                                 {step.work_center?.asset?.condition ? (
                                                     <>
                                                         {" "}
@@ -344,6 +355,27 @@ export function ProductionStepsTab({
 
                                     {/* Step Actions */}
                                     <div className="flex flex-wrap items-center gap-2">
+                                        {canChangeWorkstation && !isCompleted ? (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                disabled={hasRunningTimer}
+                                                title={
+                                                    hasRunningTimer
+                                                        ? "Stop running operator timers on this step before changing its workstation."
+                                                        : "Switch this step to another workstation"
+                                                }
+                                                onClick={() => onChangeWorkstation(step)}
+                                                className={cn(
+                                                    "gap-1.5 text-xs font-semibold",
+                                                    machineDown && "border-amber-500/60 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                                                )}
+                                            >
+                                                <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                                Change Workstation
+                                            </Button>
+                                        ) : null}
                                         {bomItems.length > 0 ? (
                                             <Button
                                                 type="button"
@@ -369,17 +401,45 @@ export function ProductionStepsTab({
                                         ) : null}
 
                                         {!isCompleted && !readOnly ? (
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={!canRunTimers || machineDown}
-                                                onClick={() => onOpenBreakdown(step)}
-                                                className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                            >
-                                                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                                                Breakdown
-                                            </Button>
+                                            (() => {
+                                                const breakdownDisabled = !canRunTimers || machineDown;
+                                                const breakdownParams = new URLSearchParams({ tab: "report" });
+                                                const assetId = step.work_center?.asset_id ?? step.work_center?.asset?.id;
+                                                if (assetId) breakdownParams.set("machineId", String(assetId));
+                                                const joLabel = detail.job_order_no || detail.jo_id;
+                                                if (joLabel) breakdownParams.set("jo", joLabel);
+                                                if (step.name) breakdownParams.set("step", step.name);
+                                                const breakdownHref = `${TERMINAL_ROUTES.breakdownTracker}?${breakdownParams.toString()}`;
+
+                                                if (breakdownDisabled) {
+                                                    return (
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            disabled
+                                                            className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                        >
+                                                            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                                                            Breakdown
+                                                        </Button>
+                                                    );
+                                                }
+
+                                                return (
+                                                    <Button
+                                                        asChild
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="gap-1.5 border-destructive/40 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                    >
+                                                        <Link href={breakdownHref}>
+                                                            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                                                            Breakdown
+                                                        </Link>
+                                                    </Button>
+                                                );
+                                            })()
                                         ) : null}
 
                                         {!isCompleted ? (
@@ -524,7 +584,7 @@ export function ProductionStepsTab({
                                                             </span>
                                                         </div>
 
-                                                        {!isCompleted && !readOnly ? (
+                                                        {isRunning || (!isCompleted && !readOnly) ? (
                                                             <div className="flex items-center gap-1.5 pt-1">
                                                                 {isRunning ? (
                                                                     <Button
@@ -550,35 +610,36 @@ export function ProductionStepsTab({
                                                                     </Button>
                                                                 )}
 
-                                                                <DropdownMenu>
-                                                                    <DropdownMenuTrigger asChild>
-                                                                        <Button
-                                                                            type="button"
-                                                                            variant="outline"
-                                                                            size="icon-sm"
-                                                                            aria-label={`Manage ${op.name}`}
-                                                                            className="shrink-0"
-                                                                        >
-                                                                            <MoreHorizontal className="h-4 w-4" />
-                                                                        </Button>
-                                                                    </DropdownMenuTrigger>
-                                                                    <DropdownMenuContent align="end" className="w-48">
-                                                                        <DropdownMenuItem
-                                                                            onClick={() =>
-                                                                                onOpenRosterModal({
-                                                                                    mode: "swap",
-                                                                                    step,
-                                                                                    operatorUserId: op.userId,
-                                                                                    operatorName: op.name,
-                                                                                })
-                                                                            }
-                                                                            className="min-h-10 cursor-pointer"
-                                                                        >
-                                                                            <ArrowLeftRight className="mr-2 h-4 w-4" />
-                                                                            Swap Operator
-                                                                        </DropdownMenuItem>
-                                                                        {op.latestCompletedSession ? (
+                                                                {!isCompleted && !readOnly ? (
+                                                                    <DropdownMenu>
+                                                                        <DropdownMenuTrigger asChild>
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="outline"
+                                                                                size="icon-sm"
+                                                                                aria-label={`Manage ${op.name}`}
+                                                                                className="shrink-0"
+                                                                            >
+                                                                                <MoreHorizontal className="h-4 w-4" />
+                                                                            </Button>
+                                                                        </DropdownMenuTrigger>
+                                                                        <DropdownMenuContent align="end" className="w-48">
                                                                             <DropdownMenuItem
+                                                                                onClick={() =>
+                                                                                    onOpenRosterModal({
+                                                                                        mode: "swap",
+                                                                                        step,
+                                                                                        operatorUserId: op.userId,
+                                                                                        operatorName: op.name,
+                                                                                    })
+                                                                                }
+                                                                                className="min-h-10 cursor-pointer"
+                                                                            >
+                                                                                <ArrowLeftRight className="mr-2 h-4 w-4" />
+                                                                                Swap Operator
+                                                                            </DropdownMenuItem>
+                                                                            {op.latestCompletedSession ? (
+                                                                                <DropdownMenuItem
                                                                                 onClick={() =>
                                                                                     onOpenRosterModal({
                                                                                         mode: "edit-times",
@@ -614,6 +675,7 @@ export function ProductionStepsTab({
                                                                         ) : null}
                                                                     </DropdownMenuContent>
                                                                 </DropdownMenu>
+                                                                ) : null}
                                                             </div>
                                                         ) : null}
                                                     </div>

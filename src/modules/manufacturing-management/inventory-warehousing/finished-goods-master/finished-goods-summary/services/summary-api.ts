@@ -35,23 +35,30 @@ export async function fetchCatalogAndFinishedGoods(): Promise<{
     if (!res.ok) throw await parseError(res, "Failed to load products.");
     const raw: BFFCatalogProduct[] = await res.json();
 
-    const products: Product[] = raw.filter(isFinishedGood).map((p) => ({
-        id: String(p.product_id),
-        sku: p.product_code || `SKU-${p.product_id}`,
-        title: p.product_name,
-        description: p.short_description || p.description || "",
-        identityKey: p.description || null,
-        barcode: p.barcode || "",
-        baseUom: p.unit_of_measurement?.unit_shortcut || p.unit_of_measurement?.unit_name || "PCS",
-        expectedYieldPercent: 100,
-        targetSellingPrice: Number(p.price_per_unit || 0),
-        parentProduct: !p.parent_id,
-        status: (p.isActive === false ? "Inactive" : "Active") as "Active" | "Inactive",
-        isActive: p.isActive !== false,
-        bom: [],
-        routings: [],
-        cost_per_unit: p.cost_per_unit ? Number(p.cost_per_unit) : undefined
-    }));
+    const products: Product[] = raw.filter(isFinishedGood).map((p) => {
+        const rawUom: unknown = p.unit_of_measurement;
+        const parsedUomId = rawUom && typeof rawUom === "object"
+            ? Number((rawUom as { unit_id?: unknown; id?: unknown }).unit_id ?? (rawUom as { id?: unknown }).id)
+            : Number(rawUom);
+        return {
+            id: String(p.product_id),
+            sku: p.product_code || `SKU-${p.product_id}`,
+            title: p.product_name,
+            description: p.short_description || p.description || "",
+            identityKey: p.description || null,
+            barcode: p.barcode || "",
+            baseUom: p.unit_of_measurement?.unit_shortcut || p.unit_of_measurement?.unit_name || "PCS",
+            baseUomId: Number.isFinite(parsedUomId) && parsedUomId > 0 ? parsedUomId : null,
+            expectedYieldPercent: 100,
+            targetSellingPrice: Number(p.price_per_unit || 0),
+            parentProduct: !p.parent_id,
+            status: (p.isActive === false ? "Inactive" : "Active") as "Active" | "Inactive",
+            isActive: p.isActive !== false,
+            bom: [],
+            routings: [],
+            cost_per_unit: p.cost_per_unit ? Number(p.cost_per_unit) : undefined
+        };
+    });
 
     return { products, allCatalogProducts: raw };
 }
@@ -88,6 +95,7 @@ export async function initiateDraft(payload: {
     sourceDraftId?: number | null;
     versionName?: string;
     baseQuantity?: number;
+    uomId?: number;
     expectedYieldPercentage?: number;
 }): Promise<{ draftId?: number; versionName?: string; draft?: Record<string, unknown> }> {
     const res = await fetch(`${API_BASE}/versions/drafts`, {

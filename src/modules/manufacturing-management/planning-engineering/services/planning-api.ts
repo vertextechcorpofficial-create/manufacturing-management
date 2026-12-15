@@ -279,6 +279,7 @@ export interface ReleaseJOPayload {
     initialize?: boolean;
     isBuffer?: boolean;
     usePhysicalOnHand?: boolean;
+    useExactTargetQuantity?: boolean;
     idempotencyKey?: string;
     force?: boolean;
     overrideReason?: string;
@@ -288,6 +289,7 @@ export interface ReleaseJOPayload {
         product_name: string;
         quantity: number;
         requested_quantity?: number;
+        use_exact_target_quantity?: boolean;
         due_date: string;
         start_date?: string;
         uom_id?: number | null;
@@ -305,6 +307,7 @@ export interface ReleaseJOPayload {
             product_name: string;
             quantity: number;
             requested_quantity?: number;
+            use_exact_target_quantity?: boolean;
             material_target_quantity?: number;
             timing_target_quantity?: number;
             bom: {
@@ -334,6 +337,7 @@ export interface ReleaseMultipleJob {
     quantity: number;
     timingTargetQuantity?: number;
     materialTargetQuantity?: number;
+    useExactTargetQuantity?: boolean;
     salesOrderIds: number[];
     salesOrderDetailIds: number[];
     subAssemblyVersionMap?: Record<number, number>;
@@ -344,6 +348,7 @@ export interface ReleaseMultiplePayload {
     action: "release-multiple";
     initialize?: boolean;
     usePhysicalOnHand?: boolean;
+    useExactTargetQuantity?: boolean;
     idempotencyKey?: string;
     force?: boolean;
     overrideReason?: string;

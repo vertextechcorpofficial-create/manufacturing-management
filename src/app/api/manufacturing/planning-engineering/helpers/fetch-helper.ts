@@ -4,7 +4,8 @@ import { fetchMmInventoryMovements, MmInventoryMovementError } from "../../servi
 import { normalizeJobOrderStatus } from "@/modules/manufacturing-management/job-order-status";
 import { getDailyQAAuditStatus, type DailyQAOutcomeStatus } from "@/modules/manufacturing-management/manufacturing-qa/daily-qa-outcome";
 import {
-    calculatePerUnitMaterialRequirement
+    calculatePerUnitMaterialRequirement,
+    normalizeBomQuantityPerFinishedUnit
 } from "@/modules/manufacturing-management/planning-engineering/utils/production-timing";
 import { normalizeOperatorAssignments } from "../../job-orders/_operator-assignment-service";
 
@@ -21,7 +22,6 @@ interface DirectusMfgRouting {
 // Global in-memory cache for static master data
 let masterDataCache: {
     mfgRoutings: any[];
-    mfgBoms: any[];
     productsList: any[];
     operations: any[];
     mfgRoutesBom: any[];
@@ -51,7 +51,6 @@ export async function fetchJobOrders(): Promise<DirectusJobOrder[]> {
         if (!useCache) {
             fetchList.push(
                 fetch(`${DIRECTUS_URL}/items/manufacturing_routes?limit=-1`, { headers: headersNoCache }),
-                fetch(`${DIRECTUS_URL}/items/manufacturing_boms?limit=-1`, { headers: headersNoCache }),
                 fetch(`${DIRECTUS_URL}/items/products?limit=-1&fields=product_id,product_name,unit_of_measurement`, { headers: headersNoCache }),
                 fetch(`${DIRECTUS_URL}/items/manufacturing_operations?limit=-1`, { headers: headersNoCache }),
                 fetch(`${DIRECTUS_URL}/items/manufacturing_routes_bom?limit=-1`, { headers: headersNoCache }),
@@ -112,7 +111,6 @@ export async function fetchJobOrders(): Promise<DirectusJobOrder[]> {
             : [];
 
         let mfgRoutings = [];
-        let mfgBoms = [];
         let productsList = [];
         let operations = [];
         let mfgRoutesBom = [];
@@ -120,21 +118,18 @@ export async function fetchJobOrders(): Promise<DirectusJobOrder[]> {
 
         if (useCache && masterDataCache) {
             mfgRoutings = masterDataCache.mfgRoutings;
-            mfgBoms = masterDataCache.mfgBoms;
             productsList = masterDataCache.productsList;
             operations = masterDataCache.operations;
             mfgRoutesBom = masterDataCache.mfgRoutesBom;
             unitsList = (masterDataCache as any).unitsList || [];
         } else {
             const mfgRoutingsRes = responses[8];
-            const mfgBomsRes = responses[9];
-            const prodRes = responses[10];
-            const operationsRes = responses[11];
-            const mfgRoutesBomRes = responses[12];
-            const unitsRes = responses[13];
+            const prodRes = responses[9];
+            const operationsRes = responses[10];
+            const mfgRoutesBomRes = responses[11];
+            const unitsRes = responses[12];
 
             mfgRoutings = mfgRoutingsRes && mfgRoutingsRes.ok ? (await mfgRoutingsRes.json()).data || [] : [];
-            mfgBoms = mfgBomsRes && mfgBomsRes.ok ? (await mfgBomsRes.json()).data || [] : [];
             productsList = prodRes && prodRes.ok ? (await prodRes.json()).data || [] : [];
             operations = operationsRes && operationsRes.ok ? (await operationsRes.json()).data || [] : [];
             mfgRoutesBom = mfgRoutesBomRes && mfgRoutesBomRes.ok ? (await mfgRoutesBomRes.json()).data || [] : [];
@@ -142,7 +137,6 @@ export async function fetchJobOrders(): Promise<DirectusJobOrder[]> {
 
             masterDataCache = {
                 mfgRoutings,
-                mfgBoms,
                 productsList,
                 operations,
                 mfgRoutesBom,
@@ -563,12 +557,14 @@ export async function fetchJobOrders(): Promise<DirectusJobOrder[]> {
                     
                     const stepBomItems = stepBoms.map((b: any) => {
                         const prod = productsList.find((p: any) => Number(p.product_id) === Number(b.product_id));
-                        const qtyPerUnit = Number(b.quantity_required || 0);
+                        const rawBatchQty = Number(b.quantity_required || 0);
+                        const qtyPerUnit = normalizeBomQuantityPerFinishedUnit(rawBatchQty, baseQuantity);
                         const wastagePercentage = Number(b.wastage_factor_percentage || 0);
                         const totalNeeded = calculatePerUnitMaterialRequirement(
                             targetQuantity,
-                            qtyPerUnit,
-                            wastagePercentage
+                            rawBatchQty,
+                            wastagePercentage,
+                            baseQuantity
                         );
                         return {
                             product_id: b.product_id,
@@ -626,8 +622,8 @@ export async function fetchJobOrders(): Promise<DirectusJobOrder[]> {
                 status: t.status
             }));
 
-            const matchingBom = mfgBoms.find((b: any) => Number(b.version_id) === Number(jo.version_id));
-            const versionStr = matchingBom ? `${matchingBom.version_name || "v" + matchingBom.version_code}` : jo.version_id ? `Version #${jo.version_id}` : "";
+            const matchingBom = mfgVersions.find((b: any) => Number(b.version_id) === Number(jo.version_id));
+            const versionStr = matchingBom ? `${matchingBom.version_name || "Version #" + matchingBom.version_id}` : jo.version_id ? `Version #${jo.version_id}` : "";
 
             const finalMovements = invMovements.filter((mov: any) => {
                 const movementSourceId = getObjId(mov.source_document_id);

@@ -11,7 +11,11 @@ import {
 } from "@/components/ui/select";
 import { Branch } from "../../types";
 import { SearchableSelect } from "../SearchableSelect";
-import { DEFAULT_PRODUCTION_SHIFT_HOURS } from "../../utils/production-timing";
+import {
+    DEFAULT_PRODUCTION_SHIFT_HOURS,
+    isPieceProductionUom,
+    sanitizeQuantityDraft
+} from "../../utils/production-timing";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export interface Step1BasicDetailsProps {
@@ -40,7 +44,9 @@ export interface Step1BasicDetailsProps {
     selectedVersionId: string;
     setSelectedVersionId: (id: string) => void;
     targetQuantity: number;
-    setTargetQuantity: (qty: number) => void;
+    setTargetQuantity: (qty: number, isUserEdit?: boolean) => void;
+    recipeBaseQuantity?: number;
+    isTargetQuantityEdited?: boolean;
     dueDate: string;
     setDueDate: (date: string) => void;
     plannedDate: string;
@@ -73,6 +79,8 @@ export function Step1BasicDetails({
     setSelectedVersionId,
     targetQuantity,
     setTargetQuantity,
+    recipeBaseQuantity,
+    isTargetQuantityEdited = false,
     dueDate,
     setDueDate,
     plannedDate,
@@ -84,6 +92,20 @@ export function Step1BasicDetails({
     remarks,
     setRemarks
 }: Step1BasicDetailsProps) {
+    const selectedUomOption = uomOptions.find((opt) => opt.product_id === selectedProductId);
+    const selectedUomLabel = selectedUomOption?.uom_shortcut || selectedUomOption?.uom_name || "";
+    const isPieceTargetUom = isPieceProductionUom(selectedUomLabel);
+
+    const [targetQuantityInput, setTargetQuantityInput] = React.useState<string>(() =>
+        Number.isFinite(targetQuantity) && targetQuantity > 0 ? String(targetQuantity) : ""
+    );
+    const isEditingTargetQtyRef = React.useRef(false);
+
+    React.useEffect(() => {
+        if (!isEditingTargetQtyRef.current) {
+            setTargetQuantityInput(Number.isFinite(targetQuantity) && targetQuantity > 0 ? String(targetQuantity) : "");
+        }
+    }, [targetQuantity]);
     return (
         <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
@@ -249,15 +271,79 @@ export function Step1BasicDetails({
                 </div>
 
                 <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">
+                    <label
+                        htmlFor="buffer-target-production-quantity"
+                        className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide"
+                    >
                         Target Production Quantity
                     </label>
                     <Input
-                        type="number"
-                        value={targetQuantity}
-                        onChange={(e) => setTargetQuantity(Math.max(1, Number(e.target.value)))}
-                        className="h-9 font-semibold bg-card border-input text-foreground"
+                        id="buffer-target-production-quantity"
+                        type="text"
+                        inputMode={isPieceTargetUom ? "numeric" : "decimal"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={targetQuantityInput}
+                        onFocus={(e) => {
+                            isEditingTargetQtyRef.current = true;
+                            if (e.currentTarget.value === "0") {
+                                setTargetQuantityInput("");
+                            } else {
+                                e.currentTarget.select();
+                            }
+                        }}
+                        onClick={(e) => {
+                            if (e.currentTarget.value === "0") {
+                                setTargetQuantityInput("");
+                            } else {
+                                e.currentTarget.select();
+                            }
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.ctrlKey || e.metaKey || e.altKey) return;
+                            if (isPieceTargetUom && [".", "e", "E", "+", "-"].includes(e.key)) {
+                                e.preventDefault();
+                            } else if (!isPieceTargetUom && ["e", "E", "+", "-"].includes(e.key)) {
+                                e.preventDefault();
+                            }
+                        }}
+                        onChange={(e) => {
+                            const sanitized = sanitizeQuantityDraft(e.target.value, isPieceTargetUom);
+                            setTargetQuantityInput(sanitized);
+                            if (sanitized === "" || sanitized === ".") {
+                                setTargetQuantity(0, true);
+                                return;
+                            }
+                            const parsed = Number(sanitized);
+                            if (Number.isFinite(parsed) && parsed > 0) {
+                                setTargetQuantity(parsed, true);
+                            } else {
+                                setTargetQuantity(0, true);
+                            }
+                        }}
+                        onBlur={() => {
+                            isEditingTargetQtyRef.current = false;
+                            const parsed = Number(targetQuantityInput);
+                            if (!targetQuantityInput.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+                                const fallbackQty = 1;
+                                setTargetQuantityInput(String(fallbackQty));
+                                setTargetQuantity(fallbackQty, true);
+                                return;
+                            }
+                            const normalized = isPieceTargetUom ? Math.max(1, Math.round(parsed)) : parsed;
+                            setTargetQuantityInput(String(normalized));
+                            setTargetQuantity(normalized, true);
+                        }}
+                        placeholder="Enter target production quantity"
+                        className="h-9 font-semibold bg-card border-input text-foreground font-mono"
                     />
+                    {recipeBaseQuantity && recipeBaseQuantity > 0 ? (
+                        <p className="text-[10px] text-muted-foreground">
+                            {isTargetQuantityEdited
+                                ? `Using your edited quantity (recipe batch size: ${recipeBaseQuantity.toLocaleString()}${selectedUomLabel ? ` ${selectedUomLabel}` : ""}).`
+                                : `Prefilled from recipe batch size (${recipeBaseQuantity.toLocaleString()}${selectedUomLabel ? ` ${selectedUomLabel}` : ""}). Edit to set a custom quantity.`}
+                        </p>
+                    ) : null}
                 </div>
             </div>
 

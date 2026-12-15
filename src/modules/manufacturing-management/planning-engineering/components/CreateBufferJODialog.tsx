@@ -67,7 +67,9 @@ export function CreateBufferJODialog({
     const [selectedProductId, setSelectedProductId] = useState<string>("");
     const [selectedVersionId, setSelectedVersionId] = useState<string>("");
     const [joNumber, setJoNumber] = useState("");
-    const [targetQuantity, setTargetQuantity] = useState<number>(100);
+    const [targetQuantity, setTargetQuantity] = useState<number>(0);
+    const [isTargetQuantityManuallyEdited, setIsTargetQuantityManuallyEdited] = useState(false);
+    const lastPrefilledVersionKeyRef = useRef<string>("");
     const [plannedDate, setPlannedDate] = useState("");
     const [dueDate, setDueDate] = useState("");
     const [priority, setPriority] = useState<number>(0);
@@ -131,12 +133,14 @@ export function CreateBufferJODialog({
 
     const selectedBranch = branches.find((b) => String(b.id) === selectedBranchId);
     const selectedProduct = products.find((p) => String(p.product_id) === selectedProductId);
-    const productionTargetQuantity = bomBaseQty > 0 && targetQuantity > 0
-        ? calculateFullBatchTarget(targetQuantity, bomBaseQty)
-        : targetQuantity;
+    // Preserve the exact prefilled or user-edited quantity without forcing full-batch rounding.
+    const productionTargetQuantity = targetQuantity;
 
-    const handleTargetQuantityChange = (value: number) => {
+    const handleTargetQuantityChange = (value: number, isUserEdit = true) => {
         setTargetQuantity(Number.isFinite(value) && value > 0 ? value : 0);
+        if (isUserEdit) {
+            setIsTargetQuantityManuallyEdited(true);
+        }
     };
 
     const getProductParentId = (p: any) => {
@@ -218,7 +222,12 @@ export function CreateBufferJODialog({
             setPlannedDate(String(draftJobOrder?.start_date || draftJobOrder?.plannedDate || today).slice(0, 10));
             setDueDate(String(draftJobOrder?.due_date || draftJobOrder?.end_date || addDaysToDateInput(today, 7)).slice(0, 10));
             setPriority(Number(draftJobOrder?.priority ?? 0));
-            setTargetQuantity(Number(draftJobOrder?.target_quantity ?? draftJobOrder?.quantity ?? 100));
+            const initialDraftTarget = Number(draftJobOrder?.target_quantity ?? draftJobOrder?.quantity ?? 0);
+            setTargetQuantity(isEditingDraft && Number.isFinite(initialDraftTarget) && initialDraftTarget > 0 ? initialDraftTarget : 0);
+            setIsTargetQuantityManuallyEdited(isEditingDraft);
+            lastPrefilledVersionKeyRef.current = isEditingDraft && draftJobOrder?.product_id && draftJobOrder?.version_id
+                ? `${draftJobOrder.product_id}:${draftJobOrder.version_id}`
+                : "";
             setShiftOption(resolveProductionShiftHours(draftJobOrder?.shiftOption, draftJobOrder?.shift_option).toFixed(1));
             const savedSubAssemblyVersions = parseVersionMap(draftJobOrder?.subAssemblyVersionMap ?? draftJobOrder?.sub_assembly_version_map);
             setInitialSubAssemblyVersions(savedSubAssemblyVersions);
@@ -378,33 +387,38 @@ export function CreateBufferJODialog({
         }
     }, [selectedProductId, products, draftJobOrder?.version_id]);
 
-    // Prefill targetProductionQuantity from selected Recipe Version's base_quantity
+    // Prefill targetProductionQuantity from selected Recipe Version's base_quantity.
+    // Changing Product or Recipe Version re-prefills from the new recipe's base_quantity;
+    // subsequent user edits take priority and are never overwritten for the same version.
     useEffect(() => {
-        if (selectedVersionId && versions.length > 0) {
+        if (selectedProductId && selectedVersionId && versions.length > 0) {
             const verObj = versions.find((v: any) => String(v.version_id) === String(selectedVersionId));
             if (verObj) {
                 const baseQty = Number(verObj.base_quantity ?? verObj.baseQuantity ?? 0);
-                if (baseQty > 0) {
-                    setBomBaseQty(baseQty);
-                    if (!isEditingDraft) setTargetQuantity(baseQty);
-                } else {
-                    setBomBaseQty(1);
-                }
-                // Shift option is the available production capacity per day.
-                // Recipe net runtime is calculated separately and must not be
-                // used here because it represents only one recipe batch.
-                if (!isEditingDraft) {
-                    setShiftOption(resolveProductionShiftHours(
-                        verObj.shift_option,
-                        verObj.shift_hours,
-                        verObj.target_shift_hours
-                    ).toFixed(1));
+                setBomBaseQty(baseQty > 0 ? baseQty : 1);
+                const versionKey = `${selectedProductId}:${selectedVersionId}`;
+                if (lastPrefilledVersionKeyRef.current !== versionKey) {
+                    lastPrefilledVersionKeyRef.current = versionKey;
+                    if (baseQty > 0) {
+                        setTargetQuantity(baseQty);
+                        setIsTargetQuantityManuallyEdited(false);
+                    }
+                    // Shift option is the available production capacity per day.
+                    // Recipe net runtime is calculated separately and must not be
+                    // used here because it represents only one recipe batch.
+                    if (!isEditingDraft) {
+                        setShiftOption(resolveProductionShiftHours(
+                            verObj.shift_option,
+                            verObj.shift_hours,
+                            verObj.target_shift_hours
+                        ).toFixed(1));
+                    }
                 }
             }
         } else {
             setBomBaseQty(1);
         }
-    }, [selectedVersionId, versions, isEditingDraft]);
+    }, [selectedProductId, selectedVersionId, versions, isEditingDraft]);
 
     // Reset loaded details when selection changes or returning to Step 1
     useEffect(() => {
@@ -1044,6 +1058,10 @@ export function CreateBufferJODialog({
             toast.error("Please select a target branch before creating a Job Order.");
             return;
         }
+        if (!Number.isFinite(targetQuantity) || targetQuantity <= 0) {
+            toast.error("Please enter a valid Target Production Quantity greater than zero.");
+            return;
+        }
 
         setSubmitting(true);
         try {
@@ -1054,6 +1072,7 @@ export function CreateBufferJODialog({
                     product_name: selectedProduct?.product_name || `Product #${selectedProductId}`,
                     quantity: Number(productionTargetQuantity),
                     requested_quantity: Number(targetQuantity),
+                    use_exact_target_quantity: true,
                     due_date: dueDate,
                     start_date: plannedDate,
                     uom_id: Number(selectedProduct?.unit_of_measurement?.unit_id || selectedProduct?.unit_of_measurement || 0) || null,
@@ -1074,6 +1093,7 @@ export function CreateBufferJODialog({
                             product_name: selectedProduct?.product_name || `Product #${selectedProductId}`,
                             quantity: Number(productionTargetQuantity),
                             requested_quantity: Number(targetQuantity),
+                            use_exact_target_quantity: true,
                             bom: {
                                 version_id: selectedVersionId ? Number(selectedVersionId) : null
                             }
@@ -1082,7 +1102,8 @@ export function CreateBufferJODialog({
                 },
                 salesOrderIds: [],
                 initialize,
-                isBuffer: true
+                isBuffer: true,
+                useExactTargetQuantity: true
             };
 
             if (isEditingDraft) {
@@ -1090,6 +1111,7 @@ export function CreateBufferJODialog({
                 const saved = await onEditDraft({
                     targetQuantity: Number(productionTargetQuantity),
                     requestedTargetQuantity: Number(targetQuantity),
+                    useExactTargetQuantity: true,
                     productId: Number(selectedProductId),
                     branchId,
                     versionId: Number(selectedVersionId),
@@ -1136,7 +1158,11 @@ export function CreateBufferJODialog({
                 throw new Error("The created Buffer Job Order did not return a valid reference.");
             }
             if (!initialize) {
-                toast.success(`Buffer Job Order ${joNumber} saved as Draft. Initialize it from the Job Order Queue when ready.`);
+                toast.success(
+                    step1DraftOnly
+                        ? `Buffer Job Order ${joNumber} saved as Draft. Continuing to Material check...`
+                        : `Buffer Job Order ${joNumber} saved as Draft. Initialize it from the Job Order Queue when ready.`
+                );
             } else {
                 toast.success(`Buffer Job Order ${joNumber} initialized and ready for material picking.`);
             }
@@ -1211,6 +1237,8 @@ export function CreateBufferJODialog({
                             setSelectedVersionId={setSelectedVersionId}
                             targetQuantity={targetQuantity}
                             setTargetQuantity={handleTargetQuantityChange}
+                            recipeBaseQuantity={selectedVersionId && bomBaseQty > 0 ? bomBaseQty : undefined}
+                            isTargetQuantityEdited={isTargetQuantityManuallyEdited}
                             plannedDate={plannedDate}
                             setPlannedDate={setPlannedDate}
                             dueDate={dueDate}

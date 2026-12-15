@@ -286,8 +286,11 @@ export function buildPas2JobCostCard(input: Pas2CostCardInput): Pas2JobCostCard 
     const isCostComplete = elements.every((e) => e.isComplete);
     const totalStandardCost =
         stdMat !== null && stdLab !== null && stdOvh !== null ? round2(stdMat + stdLab + stdOvh) : null;
+    const knownActualElements = [actMat, actLab, actOvh].filter((v): v is number => v !== null);
     const totalActualCost =
-        actMat !== null && actLab !== null && actOvh !== null ? round2(actMat + actLab + actOvh) : null;
+        knownActualElements.length > 0
+            ? round2(knownActualElements.reduce((sum, v) => sum + v, 0))
+            : null;
     const totalVar =
         isCostComplete ? computeVariance(totalStandardCost, totalActualCost) : { variance: null, variancePct: null };
 
@@ -307,13 +310,13 @@ export function buildPas2JobCostCard(input: Pas2CostCardInput): Pas2JobCostCard 
 
     const standardCostPerUnit =
         input.materialsStandardUnitCost !== null &&
-        input.laborStandardUnitCost !== null &&
-        input.overheadStandardUnitCost !== null
+            input.laborStandardUnitCost !== null &&
+            input.overheadStandardUnitCost !== null
             ? round6(
-                  input.materialsStandardUnitCost +
-                      input.laborStandardUnitCost +
-                      input.overheadStandardUnitCost
-              )
+                input.materialsStandardUnitCost +
+                input.laborStandardUnitCost +
+                input.overheadStandardUnitCost
+            )
             : null;
 
     const actualCostPerGoodUnit =
@@ -368,7 +371,7 @@ export interface ResolvedAccountInfo {
 }
 
 /**
- * Builds a strictly balanced double-entry journal preview for Job Close-Out (PAS 2 / IAS 2):
+ * Builds a strictly balanced double-entry journal preview for Production Finalization (PAS 2 / IAS 2):
  *   Dr Finished Goods Inventory        = capitalizedFgCost
  *   Dr Abnormal Spoilage Expense       = abnormalSpoilageCost (if > 0)
  *   Dr Idle Capacity Expense           = idleCapacityCost (if > 0)
