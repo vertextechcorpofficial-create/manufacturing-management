@@ -43,3 +43,46 @@ export interface IncomingShipment {
     date_received?: string;
     created_at?: string;
 }
+
+export type CalendarFilterMode = "all" | "planning" | "jo" | "shipments";
+
+export type CalendarSortMode =
+    | "default"
+    | "planning-first"
+    | "so-first"
+    | "jo-first"
+    | "eta-first"
+    | "alpha";
+
+export interface PlanningRunItem {
+    id: string;
+    runCode: string;
+    scheduleDate: string;
+    dueDate: string;
+    productId: number;
+    productCode: string;
+    productName: string;
+    targetQty: number;
+    plannedHours: number;
+    shift: string;
+    hoursPerShift: number;
+    workCenterName: string;
+    linkedSoNo: string | null;
+    status: "Active" | "Released";
+}
+
+export interface UnscheduledSalesOrderItem {
+    id: string;
+    orderNo: string;
+    customerName: string;
+    productCode: string;
+    productName: string;
+    quantity: number;
+    dueDate: string;
+    status: string;
+}
+
+export interface CalendarPlanningFeedResponse {
+    planningRuns: PlanningRunItem[];
+    unscheduledSalesOrders: UnscheduledSalesOrderItem[];
+}
