@@ -112,7 +112,7 @@ export async function getRawReturns(
  * Fetches raw sales return detail items for a specific return number.
  */
 export async function getRawReturnDetails(returnNo: string) {
-  const searchUrl = `/items/sales_return_details?filter[return_no][_eq]=${encodeURIComponent(returnNo)}&fields=*,product_id.*,product_id.product_type.*&limit=-1`;
+  const searchUrl = `/items/sales_return_details?filter[return_no][_eq]=${encodeURIComponent(returnNo)}&fields=*,product_id.*,product_id.product_type.*,lot_id.*&limit=-1`;
   return directusGet<{ data: Record<string, unknown>[] }>(searchUrl);
 }
 
