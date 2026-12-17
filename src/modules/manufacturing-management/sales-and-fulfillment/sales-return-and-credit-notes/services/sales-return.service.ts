@@ -82,12 +82,13 @@ export async function fetchReturnDetails(
 ): Promise<SalesReturnItem[]> {
   if (!returnNo) return [];
 
-  const [detailsRes, unitsRes, returnTypesRes, productTypesRes] =
+  const [detailsRes, unitsRes, returnTypesRes, productTypesRes, lotsRes] =
     await Promise.all([
       repo.getRawReturnDetails(returnNo),
       repo.getRawUnits(),
       repo.getRawReferences().then((refs) => refs[4]),
       repo.getRawProductTypes().catch(() => ({ data: [] })),
+      repo.getRawLots().catch(() => ({ data: [] })),
     ]);
 
   const rawItems = detailsRes.data || [];
@@ -96,6 +97,12 @@ export async function fetchReturnDetails(
   const productTypes = (productTypesRes?.data || []) as { id: number; name: string }[];
   const productTypeMap = new Map<number, string>();
   productTypes.forEach((pt) => productTypeMap.set(Number(pt.id), pt.name));
+  const lotMap = new Map<number, { lot_name: string; max_batch_capacity?: number }>();
+  ((lotsRes?.data || []) as Array<{ lot_id?: number; lot_name?: string; max_batch_capacity?: number }>).forEach((l) => {
+    if (l.lot_id != null && l.lot_name) {
+      lotMap.set(Number(l.lot_id), { lot_name: l.lot_name, max_batch_capacity: l.max_batch_capacity });
+    }
+  });
 
   // Build aggregate discount percentage map from junction + line_discount tables
   const discountPercentMap = await buildDiscountPercentMap();
@@ -134,8 +141,13 @@ export async function fetchReturnDetails(
     const unitPrice = Number(detail.unit_price || 0);
     const agreedPrice = detail.agreed_price !== undefined && detail.agreed_price !== null ? Number(detail.agreed_price) : unitPrice;
     const discId = detail.discount_type ? Number(detail.discount_type) : null;
-    const lotIdNum = detail.lot_id ? Number(detail.lot_id) : 0;
-    const lotNameStr = detail.lot_id?.lot_name || `Lot #${lotIdNum}`;
+    const rawLotObj = typeof detail.lot_id === "object" && detail.lot_id !== null ? detail.lot_id : null;
+    const lotIdNum = rawLotObj
+      ? Number(rawLotObj.lot_id ?? rawLotObj.id ?? 0)
+      : (detail.lot_id ? Number(detail.lot_id) : 0);
+    const mappedLot = lotIdNum > 0 ? lotMap.get(lotIdNum) : undefined;
+    const lotNameStr = rawLotObj?.lot_name || mappedLot?.lot_name || (lotIdNum > 0 ? `Lot #${lotIdNum}` : "");
+    const lotMaxCapacity = Number(rawLotObj?.max_batch_capacity || mappedLot?.max_batch_capacity || 10);
     const batchStr = detail.batch ? String(detail.batch).trim() : "";
     const mfgStr = detail.manufacturing_date ? String(detail.manufacturing_date).substring(0, 10) : null;
     const expStr = detail.expiry_date ? String(detail.expiry_date).substring(0, 10) : null;
@@ -156,7 +168,7 @@ export async function fetchReturnDetails(
       const lotGroup: any = lotIdNum > 0 ? {
         lot_id: lotIdNum,
         lot_name: lotNameStr,
-        max_batch_capacity: 10,
+        max_batch_capacity: lotMaxCapacity,
         unit_id: unitId ? Number(unitId) : null,
         unit_name: unit ? unit.unit_shortcut : "Pcs",
         allocated_quantity: itemQty,
@@ -184,6 +196,8 @@ export async function fetchReturnDetails(
         discountAmount: discountAmt,
         totalAmount: Math.round((gross - discountAmt) * 100) / 100,
         lot_id: lotIdNum || null,
+        lot_name: lotIdNum > 0 ? lotNameStr : null,
+        inventory_lot_id: detail.inventory_lot_id ? Number(detail.inventory_lot_id) : null,
         batch: batchStr || null,
         manufacturing_date: mfgStr,
         expiry_date: expStr,
@@ -216,7 +230,7 @@ export async function fetchReturnDetails(
           existingLotGroup = {
             lot_id: lotIdNum,
             lot_name: lotNameStr,
-            max_batch_capacity: 10,
+            max_batch_capacity: lotMaxCapacity,
             unit_id: unitId ? Number(unitId) : null,
             unit_name: unit ? unit.unit_shortcut : "Pcs",
             allocated_quantity: 0,

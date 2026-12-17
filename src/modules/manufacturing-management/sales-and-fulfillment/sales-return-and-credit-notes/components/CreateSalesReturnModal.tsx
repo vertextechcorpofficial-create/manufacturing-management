@@ -1063,8 +1063,15 @@ export function CreateSalesReturnModal({ isOpen, onClose, onSuccess }: Props) {
           SalesReturnApiClient.getFullCatalog(targetCustomerCode),
           effectiveBranch ? fetchInventoryLots({ branchId: effectiveBranch }) : fetchInventoryLots({}),
           effectiveBranch ? fetchBatchOnhand({ branchId: effectiveBranch }) : Promise.resolve([]),
+          SalesReturnApiClient.getLots().catch(() => []),
         ])
-          .then(([catalog, invLots, onhandLots]) => {
+          .then(([catalog, invLots, onhandLots, allLots]) => {
+            const lotNameMap = new Map<number, string>();
+            (allLots || []).forEach((l) => {
+              if (l.lot_id != null && l.lot_name) {
+                lotNameMap.set(Number(l.lot_id), l.lot_name);
+              }
+            });
             const batchMetaMap = new Map<
               string,
               { mfgDate?: string; expDate?: string; invId?: number; unitCost?: number }
@@ -1151,11 +1158,12 @@ export function CreateSalesReturnModal({ isOpen, onClose, onSuccess }: Props) {
                   }
                 }
 
-                // Update lot_allocations with enriched dates & inventoryLotIds
+                // Update lot_allocations with enriched dates, lot_name & inventoryLotIds
                 let updatedAllocations = pi.lot_allocations;
                 if (Array.isArray(updatedAllocations) && updatedAllocations.length > 0) {
                   updatedAllocations = updatedAllocations.map((grp) => ({
                     ...grp,
+                    lot_name: (grp.lot_id ? lotNameMap.get(Number(grp.lot_id)) : undefined) || grp.lot_name || (grp.lot_id ? `Lot #${grp.lot_id}` : "Assigned Lot"),
                     batches: (grp.batches || []).map((b) => {
                       const subKey = String(b.batch_no || "").trim().toLowerCase();
                       const subMeta = subKey ? batchMetaMap.get(subKey) : undefined;
@@ -1168,9 +1176,10 @@ export function CreateSalesReturnModal({ isOpen, onClose, onSuccess }: Props) {
                     }),
                   }));
                 } else if (resolvedBatch && (pi.lot_id || resolvedInvId)) {
+                  const fallbackLotId = Number(pi.lot_id || 0);
                   updatedAllocations = [{
-                    lot_id: Number(pi.lot_id || 0),
-                    lot_name: pi.lot_name || `Lot #${pi.lot_id || 0}`,
+                    lot_id: fallbackLotId,
+                    lot_name: (fallbackLotId ? lotNameMap.get(fallbackLotId) : undefined) || pi.lot_name || `Lot #${fallbackLotId}`,
                     max_batch_capacity: 10,
                     allocated_quantity: pi.quantity,
                     batches: [{
@@ -1184,6 +1193,11 @@ export function CreateSalesReturnModal({ isOpen, onClose, onSuccess }: Props) {
                   }];
                 }
 
+                const resolvedLotName =
+                  (pi.lot_id ? lotNameMap.get(Number(pi.lot_id)) : undefined) ||
+                  updatedAllocations?.[0]?.lot_name ||
+                  pi.lot_name;
+
                 return {
                   ...pi,
                   product_type: pi.product_type || numTypeId,
@@ -1192,6 +1206,7 @@ export function CreateSalesReturnModal({ isOpen, onClose, onSuccess }: Props) {
                   unit: pi.unit || uomMeta?.shortcut?.toUpperCase() || uomMeta?.name || "PCS",
                   product_category: pi.product_category || numCatId,
                   category_name: pi.category_name || catName,
+                  lot_name: resolvedLotName,
                   batch: resolvedBatch,
                   inventory_lot_id: resolvedInvId,
                   manufacturing_date: resolvedMfg,
@@ -2097,10 +2112,10 @@ export function CreateSalesReturnModal({ isOpen, onClose, onSuccess }: Props) {
 
                         const displayInfo = item.lot_allocations && item.lot_allocations.length > 0
                           ? (item.lot_allocations.length === 1
-                              ? `${item.lot_allocations[0].lot_name || `Lot #${item.lot_allocations[0].lot_id}`} • ${item.lot_allocations[0].batches.map(b => b.batch_no).filter(Boolean).join(', ')} (${allocatedSum} ${item.unit})`
+                              ? `${lotOptions.find(l => Number(l.lot_id) === Number(item.lot_allocations![0].lot_id))?.lot_name || item.lot_allocations[0].lot_name || `Lot #${item.lot_allocations[0].lot_id}`} • ${item.lot_allocations[0].batches.map(b => b.batch_no).filter(Boolean).join(', ')} (${allocatedSum} ${item.unit})`
                               : `${item.lot_allocations.length} Lots • ${item.lot_allocations.reduce((acc, g) => acc + (g.batches?.length || 1), 0)} Batches (${allocatedSum} ${item.unit})`)
                           : (item.lot_id && item.batch
-                              ? `${lotOptions.find(l => l.lot_id === item.lot_id)?.lot_name || `Lot #${item.lot_id}`} • ${item.batch}`
+                              ? `${lotOptions.find(l => Number(l.lot_id) === Number(item.lot_id))?.lot_name || item.lot_name || `Lot #${item.lot_id}`} • ${item.batch}`
                               : null);
 
                         const isBadQA = item.qa_status && item.qa_status !== 'GOOD';

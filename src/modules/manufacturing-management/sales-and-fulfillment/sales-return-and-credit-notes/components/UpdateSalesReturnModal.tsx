@@ -1362,10 +1362,10 @@ export function UpdateSalesReturnModal({
 
                           const displayInfo = item.lot_allocations && item.lot_allocations.length > 0
                             ? (item.lot_allocations.length === 1
-                                ? `${item.lot_allocations[0].lot_name || `Lot #${item.lot_allocations[0].lot_id}`} • ${item.lot_allocations[0].batches.map(b => b.batch_no).filter(Boolean).join(', ')} (${allocatedSum} ${item.unit})`
+                                ? `${lotOptions.find(l => Number(l.lot_id) === Number(item.lot_allocations![0].lot_id))?.lot_name || item.lot_allocations[0].lot_name || `Lot #${item.lot_allocations[0].lot_id}`} • ${item.lot_allocations[0].batches.map(b => b.batch_no).filter(Boolean).join(', ')} (${allocatedSum} ${item.unit})`
                                 : `${item.lot_allocations.length} Lots • ${item.lot_allocations.reduce((acc, g) => acc + (g.batches?.length || 1), 0)} Batches (${allocatedSum} ${item.unit})`)
                             : (item.lot_id && item.batch
-                                ? `${lotOptions.find(l => l.lot_id === item.lot_id)?.lot_name || `Lot #${item.lot_id}`} • ${item.batch}`
+                                ? `${lotOptions.find(l => Number(l.lot_id) === Number(item.lot_id))?.lot_name || item.lot_name || `Lot #${item.lot_id}`} • ${item.batch}`
                                 : null);
 
                           const isBadQA = item.qa_status && item.qa_status !== 'GOOD';
@@ -1400,14 +1400,15 @@ export function UpdateSalesReturnModal({
                                   {hasAllocations && displayInfo ? (
                                     <Badge
                                       variant="outline"
-                                      onClick={() => handleOpenLotBatchModal(idx)}
+                                      onClick={canEditAll ? () => handleOpenLotBatchModal(idx) : undefined}
                                       className={cn(
-                                        "text-[11px] py-1 px-2 font-medium cursor-pointer transition-colors max-w-[280px] truncate justify-start gap-1.5 shadow-2xs hover:opacity-85",
+                                        "text-[11px] py-1 px-2 font-medium transition-colors max-w-[280px] truncate justify-start gap-1.5 shadow-2xs",
+                                        canEditAll ? "cursor-pointer hover:opacity-85" : "cursor-default opacity-80",
                                         isBadQA
                                           ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
                                           : "bg-primary/10 text-primary border-primary/30"
                                       )}
-                                      title={`Click to edit allocations:\n${displayInfo}`}
+                                      title={canEditAll ? `Click to edit allocations:\n${displayInfo}` : displayInfo}
                                     >
                                       <Layers className="w-3.5 h-3.5 shrink-0" />
                                       <span className="truncate">{displayInfo}</span>
@@ -1417,6 +1418,7 @@ export function UpdateSalesReturnModal({
                                       type="button"
                                       variant="outline"
                                       size="sm"
+                                      disabled={!canEditAll}
                                       onClick={() => handleOpenLotBatchModal(idx)}
                                       className={cn(
                                         "h-8 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/10 border-amber-500/30 hover:bg-amber-500/20 justify-start gap-1.5 shadow-2xs",
@@ -1431,9 +1433,12 @@ export function UpdateSalesReturnModal({
                                   {hasQtyMismatch && (
                                     <Badge
                                       variant="destructive"
-                                      onClick={() => handleOpenLotBatchModal(idx)}
-                                      className="text-[10px] py-0.5 px-1.5 font-bold cursor-pointer gap-1 shadow-2xs hover:bg-destructive/90 transition-colors w-fit"
-                                      title={`Quantity Mismatch: Table quantity is ${item.quantity}, but allocated batch sum is ${allocatedSum}. Click to balance batches.`}
+                                      onClick={canEditAll ? () => handleOpenLotBatchModal(idx) : undefined}
+                                      className={cn(
+                                        "text-[10px] py-0.5 px-1.5 font-bold gap-1 shadow-2xs transition-colors w-fit",
+                                        canEditAll ? "cursor-pointer hover:bg-destructive/90" : "cursor-default opacity-80"
+                                      )}
+                                      title={`Quantity Mismatch: Table quantity is ${item.quantity}, but allocated batch sum is ${allocatedSum}.${canEditAll ? " Click to balance batches." : ""}`}
                                     >
                                       <AlertCircle className="w-3 h-3" />
                                       Mismatch ({allocatedSum} alloc)
@@ -2019,7 +2024,7 @@ export function UpdateSalesReturnModal({
               <RemarksInputSection
                 value={headerData.remarks || ""}
                 onChange={(val) => setHeaderData({ ...headerData, remarks: val })}
-                disabled={!canEditLimited}
+                disabled={!canEditAll}
                 isLoading={loading}
               />
             </div>
@@ -2123,9 +2128,6 @@ export function UpdateSalesReturnModal({
           <Button variant="outline" onClick={handlePrintInNewTab} disabled={loading || isUpdating || isReceiving}>
             <Printer className="h-4 w-4 mr-2" /> Print Slip
           </Button>
-          <Button variant="outline" onClick={onClose} disabled={loading || isUpdating || isReceiving}>
-            Close
-          </Button>
           <Button
             className="min-w-[100px]"
             onClick={handleReceiveClick}
@@ -2137,7 +2139,7 @@ export function UpdateSalesReturnModal({
           <Button
             className="bg-primary hover:bg-primary text-white min-w-40"
             onClick={handleUpdateClick}
-            disabled={loading || !canEditLimited || isUpdating || isReceiving}
+            disabled={loading || !canEditAll || isUpdating || isReceiving}
           >
             {isUpdating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
             Update Sales Return

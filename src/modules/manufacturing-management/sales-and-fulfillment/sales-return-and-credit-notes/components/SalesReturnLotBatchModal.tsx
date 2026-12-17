@@ -846,20 +846,21 @@ export function SalesReturnLotBatchModal({
           }) || (initialValues?.lot_id ? (lotsData || []).find((l) => Number(l.lot_id) === Number(initialValues.lot_id) && isLotMatchingUom(l)) : undefined);
 
           const hydrated = initialLotAllocations.map((g) => {
-            let matchedLot = (lotsData || []).find((l) => Number(l.lot_id) === Number(g.lot_id));
+            const rawMatchedLot = (lotsData || []).find((l) => Number(l.lot_id) === Number(g.lot_id));
+            let matchedLot = rawMatchedLot;
             if (matchedLot && !isLotMatchingUom(matchedLot)) {
               matchedLot = undefined;
             }
             if (!matchedLot && compatibleLot) {
               matchedLot = compatibleLot;
             }
-            const lId = Number(matchedLot?.lot_id || (isLotMatchingUom({ lot_id: g.lot_id, unit_id: g.unit_id, unit_name: g.unit_name } as MMLot) ? g.lot_id : 0));
+            const lId = Number(matchedLot?.lot_id || g.lot_id || 0);
             const isLotBad = matchedLot ? isBadStockLot(matchedLot) : false;
 
             return {
               ...g,
               lot_id: lId,
-              lot_name: matchedLot?.lot_name || g.lot_name || `Lot #${lId}`,
+              lot_name: matchedLot?.lot_name || rawMatchedLot?.lot_name || g.lot_name || (lId > 0 ? `Lot #${lId}` : ''),
               max_batch_capacity: matchedLot?.max_batch_capacity || g.max_batch_capacity || 10,
               unit_id: matchedLot?.unit_id !== undefined ? matchedLot.unit_id : g.unit_id,
               unit_name: matchedLot?.unit_name || g.unit_name,
