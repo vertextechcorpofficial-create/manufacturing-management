@@ -6,12 +6,12 @@ import {
     API_BASE,
     MAX_MEDIA_UPLOAD_BYTES,
     MAX_MEDIA_UPLOAD_MB,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/breakdown.constants";
-import { SPARE_PARTS_API_BASE } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/spare-parts.constants";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/breakdown.constants";
+import { SPARE_PARTS_API_BASE } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/spare-parts.constants";
 import type {
     CreateTicketInput,
     TicketPatchInput,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/breakdown.schema";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/breakdown.schema";
 import type {
     CreatePurchaseRequestInput,
     CustodyActionInput,
@@ -19,13 +19,13 @@ import type {
     PurchaseRequestPatchInput,
     ReceiveDeliveryInput,
     RegisterPartInput,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/spare-parts.schema";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/spare-parts.schema";
 import type {
     CreatePmHolidayInput,
     CreatePmRegistrationInput,
     PmOccurrencePatchInput,
     PmRegistrationPatchInput,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/pm.schema";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/pm.schema";
 import type {
     AuthenticatedActor,
     BreakdownTicket,
@@ -37,21 +37,21 @@ import type {
     TechnicianOption,
     TrackerSnapshot,
     WorkStationInfo,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/breakdown.types";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/breakdown.types";
 import type {
     PurchaseRequest,
     SparePart,
     SparePartCustodyDoc,
     SparePartReceipt,
     SparePartsSnapshot,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/spare-parts.types";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/spare-parts.types";
 import type {
     PmHoliday,
     PmOccurrence,
     PmRegistration,
     PmSnapshot,
-} from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/pm.types";
-import { BUILTIN_PH_HOLIDAYS } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/pm.constants";
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/pm.types";
+import { BUILTIN_PH_HOLIDAYS } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/pm.constants";
 
 const PM_API_BASE = `${API_BASE}/pm`;
 
@@ -94,7 +94,14 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     return json as T;
 }
 
-export function useBreakdownTracker(initialView: BreakdownViewTab = "floor") {
+export interface UseBreakdownTrackerOptions {
+    loadParts?: boolean;
+    loadPm?: boolean;
+}
+
+export function useBreakdownTracker(options: UseBreakdownTrackerOptions = {}) {
+    const shouldLoadParts = options.loadParts ?? true;
+    const shouldLoadPm = options.loadPm ?? true;
     const [machines, setMachines] = useState<MachineItem[]>([]);
     const [workStations, setWorkStations] = useState<WorkStationInfo[]>([]);
     const [routes, setRoutes] = useState<RoutingInfo[]>([]);
@@ -107,7 +114,7 @@ export function useBreakdownTracker(initialView: BreakdownViewTab = "floor") {
     });
     const [lastSyncedAt, setLastSyncedAt] = useState<string>(() => new Date().toISOString());
 
-    const [activeView, setActiveView] = useState<BreakdownViewTab>(initialView);
+    const [activeView, setActiveView] = useState<BreakdownViewTab>("floor");
     const [isLoading, setIsLoading] = useState(true);
     const [isSyncing, setIsSyncing] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -154,7 +161,7 @@ export function useBreakdownTracker(initialView: BreakdownViewTab = "floor") {
         setPartsError(null);
         try {
             const res = await apiJson<{ data: SparePartsSnapshot }>(SPARE_PARTS_API_BASE);
-            setSpareParts(res.data ?? EMPTY_SPARE_PARTS);
+            setSpareParts(res.data && Array.isArray(res.data.parts) ? res.data : EMPTY_SPARE_PARTS);
         } catch (err) {
             setPartsError(
                 err instanceof Error ? err.message : "Failed to load Spare Parts data."
@@ -166,7 +173,7 @@ export function useBreakdownTracker(initialView: BreakdownViewTab = "floor") {
         setPmError(null);
         try {
             const res = await apiJson<{ data: PmSnapshot }>(PM_API_BASE);
-            setPm(res.data ?? EMPTY_PM);
+            setPm({ ...EMPTY_PM, ...(res.data ?? {}) });
         } catch (err) {
             setPmError(
                 err instanceof Error ? err.message : "Failed to load Preventive Maintenance data."
@@ -176,9 +183,9 @@ export function useBreakdownTracker(initialView: BreakdownViewTab = "floor") {
 
     useEffect(() => {
         void loadSnapshot(false);
-        void loadSpareParts();
-        void loadPm();
-    }, [loadSnapshot, loadSpareParts, loadPm]);
+        if (shouldLoadParts) void loadSpareParts();
+        if (shouldLoadPm) void loadPm();
+    }, [loadSnapshot, loadSpareParts, loadPm, shouldLoadParts, shouldLoadPm]);
 
     // Overlay "maintenance" (Planned PM) status on running machines with an in-progress PM
     const effectiveMachines = useMemo<MachineItem[]>(() => {

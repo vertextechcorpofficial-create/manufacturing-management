@@ -1,21 +1,25 @@
 "use client";
 
 import React, { createContext, useContext } from "react";
-import { useBreakdownTracker } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/hooks/useBreakdownTracker";
-import type { BreakdownViewTab } from "@/modules/manufacturing-management/master-data/machine-breakdown-tracker/types/breakdown.types";
+import {
+    useBreakdownTracker,
+    type UseBreakdownTrackerOptions,
+} from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/hooks/useBreakdownTracker";
 
 type BreakdownTrackerContextValue = ReturnType<typeof useBreakdownTracker>;
 
 const BreakdownTrackerContext = createContext<BreakdownTrackerContextValue | null>(null);
 
-export function BreakdownTrackerProvider({
-    initialView = "floor",
-    children,
-}: {
-    initialView?: BreakdownViewTab;
+interface BreakdownTrackerProviderProps extends UseBreakdownTrackerOptions {
     children: React.ReactNode;
-}) {
-    const value = useBreakdownTracker(initialView);
+}
+
+export function BreakdownTrackerProvider({
+    children,
+    loadParts = true,
+    loadPm = true,
+}: BreakdownTrackerProviderProps) {
+    const value = useBreakdownTracker({ loadParts, loadPm });
     return (
         <BreakdownTrackerContext.Provider value={value}>
             {children}
