@@ -427,7 +427,7 @@ export function ReportsView({
 
             {/* Underline Report Sub-tabs + Range Summary */}
             <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200">
-                <div className="flex items-end gap-5 overflow-x-auto whitespace-nowrap">
+                <div className="flex flex-wrap items-end gap-5">
                     {SUB_TABS.map(([key, label]) => (
                         <button
                             key={key}

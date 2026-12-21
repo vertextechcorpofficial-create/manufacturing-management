@@ -142,7 +142,7 @@ export function SparePartsView({
     return (
         <div className="space-y-5">
             {/* 5 Sub-tabs */}
-            <div className="flex items-end gap-5 overflow-x-auto whitespace-nowrap border-b border-slate-200">
+            <div className="flex flex-wrap items-end gap-5 border-b border-slate-200">
                 {tabs.map((t) => (
                     <button
                         key={t.id}
