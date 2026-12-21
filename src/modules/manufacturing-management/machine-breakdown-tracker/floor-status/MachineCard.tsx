@@ -50,7 +50,7 @@ export function MachineCard({
         >
             <div className="flex w-full items-start justify-between gap-2">
                 <span
-                    className="text-sm font-semibold leading-snug text-foreground"
+                    className="text-sm font-semibold leading-snug text-slate-900"
                     title={machine.name}
                 >
                     {machine.name}
@@ -62,7 +62,7 @@ export function MachineCard({
                 />
             </div>
 
-            <div className="mt-0.5 w-full truncate text-xs text-muted-foreground">
+            <div className="mt-0.5 w-full truncate text-xs text-slate-500">
                 {machine.classification}
                 {machine.condition !== "Good" && (
                     <>
@@ -80,9 +80,17 @@ export function MachineCard({
                 )}
             </div>
 
-            <div className="w-full truncate text-[11px] text-muted-foreground/80">
+            <div className="w-full truncate text-[11px] text-slate-400">
                 {machine.workCenterName ?? "No work station"} · {machine.departmentName}
             </div>
+
+            {machine.status === "maintenance" && (
+                <div className="mt-1">
+                    <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800">
+                        🛠 Planned stop (PM)
+                    </span>
+                </div>
+            )}
 
             {machine.workCenterId !== null && !machine.workCenterActive && (
                 <div className="mt-1">

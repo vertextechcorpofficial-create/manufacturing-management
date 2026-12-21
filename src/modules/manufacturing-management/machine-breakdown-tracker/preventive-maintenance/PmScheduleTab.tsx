@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { Calendar, List } from "lucide-react";
+import { toast } from "sonner";
 import { PM_OCC_STATUS_META } from "@/modules/manufacturing-management/machine-breakdown-tracker/preventive-maintenance/types/pm.constants";
 import type {
     MachineItem,
@@ -35,7 +36,22 @@ interface PmScheduleTabProps {
     technicians: TechnicianOption[];
     nowMs: number;
     onOpenOccurrence: (occId: number) => void;
+    onOpenComplete: (occId: number) => void;
+    onStartOccurrence: (occId: number) => Promise<void>;
     onOpenHolidays: () => void;
+}
+
+function formatDueWeekday(ymd: string): string {
+    const parts = ymd.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+function formatStartedClock(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
 export function PmScheduleTab({
@@ -46,8 +62,11 @@ export function PmScheduleTab({
     technicians,
     nowMs,
     onOpenOccurrence,
+    onOpenComplete,
+    onStartOccurrence,
     onOpenHolidays,
 }: PmScheduleTabProps) {
+    const [startingId, setStartingId] = useState<number | null>(null);
     const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
     const [monthAnchor, setMonthAnchor] = useState<Date>(() => {
         const d = new Date(nowMs);
@@ -91,7 +110,39 @@ export function PmScheduleTab({
     }, [technicians]);
 
     const today = todayYmd(new Date(nowMs));
+    const plus7 = addDaysYmdLocal(today, 7);
+    const minus30 = addDaysYmdLocal(today, -30);
     const plus30 = addDaysYmdLocal(today, 30);
+
+    const kpis = useMemo(() => {
+        let overdue = 0;
+        let dueNext7 = 0;
+        let inProgress = 0;
+        let done30 = 0;
+        let doneOnTime30 = 0;
+        for (const o of occurrences) {
+            const st = getPmOccurrenceStatus(o, nowMs);
+            if (st === "overdue") overdue++;
+            if (st === "inprogress") inProgress++;
+            if (
+                o.status !== "done" &&
+                o.status !== "skipped" &&
+                o.dueDate >= today &&
+                o.dueDate <= plus7
+            ) {
+                dueNext7++;
+            }
+            if (o.status === "done" && o.completedAt) {
+                const doneYmd = o.completedAt.slice(0, 10);
+                if (doneYmd >= minus30) {
+                    done30++;
+                    if (doneYmd <= o.dueDate) doneOnTime30++;
+                }
+            }
+        }
+        const onTimePct = done30 > 0 ? Math.round((doneOnTime30 / done30) * 100) : null;
+        return { overdue, dueNext7, inProgress, done30, onTimePct };
+    }, [occurrences, nowMs, today, plus7, minus30]);
 
     const filtered = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -148,6 +199,43 @@ export function PmScheduleTab({
 
     return (
         <div className="space-y-4">
+            {/* KPI Strip */}
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Overdue</div>
+                    <div
+                        className={`mt-0.5 font-mono text-2xl font-semibold ${
+                            kpis.overdue > 0 ? "text-rose-600" : "text-emerald-600"
+                        }`}
+                    >
+                        {kpis.overdue}
+                    </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Due in next 7 days</div>
+                    <div className="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
+                        {kpis.dueNext7}
+                    </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">In progress</div>
+                    <div className="mt-0.5 font-mono text-2xl font-semibold text-amber-600">
+                        {kpis.inProgress}
+                    </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Done last 30 days</div>
+                    <div className="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
+                        {kpis.done30}
+                        {kpis.onTimePct !== null && (
+                            <span className="ml-1.5 text-xs font-normal text-emerald-600">
+                                · {kpis.onTimePct}% on time
+                            </span>
+                        )}
+                    </div>
+                </div>
+            </div>
+
             {/* Controls */}
             <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -290,82 +378,129 @@ export function PmScheduleTab({
                     No scheduled PM occurrences match the current filters.
                 </div>
             ) : (
-                <div className="overflow-x-auto rounded-xl border">
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                     <table className="w-full text-left text-xs">
-                        <thead className="border-b bg-muted/40 text-[11px] uppercase text-muted-foreground">
+                        <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-medium text-slate-500">
                             <tr>
-                                <th className="px-3 py-2.5">Due date</th>
-                                <th className="px-3 py-2.5">Machine</th>
-                                <th className="px-3 py-2.5">Task</th>
-                                <th className="px-3 py-2.5">Frequency</th>
-                                <th className="px-3 py-2.5">Technician</th>
-                                <th className="px-3 py-2.5">Status</th>
+                                <th className="px-4 py-2.5 font-medium">Due</th>
+                                <th className="px-4 py-2.5 font-medium">Machine</th>
+                                <th className="px-4 py-2.5 font-medium">Maintenance</th>
+                                <th className="px-4 py-2.5 font-medium">Technician</th>
+                                <th className="px-4 py-2.5 font-medium">Status</th>
+                                <th className="px-4 py-2.5 text-right font-medium" />
                             </tr>
                         </thead>
-                        <tbody className="divide-y">
+                        <tbody className="divide-y divide-slate-100">
                             {filtered.map((o) => {
                                 const reg = regById.get(o.regId);
                                 const m = machineById.get(o.assetId);
                                 const st = getPmOccurrenceStatus(o, nowMs);
                                 const meta = PM_OCC_STATUS_META[st];
                                 const hol = findHolidayOnDate(o.dueDate, holidays);
+                                const isUsage = reg?.mode === "usage";
+                                const isOverdue = st === "overdue";
+                                const isInProgress = o.status === "inprogress";
                                 return (
                                     <tr
                                         key={o.id}
                                         onClick={() => onOpenOccurrence(o.id)}
-                                        className="cursor-pointer transition hover:bg-muted/40"
+                                        className="cursor-pointer transition hover:bg-slate-50/80"
                                     >
-                                        <td className="whitespace-nowrap px-3 py-2.5">
-                                            <div className="flex items-center gap-1.5 font-mono font-medium">
-                                                {o.dueDate}
+                                        <td className="whitespace-nowrap px-4 py-3">
+                                            <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-900">
+                                                {isUsage ? "≈ " : ""}
+                                                {formatDueWeekday(o.dueDate)}
                                                 {hol && (
                                                     <span
                                                         title={hol.name}
                                                         className="rounded bg-rose-50 px-1 py-0.5 text-[10px] text-rose-700"
                                                     >
-                                                        🎌
+                                                        🎌 {hol.name}
                                                     </span>
                                                 )}
                                             </div>
-                                            <div className="text-[11px] text-muted-foreground">
-                                                {formatDueRelative(o.dueDate, nowMs)}
+                                            <div
+                                                className={`mt-0.5 text-[11px] ${
+                                                    isOverdue
+                                                        ? "font-medium text-rose-600"
+                                                        : "text-slate-500"
+                                                }`}
+                                            >
+                                                {isInProgress && o.startedAt
+                                                    ? `started ${formatStartedClock(o.startedAt)}`
+                                                    : formatDueRelative(o.dueDate, nowMs)}
                                             </div>
                                         </td>
-                                        <td className="px-3 py-2.5">
-                                            <div className="font-medium">
+                                        <td className="px-4 py-3">
+                                            <div className="text-[13px] font-semibold text-slate-900">
                                                 {m?.name ?? `Asset #${o.assetId}`}
                                             </div>
-                                            <div className="text-[11px] text-muted-foreground">
-                                                {m?.classification} · {m?.departmentName}
+                                            <div className="mt-0.5 text-[11px] text-slate-500">
+                                                {m?.classification ?? "—"}
                                             </div>
                                         </td>
-                                        <td className="px-3 py-2.5">
-                                            <div className="font-medium">
+                                        <td className="px-4 py-3">
+                                            <div className="text-[13px] font-medium text-slate-900">
                                                 {reg?.title ?? o.occCode}
                                             </div>
-                                            <div className="font-mono text-[11px] text-muted-foreground">
-                                                {o.occCode}
-                                                {o.dueMeter !== null && reg?.meterUnit
-                                                    ? ` · at ${o.dueMeter.toLocaleString()} ${reg.meterUnit}`
-                                                    : ""}
+                                            <div className="mt-0.5 text-[11px] text-slate-500">
+                                                <span className="font-mono">
+                                                    {reg?.regCode ?? o.occCode}
+                                                </span>
+                                                {reg ? ` · ${formatPmFrequency(reg)}` : ""}
                                             </div>
                                         </td>
-                                        <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
-                                            {reg ? formatPmFrequency(reg) : "—"}
-                                        </td>
-                                        <td className="whitespace-nowrap px-3 py-2.5">
+                                        <td className="whitespace-nowrap px-4 py-3 text-[13px] text-slate-700">
                                             {o.assignedTechName || (
-                                                <span className="text-muted-foreground">
-                                                    Unassigned
-                                                </span>
+                                                <span className="text-slate-400">Unassigned</span>
                                             )}
                                         </td>
-                                        <td className="whitespace-nowrap px-3 py-2.5">
+                                        <td className="whitespace-nowrap px-4 py-3">
                                             <span
-                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
                                             >
                                                 {meta.label}
                                             </span>
+                                        </td>
+                                        <td
+                                            className="whitespace-nowrap px-4 py-3 text-right"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            {o.status === "planned" && (
+                                                <button
+                                                    type="button"
+                                                    disabled={startingId === o.id}
+                                                    onClick={async () => {
+                                                        setStartingId(o.id);
+                                                        try {
+                                                            await onStartOccurrence(o.id);
+                                                            toast.success(
+                                                                `${o.occCode} started — machine set to Planned PM`
+                                                            );
+                                                        } catch (err) {
+                                                            toast.error(
+                                                                err instanceof Error
+                                                                    ? err.message
+                                                                    : "Failed to start PM."
+                                                            );
+                                                        } finally {
+                                                            setStartingId(null);
+                                                        }
+                                                    }}
+                                                    className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                                                >
+                                                    {startingId === o.id ? "Starting..." : "Start"}
+                                                </button>
+                                            )}
+                                            {o.status === "inprogress" && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onOpenComplete(o.id)}
+                                                    className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white transition hover:bg-slate-800"
+                                                >
+                                                    Complete
+                                                </button>
+                                            )}
                                         </td>
                                     </tr>
                                 );

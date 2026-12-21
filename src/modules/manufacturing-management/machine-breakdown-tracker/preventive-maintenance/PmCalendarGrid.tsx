@@ -98,12 +98,12 @@ export function PmCalendarGrid({
                 </div>
             </div>
 
-            <div className="overflow-x-auto">
-                <div className="grid min-w-[720px] grid-cols-7 overflow-hidden rounded-xl border border-border bg-border gap-px">
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                <div className="grid min-w-[720px] grid-cols-7 gap-px bg-slate-200">
                     {WEEKDAYS.map((d) => (
                         <div
                             key={d}
-                            className="bg-muted/60 px-2 py-1.5 text-center text-[11px] font-semibold uppercase text-muted-foreground"
+                            className="bg-slate-50 px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                         >
                             {d}
                         </div>
@@ -117,15 +117,19 @@ export function PmCalendarGrid({
                         return (
                             <div
                                 key={ymd}
-                                className={`min-h-[104px] bg-background p-1.5 ${
-                                    inMonth ? "" : "bg-muted/20 text-muted-foreground"
+                                className={`min-h-[104px] p-1.5 ${
+                                    hol
+                                        ? "bg-rose-50/60"
+                                        : inMonth
+                                          ? "bg-white"
+                                          : "bg-slate-50/60 text-slate-400"
                                 }`}
                             >
                                 <div className="mb-1 flex items-center justify-between gap-1">
                                     <span
                                         className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-xs ${
                                             isToday
-                                                ? "bg-foreground font-semibold text-background"
+                                                ? "bg-slate-900 font-semibold text-white"
                                                 : "font-medium"
                                         }`}
                                     >
@@ -134,7 +138,7 @@ export function PmCalendarGrid({
                                     {hol && (
                                         <span
                                             title={`${hol.name} — PM date is not moved`}
-                                            className="truncate rounded bg-rose-50 px-1 py-0.5 text-[10px] text-rose-700"
+                                            className="truncate rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-700"
                                         >
                                             🎌 {hol.name}
                                         </span>
