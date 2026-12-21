@@ -9,6 +9,7 @@ import type {
 } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/breakdown.types";
 import {
     formatDurationShort,
+    formatPeso,
     getDowntimeMs,
     parseTs,
 } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/services/breakdown.helpers";
@@ -26,40 +27,8 @@ interface ReportsOverviewTabProps {
     nowMs: number;
 }
 
-function deltaChip(
-    curr: number | null,
-    prev: number | null,
-    higherIsBetter: boolean,
-    formatDiff: (diff: number) => string
-) {
-    if (curr === null || prev === null) return null;
-    const diff = curr - prev;
-    if (Math.abs(diff) < 0.01) {
-        return (
-            <span className="mt-1.5 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                No change
-            </span>
-        );
-    }
-    const isGood = higherIsBetter ? diff > 0 : diff < 0;
-    const hint = `${isGood ? "Improved" : "Worse"} vs previous period (${
-        higherIsBetter ? "higher is better" : "lower is better"
-    })`;
-    return (
-        <span
-            title={hint}
-            className={`mt-1.5 inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                isGood ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-            }`}
-        >
-            {diff > 0 ? "▲" : "▼"} {formatDiff(Math.abs(diff))}
-        </span>
-    );
-}
-
 export function ReportsOverviewTab({
     overview,
-    prevOverview,
     timeline,
     tickets,
     machineById,
@@ -149,79 +118,114 @@ export function ReportsOverviewTab({
     const minCount = tickets.filter((t) => t.severity === "Minor").length;
     const totalT = Math.max(1, tickets.length);
 
+    const resolvedCount = tickets.filter((t) => t.stage === "resolved").length;
+    const ackedTickets = tickets.filter((t) => t.acknowledgedAt);
+    const ackOnTimeCount = ackedTickets.filter(
+        (t) =>
+            Math.max(0, parseTs(t.acknowledgedAt!) - parseTs(t.reportedAt)) <=
+            SLA_TARGETS[t.severity].ackMinutes * 60_000
+    ).length;
+    const estOverheadLoss = useMemo(() => {
+        let total = 0;
+        for (const t of tickets) {
+            const m = machineById.get(t.assetId);
+            const rate = m?.overheadCostPerHour ?? 0;
+            if (rate > 0) {
+                total += (getDowntimeMs(t, nowMs) / 3_600_000) * rate;
+            }
+        }
+        return total;
+    }, [tickets, machineById, nowMs]);
+
     return (
         <div className="space-y-5">
             {/* 6 KPI cards */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="text-[11px] font-medium text-slate-500">Breakdowns</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                        {overview.breakdowns}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">Breakdowns</div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.breakdowns}
+                        </div>
                     </div>
-                    {deltaChip(overview.breakdowns, prevOverview.breakdowns, false, (d) => `${d}`)}
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        {resolvedCount} resolved
+                    </div>
                 </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="text-[11px] font-medium text-slate-500">Downtime</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                        {(overview.downtimeMs / 3_600_000).toFixed(1)}h
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                            Total downtime
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {(overview.downtimeMs / 3_600_000).toFixed(1)} h
+                        </div>
                     </div>
-                    {deltaChip(
-                        overview.downtimeMs / 3_600_000,
-                        prevOverview.downtimeMs / 3_600_000,
-                        false,
-                        (d) => `${d.toFixed(1)}h`
-                    )}
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        ≈ {formatPeso(estOverheadLoss)} overhead
+                    </div>
                 </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="text-[11px] font-medium text-slate-500">MTTR</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                        {overview.mttrMs !== null ? formatDurationShort(overview.mttrMs) : "—"}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">MTTR</div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.mttrMs !== null ? formatDurationShort(overview.mttrMs) : "—"}
+                        </div>
                     </div>
-                    {deltaChip(
-                        overview.mttrMs !== null ? overview.mttrMs / 60_000 : null,
-                        prevOverview.mttrMs !== null ? prevOverview.mttrMs / 60_000 : null,
-                        false,
-                        (d) => `${Math.round(d)}m`
-                    )}
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        report → verified running
+                    </div>
                 </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="text-[11px] font-medium text-slate-500">MTBF</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                        {overview.mtbfHours !== null ? `${overview.mtbfHours.toFixed(0)}h` : "—"}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">MTBF (fleet)</div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.mtbfHours !== null ? `${overview.mtbfHours.toFixed(1)} h` : "—"}
+                        </div>
                     </div>
-                    {deltaChip(
-                        overview.mtbfHours,
-                        prevOverview.mtbfHours,
-                        true,
-                        (d) => `${d.toFixed(0)}h`
-                    )}
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        running time per breakdown
+                    </div>
                 </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="text-[11px] font-medium text-slate-500">Ack on time</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                        {overview.ackOnTimePct !== null ? `${overview.ackOnTimePct}%` : "—"}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                            Acknowledged on time
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.ackOnTimePct !== null ? `${overview.ackOnTimePct}%` : "—"}
+                        </div>
                     </div>
-                    {deltaChip(
-                        overview.ackOnTimePct,
-                        prevOverview.ackOnTimePct,
-                        true,
-                        (d) => `${d}%`
-                    )}
+                    <div
+                        className={`mt-2.5 text-[11px] ${overview.ackOnTimePct !== null && overview.ackOnTimePct < 80
+                                ? "font-medium text-rose-600"
+                                : "text-slate-400"
+                            }`}
+                    >
+                        {ackedTickets.length > 0
+                            ? `${overview.ackOnTimePct !== null && overview.ackOnTimePct < 80 ? "⚠ " : ""}${ackOnTimeCount} of ${ackedTickets.length}`
+                            : "No acknowledged tickets"}
+                    </div>
                 </div>
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="text-[11px] font-medium text-slate-500">Repeats (7d)</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                        {overview.repeats}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                            Repeat breakdowns
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.repeats}
+                        </div>
                     </div>
-                    {deltaChip(overview.repeats, prevOverview.repeats, false, (d) => `${d}`)}
+                    <div
+                        className={`mt-2.5 text-[11px] ${overview.repeats > 0
+                                ? "font-medium text-rose-600"
+                                : "text-slate-400"
+                            }`}
+                    >
+                        {overview.repeats > 0 ? "⚠ " : ""}same machine &amp; reason ≤ 7d
+                    </div>
                 </div>
             </div>
-            <p className="-mt-3 text-[11px] text-slate-500">
-                Change badges compare against the previous period:{" "}
-                <span className="font-medium text-emerald-700">Green = improved</span> (lower
-                breakdowns/downtime/repeats, or higher MTBF/SLA) ·{" "}
-                <span className="font-medium text-rose-700">Red = worse</span>.
-            </p>
 
             {/* Breakdowns over time + Split */}
             <div className="grid gap-4 lg:grid-cols-3">
@@ -250,17 +254,16 @@ export function ReportsOverviewTab({
                                     className="relative z-10 flex h-full min-w-[14px] flex-1 flex-col items-center justify-end gap-1"
                                 >
                                     <div
-                                        className={`w-full rounded-t transition ${
-                                            b.count > 0
+                                        className={`w-full rounded-t-lg transition ${b.count > 0
                                                 ? "bg-[#2a78d6] hover:bg-[#1e60b5]"
                                                 : "bg-slate-200/70"
-                                        }`}
+                                            }`}
                                         style={{ height: `${barPx}px` }}
                                     />
                                     <span className="h-3 truncate text-[9px] text-slate-400">
                                         {idx === 0 ||
-                                        idx === timeline.length - 1 ||
-                                        idx % Math.max(1, Math.floor(timeline.length / 6)) === 0
+                                            idx === timeline.length - 1 ||
+                                            idx % Math.max(1, Math.floor(timeline.length / 6)) === 0
                                             ? b.label
                                             : ""}
                                     </span>
@@ -473,11 +476,10 @@ export function ReportsOverviewTab({
                                     <td className="py-2 text-right font-mono">
                                         {s.ackPct !== null ? (
                                             <span
-                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                                    s.ackPct >= 80
+                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.ackPct >= 80
                                                         ? "bg-emerald-50 text-emerald-700"
                                                         : "bg-rose-50 text-rose-700"
-                                                }`}
+                                                    }`}
                                             >
                                                 {s.ackPct}%
                                             </span>
@@ -488,11 +490,10 @@ export function ReportsOverviewTab({
                                     <td className="py-2 text-right font-mono">
                                         {s.fixPct !== null ? (
                                             <span
-                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                                    s.fixPct >= 80
+                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.fixPct >= 80
                                                         ? "bg-emerald-50 text-emerald-700"
                                                         : "bg-rose-50 text-rose-700"
-                                                }`}
+                                                    }`}
                                             >
                                                 {s.fixPct}%
                                             </span>
