@@ -33,7 +33,7 @@ export function KpiStrip({ machines, routes, tickets, nowMs }: KpiStripProps) {
             value: (
                 <>
                     {stoppedCount}
-                    <span className="text-base font-normal text-muted-foreground">
+                    <span className="text-base font-normal text-slate-400">
                         {" "}
                         / {machines.length}
                     </span>
@@ -46,7 +46,7 @@ export function KpiStrip({ machines, routes, tickets, nowMs }: KpiStripProps) {
             value: (
                 <>
                     {haltedRoutes}
-                    <span className="text-base font-normal text-muted-foreground">
+                    <span className="text-base font-normal text-slate-400">
                         {" "}
                         / {routes.length}
                     </span>
@@ -57,7 +57,7 @@ export function KpiStrip({ machines, routes, tickets, nowMs }: KpiStripProps) {
         {
             label: "Open tickets",
             value: openTickets.length,
-            color: "text-foreground",
+            color: "text-slate-900",
         },
         {
             label: "Overdue",
@@ -71,9 +71,9 @@ export function KpiStrip({ machines, routes, tickets, nowMs }: KpiStripProps) {
             {cards.map((card) => (
                 <div
                     key={card.label}
-                    className="rounded-xl border border-border bg-card px-4 py-3 shadow-xs"
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
                 >
-                    <div className="text-xs text-muted-foreground">{card.label}</div>
+                    <div className="text-xs text-slate-500">{card.label}</div>
                     <div className={`mt-0.5 font-mono text-2xl font-semibold ${card.color}`}>
                         {card.value}
                     </div>

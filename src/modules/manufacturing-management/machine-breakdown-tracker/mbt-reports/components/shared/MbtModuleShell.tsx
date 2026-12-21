@@ -74,21 +74,23 @@ export function MbtModuleShell({ icon, title, subtitle, children }: MbtModuleShe
     return (
         <div className="mx-auto w-full max-w-7xl space-y-5 pb-8">
             {/* Module Header + SFE Sync Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
                 <div className="flex items-center gap-3">
-                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-amber-500 text-slate-950">
+                    <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-700">
                         {icon}
                     </div>
                     <div className="min-w-0">
-                        <h1 className="text-base font-semibold leading-tight">{title}</h1>
-                        <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+                        <h1 className="text-[15px] font-semibold leading-tight text-slate-900">
+                            {title}
+                        </h1>
+                        <p className="truncate text-xs text-slate-500">{subtitle}</p>
                     </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
                     <span className="hidden md:inline">
                         Shop Floor Execution · last synced{" "}
-                        <span className="font-mono text-foreground">
+                        <span className="font-mono font-medium text-slate-700">
                             {formatClock(lastSyncedAt)}
                         </span>
                     </span>
@@ -97,9 +99,9 @@ export function MbtModuleShell({ icon, title, subtitle, children }: MbtModuleShe
                         disabled={isSyncing}
                         onClick={() => void refreshSfe()}
                         title="Get the latest halts and run signals from Shop Floor Execution"
-                        className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-sm font-medium text-foreground transition hover:bg-muted disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                     >
-                        <RefreshCw className={`h-4 w-4 ${isSyncing ? "animate-spin" : ""}`} />
+                        <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
                         Refresh
                     </button>
                 </div>

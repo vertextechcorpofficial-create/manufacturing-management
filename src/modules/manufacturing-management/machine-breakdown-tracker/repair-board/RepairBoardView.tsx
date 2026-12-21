@@ -359,7 +359,7 @@ export function RepairBoardView({
                         return (
                             <div
                                 key={col.id}
-                                className="rounded-xl bg-muted/60 p-3"
+                                className="rounded-xl bg-slate-100/70 p-3"
                                 onDragOver={(e) => {
                                     e.preventDefault();
                                     if (dragOverCol !== col.id) setDragOverCol(col.id);
@@ -379,15 +379,19 @@ export function RepairBoardView({
                             >
                                 <div className="mb-3 flex items-center gap-2">
                                     <span className={`h-2 w-2 rounded-full ${col.accent}`} />
-                                    <span className="text-sm font-semibold">{col.label}</span>
-                                    <span className="ml-auto text-xs text-muted-foreground">
+                                    <span className="text-sm font-semibold text-slate-800">
+                                        {col.label}
+                                    </span>
+                                    <span className="ml-auto font-mono text-xs text-slate-500">
                                         {colTickets.length}
                                     </span>
                                 </div>
 
                                 <div
                                     className={`min-h-[220px] space-y-2 rounded-lg transition ${
-                                        isOver ? "bg-muted outline-2 outline-dashed outline-slate-400" : ""
+                                        isOver
+                                            ? "bg-slate-200/70 outline-2 outline-dashed outline-slate-400"
+                                            : ""
                                     }`}
                                 >
                                     {colTickets.length === 0 ? (
