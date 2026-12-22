@@ -237,10 +237,10 @@ export function FloorStatusView({
                                     setStatusFilter(btn.value);
                                     setPage(1);
                                 }}
-                                className={`h-9 rounded-md border px-2.5 text-sm transition ${
+                                className={`h-9 rounded-lg border px-2.5 text-sm font-medium transition ${
                                     active
-                                        ? "border-foreground bg-foreground text-background"
-                                        : "border-input bg-background text-foreground hover:bg-muted"
+                                        ? "border-slate-900 bg-slate-900 text-white"
+                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                                 }`}
                             >
                                 {btn.label}

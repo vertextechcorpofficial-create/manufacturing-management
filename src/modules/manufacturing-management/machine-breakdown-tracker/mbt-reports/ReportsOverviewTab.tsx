@@ -9,6 +9,7 @@ import type {
 } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/breakdown.types";
 import {
     formatDurationShort,
+    formatPeso,
     getDowntimeMs,
     parseTs,
 } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/services/breakdown.helpers";
@@ -26,30 +27,8 @@ interface ReportsOverviewTabProps {
     nowMs: number;
 }
 
-function deltaChip(
-    curr: number | null,
-    prev: number | null,
-    higherIsBetter: boolean,
-    formatDiff: (diff: number) => string
-) {
-    if (curr === null || prev === null) return null;
-    const diff = curr - prev;
-    if (Math.abs(diff) < 0.01) {
-        return <span className="text-[11px] text-muted-foreground">No change vs prev</span>;
-    }
-    const isGood = higherIsBetter ? diff > 0 : diff < 0;
-    return (
-        <span
-            className={`text-[11px] font-medium ${isGood ? "text-emerald-700" : "text-red-600"}`}
-        >
-            {diff > 0 ? "▲" : "▼"} {formatDiff(Math.abs(diff))} vs prev
-        </span>
-    );
-}
-
 export function ReportsOverviewTab({
     overview,
-    prevOverview,
     timeline,
     tickets,
     machineById,
@@ -134,136 +113,230 @@ export function ReportsOverviewTab({
 
     const sfeCount = tickets.filter((t) => t.source === "sfe").length;
     const stoppedCount = tickets.filter((t) => t.productionStopped).length;
+    const critCount = tickets.filter((t) => t.severity === "Critical").length;
+    const majCount = tickets.filter((t) => t.severity === "Major").length;
+    const minCount = tickets.filter((t) => t.severity === "Minor").length;
+    const totalT = Math.max(1, tickets.length);
+
+    const resolvedCount = tickets.filter((t) => t.stage === "resolved").length;
+    const ackedTickets = tickets.filter((t) => t.acknowledgedAt);
+    const ackOnTimeCount = ackedTickets.filter(
+        (t) =>
+            Math.max(0, parseTs(t.acknowledgedAt!) - parseTs(t.reportedAt)) <=
+            SLA_TARGETS[t.severity].ackMinutes * 60_000
+    ).length;
+    const estOverheadLoss = useMemo(() => {
+        let total = 0;
+        for (const t of tickets) {
+            const m = machineById.get(t.assetId);
+            const rate = m?.overheadCostPerHour ?? 0;
+            if (rate > 0) {
+                total += (getDowntimeMs(t, nowMs) / 3_600_000) * rate;
+            }
+        }
+        return total;
+    }, [tickets, machineById, nowMs]);
 
     return (
         <div className="space-y-5">
             {/* 6 KPI cards */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-                <div className="rounded-xl border bg-card p-3.5">
-                    <div className="text-[11px] text-muted-foreground">Breakdowns</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold">
-                        {overview.breakdowns}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">Breakdowns</div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.breakdowns}
+                        </div>
                     </div>
-                    {deltaChip(overview.breakdowns, prevOverview.breakdowns, false, (d) => `${d}`)}
-                </div>
-                <div className="rounded-xl border bg-card p-3.5">
-                    <div className="text-[11px] text-muted-foreground">Downtime</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold">
-                        {(overview.downtimeMs / 3_600_000).toFixed(1)}h
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        {resolvedCount} resolved
                     </div>
-                    {deltaChip(
-                        overview.downtimeMs / 3_600_000,
-                        prevOverview.downtimeMs / 3_600_000,
-                        false,
-                        (d) => `${d.toFixed(1)}h`
-                    )}
                 </div>
-                <div className="rounded-xl border bg-card p-3.5">
-                    <div className="text-[11px] text-muted-foreground">MTTR</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold">
-                        {overview.mttrMs !== null ? formatDurationShort(overview.mttrMs) : "—"}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                            Total downtime
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {(overview.downtimeMs / 3_600_000).toFixed(1)} h
+                        </div>
                     </div>
-                    {deltaChip(
-                        overview.mttrMs !== null ? overview.mttrMs / 60_000 : null,
-                        prevOverview.mttrMs !== null ? prevOverview.mttrMs / 60_000 : null,
-                        false,
-                        (d) => `${Math.round(d)}m`
-                    )}
-                </div>
-                <div className="rounded-xl border bg-card p-3.5">
-                    <div className="text-[11px] text-muted-foreground">MTBF</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold">
-                        {overview.mtbfHours !== null ? `${overview.mtbfHours.toFixed(0)}h` : "—"}
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        ≈ {formatPeso(estOverheadLoss)} overhead
                     </div>
-                    {deltaChip(
-                        overview.mtbfHours,
-                        prevOverview.mtbfHours,
-                        true,
-                        (d) => `${d.toFixed(0)}h`
-                    )}
                 </div>
-                <div className="rounded-xl border bg-card p-3.5">
-                    <div className="text-[11px] text-muted-foreground">Ack on time</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold">
-                        {overview.ackOnTimePct !== null ? `${overview.ackOnTimePct}%` : "—"}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">MTTR</div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.mttrMs !== null ? formatDurationShort(overview.mttrMs) : "—"}
+                        </div>
                     </div>
-                    {deltaChip(
-                        overview.ackOnTimePct,
-                        prevOverview.ackOnTimePct,
-                        true,
-                        (d) => `${d}%`
-                    )}
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        report → verified running
+                    </div>
                 </div>
-                <div className="rounded-xl border bg-card p-3.5">
-                    <div className="text-[11px] text-muted-foreground">Repeats (7d)</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold">{overview.repeats}</div>
-                    {deltaChip(overview.repeats, prevOverview.repeats, false, (d) => `${d}`)}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">MTBF (fleet)</div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.mtbfHours !== null ? `${overview.mtbfHours.toFixed(1)} h` : "—"}
+                        </div>
+                    </div>
+                    <div className="mt-2.5 text-[11px] text-slate-400">
+                        running time per breakdown
+                    </div>
+                </div>
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                            Acknowledged on time
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.ackOnTimePct !== null ? `${overview.ackOnTimePct}%` : "—"}
+                        </div>
+                    </div>
+                    <div
+                        className={`mt-2.5 text-[11px] ${overview.ackOnTimePct !== null && overview.ackOnTimePct < 80
+                                ? "font-medium text-rose-600"
+                                : "text-slate-400"
+                            }`}
+                    >
+                        {ackedTickets.length > 0
+                            ? `${overview.ackOnTimePct !== null && overview.ackOnTimePct < 80 ? "⚠ " : ""}${ackOnTimeCount} of ${ackedTickets.length}`
+                            : "No acknowledged tickets"}
+                    </div>
+                </div>
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                            Repeat breakdowns
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-semibold text-slate-900">
+                            {overview.repeats}
+                        </div>
+                    </div>
+                    <div
+                        className={`mt-2.5 text-[11px] ${overview.repeats > 0
+                                ? "font-medium text-rose-600"
+                                : "text-slate-400"
+                            }`}
+                    >
+                        {overview.repeats > 0 ? "⚠ " : ""}same machine &amp; reason ≤ 7d
+                    </div>
                 </div>
             </div>
 
             {/* Breakdowns over time + Split */}
             <div className="grid gap-4 lg:grid-cols-3">
-                <div className="rounded-xl border bg-card p-4 lg:col-span-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2">
                     <div className="mb-3 flex items-center justify-between">
-                        <h3 className="text-xs font-semibold uppercase text-muted-foreground">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                             Breakdowns over time
                         </h3>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-[11px] text-slate-400">
                             {timeline.length} bucket{timeline.length === 1 ? "" : "s"}
                         </span>
                     </div>
-                    <div className="flex h-36 items-end gap-1 overflow-x-auto pt-2">
-                        {timeline.map((b, idx) => (
-                            <div
-                                key={idx}
-                                title={`${b.label}: ${b.count} breakdown(s), ${b.downtimeHours}h downtime`}
-                                className="flex min-w-[14px] flex-1 flex-col items-center justify-end gap-1"
-                            >
+                    <div className="relative flex h-40 items-end gap-1 overflow-x-auto border-b border-slate-200 pt-2">
+                        <div className="pointer-events-none absolute inset-x-0 top-1/4 border-t border-dashed border-slate-100" />
+                        <div className="pointer-events-none absolute inset-x-0 top-2/4 border-t border-dashed border-slate-100" />
+                        <div className="pointer-events-none absolute inset-x-0 top-3/4 border-t border-dashed border-slate-100" />
+                        {timeline.map((b, idx) => {
+                            const barPx =
+                                b.count > 0
+                                    ? Math.max(12, Math.round((b.count / maxBucket) * 120))
+                                    : 2;
+                            return (
                                 <div
-                                    className="w-full rounded-t bg-foreground/80 transition hover:bg-foreground"
-                                    style={{
-                                        height: `${Math.max(b.count > 0 ? 12 : 2, (b.count / maxBucket) * 100)}%`,
-                                    }}
-                                />
-                                {(idx === 0 ||
-                                    idx === timeline.length - 1 ||
-                                    idx % Math.max(1, Math.floor(timeline.length / 6)) === 0) && (
-                                    <span className="truncate text-[9px] text-muted-foreground">
-                                        {b.label}
+                                    key={idx}
+                                    title={`${b.label}: ${b.count} breakdown(s), ${b.downtimeHours}h downtime`}
+                                    className="relative z-10 flex h-full min-w-[14px] flex-1 flex-col items-center justify-end gap-1"
+                                >
+                                    <div
+                                        className={`w-full rounded-t-lg transition ${b.count > 0
+                                                ? "bg-[#2a78d6] hover:bg-[#1e60b5]"
+                                                : "bg-slate-200/70"
+                                            }`}
+                                        style={{ height: `${barPx}px` }}
+                                    />
+                                    <span className="h-3 truncate text-[9px] text-slate-400">
+                                        {idx === 0 ||
+                                            idx === timeline.length - 1 ||
+                                            idx % Math.max(1, Math.floor(timeline.length / 6)) === 0
+                                            ? b.label
+                                            : ""}
                                     </span>
-                                )}
-                            </div>
-                        ))}
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
 
-                <div className="space-y-3 rounded-xl border bg-card p-4 text-xs">
-                    <h3 className="font-semibold uppercase text-muted-foreground">
-                        Ticket breakdown
+                <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm">
+                    <h3 className="font-semibold uppercase tracking-wide text-slate-500">
+                        By severity and source
                     </h3>
                     <div className="space-y-1.5">
-                        <div className="flex justify-between">
-                            <span>⚡ Shop Floor Execution</span>
-                            <span className="font-mono font-semibold">{sfeCount}</span>
-                        </div>
-                        <div className="flex justify-between">
-                            <span>✍ Manual reports</span>
-                            <span className="font-mono font-semibold">
-                                {tickets.length - sfeCount}
+                        <div className="flex justify-between text-[11px] text-slate-600">
+                            <span>Severity</span>
+                            <span className="font-mono">
+                                {critCount}C · {majCount}M · {minCount}m
                             </span>
                         </div>
-                        <div className="my-2 border-t" />
-                        <div className="flex justify-between">
-                            <span>Machine stopped</span>
-                            <span className="font-mono font-semibold text-red-600">
-                                {stoppedCount}
+                        <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                                className="bg-red-600"
+                                style={{ width: `${(critCount / totalT) * 100}%` }}
+                            />
+                            <div
+                                className="bg-amber-500"
+                                style={{ width: `${(majCount / totalT) * 100}%` }}
+                            />
+                            <div
+                                className="bg-slate-400"
+                                style={{ width: `${(minCount / totalT) * 100}%` }}
+                            />
+                        </div>
+                    </div>
+                    <div className="space-y-1.5">
+                        <div className="flex justify-between text-[11px] text-slate-600">
+                            <span>Source (⚡ SFE vs ✍ Manual)</span>
+                            <span className="font-mono">
+                                {sfeCount} / {tickets.length - sfeCount}
                             </span>
                         </div>
-                        <div className="flex justify-between">
-                            <span>Running slow</span>
-                            <span className="font-mono font-semibold text-amber-700">
-                                {tickets.length - stoppedCount}
+                        <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                                className="bg-indigo-600"
+                                style={{ width: `${(sfeCount / totalT) * 100}%` }}
+                            />
+                            <div
+                                className="bg-slate-400"
+                                style={{
+                                    width: `${((tickets.length - sfeCount) / totalT) * 100}%`,
+                                }}
+                            />
+                        </div>
+                    </div>
+                    <div className="space-y-1.5">
+                        <div className="flex justify-between text-[11px] text-slate-600">
+                            <span>Machine stopped?</span>
+                            <span className="font-mono">
+                                {stoppedCount} stopped · {tickets.length - stoppedCount} slow
                             </span>
+                        </div>
+                        <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                                className="bg-rose-600"
+                                style={{ width: `${(stoppedCount / totalT) * 100}%` }}
+                            />
+                            <div
+                                className="bg-amber-400"
+                                style={{
+                                    width: `${((tickets.length - stoppedCount) / totalT) * 100}%`,
+                                }}
+                            />
                         </div>
                     </div>
                 </div>
@@ -271,14 +344,14 @@ export function ReportsOverviewTab({
 
             {/* Root cause, Top machines, Departments, SLA */}
             <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-xl border bg-card p-4">
-                    <h3 className="mb-3 text-xs font-semibold uppercase text-muted-foreground">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
                         Downtime by root cause
                     </h3>
                     {byCause.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">No data in period.</p>
+                        <p className="text-xs text-slate-400">No data in period.</p>
                     ) : (
-                        <div className="space-y-2 text-xs">
+                        <div className="space-y-2.5 text-xs">
                             {byCause.map((c) => {
                                 const pct = Math.round(
                                     (c.ms / Math.max(1, byCause[0].ms)) * 100
@@ -286,14 +359,16 @@ export function ReportsOverviewTab({
                                 return (
                                     <div key={c.label}>
                                         <div className="flex justify-between">
-                                            <span className="truncate">{c.label}</span>
-                                            <span className="font-mono text-muted-foreground">
+                                            <span className="truncate font-medium text-slate-700">
+                                                {c.label}
+                                            </span>
+                                            <span className="font-mono text-slate-500">
                                                 {(c.ms / 3_600_000).toFixed(1)}h ({c.count})
                                             </span>
                                         </div>
-                                        <div className="mt-1 h-1.5 rounded-full bg-muted">
+                                        <div className="mt-1 h-2 rounded-full bg-slate-100">
                                             <div
-                                                className="h-full rounded-full bg-amber-500"
+                                                className="h-full rounded-full bg-[#2a78d6]"
                                                 style={{ width: `${pct}%` }}
                                             />
                                         </div>
@@ -304,14 +379,14 @@ export function ReportsOverviewTab({
                     )}
                 </div>
 
-                <div className="rounded-xl border bg-card p-4">
-                    <h3 className="mb-3 text-xs font-semibold uppercase text-muted-foreground">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
                         Top machines by downtime
                     </h3>
                     {topMachines.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">No data in period.</p>
+                        <p className="text-xs text-slate-400">No data in period.</p>
                     ) : (
-                        <div className="space-y-2 text-xs">
+                        <div className="space-y-2.5 text-xs">
                             {topMachines.map((m) => {
                                 const pct = Math.round(
                                     (m.ms / Math.max(1, topMachines[0].ms)) * 100
@@ -319,14 +394,16 @@ export function ReportsOverviewTab({
                                 return (
                                     <div key={m.name}>
                                         <div className="flex justify-between">
-                                            <span className="truncate font-medium">{m.name}</span>
-                                            <span className="font-mono text-muted-foreground">
+                                            <span className="truncate font-medium text-slate-700">
+                                                {m.name}
+                                            </span>
+                                            <span className="font-mono text-slate-500">
                                                 {(m.ms / 3_600_000).toFixed(1)}h ({m.count})
                                             </span>
                                         </div>
-                                        <div className="mt-1 h-1.5 rounded-full bg-muted">
+                                        <div className="mt-1 h-2 rounded-full bg-slate-100">
                                             <div
-                                                className="h-full rounded-full bg-red-500"
+                                                className="h-full rounded-full bg-[#2a78d6]"
                                                 style={{ width: `${pct}%` }}
                                             />
                                         </div>
@@ -337,53 +414,92 @@ export function ReportsOverviewTab({
                     )}
                 </div>
 
-                <div className="rounded-xl border bg-card p-4">
-                    <h3 className="mb-3 text-xs font-semibold uppercase text-muted-foreground">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
                         Downtime by department
                     </h3>
                     {byDept.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">No data in period.</p>
+                        <p className="text-xs text-slate-400">No data in period.</p>
                     ) : (
-                        <div className="space-y-2 text-xs">
-                            {byDept.map((d) => (
-                                <div key={d.label} className="flex justify-between">
-                                    <span>{d.label}</span>
-                                    <span className="font-mono">
-                                        {(d.ms / 3_600_000).toFixed(1)}h ({d.count})
-                                    </span>
-                                </div>
-                            ))}
+                        <div className="space-y-2.5 text-xs">
+                            {byDept.map((d) => {
+                                const pct = Math.round(
+                                    (d.ms / Math.max(1, byDept[0].ms)) * 100
+                                );
+                                return (
+                                    <div key={d.label}>
+                                        <div className="flex justify-between">
+                                            <span className="truncate font-medium text-slate-700">
+                                                {d.label}
+                                            </span>
+                                            <span className="font-mono text-slate-500">
+                                                {(d.ms / 3_600_000).toFixed(1)}h ({d.count})
+                                            </span>
+                                        </div>
+                                        <div className="mt-1 h-2 rounded-full bg-slate-100">
+                                            <div
+                                                className="h-full rounded-full bg-[#2a78d6]"
+                                                style={{ width: `${pct}%` }}
+                                            />
+                                        </div>
+                                    </div>
+                                );
+                            })}
                         </div>
                     )}
                 </div>
 
-                <div className="rounded-xl border bg-card p-4">
-                    <h3 className="mb-3 text-xs font-semibold uppercase text-muted-foreground">
-                        Response &amp; fix vs. SLA targets
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Response vs targets
                     </h3>
                     <table className="w-full text-left text-xs">
-                        <thead className="border-b text-[11px] text-muted-foreground">
+                        <thead className="border-b border-slate-200 text-[11px] text-slate-500">
                             <tr>
-                                <th className="py-1.5">Severity</th>
-                                <th className="py-1.5 text-right">Tickets</th>
-                                <th className="py-1.5 text-right">Ack target</th>
-                                <th className="py-1.5 text-right">Ack on time</th>
-                                <th className="py-1.5 text-right">Fix on time</th>
+                                <th className="py-1.5 font-medium">Severity</th>
+                                <th className="py-1.5 text-right font-medium">Tickets</th>
+                                <th className="py-1.5 text-right font-medium">Ack target</th>
+                                <th className="py-1.5 text-right font-medium">Ack on time</th>
+                                <th className="py-1.5 text-right font-medium">Fix on time</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y">
+                        <tbody className="divide-y divide-slate-100">
                             {slaBySeverity.map((s) => (
                                 <tr key={s.sev}>
-                                    <td className="py-2 font-medium">{s.sev}</td>
-                                    <td className="py-2 text-right font-mono">{s.total}</td>
-                                    <td className="py-2 text-right font-mono text-muted-foreground">
+                                    <td className="py-2 font-medium text-slate-800">{s.sev}</td>
+                                    <td className="py-2 text-right font-mono text-slate-700">
+                                        {s.total}
+                                    </td>
+                                    <td className="py-2 text-right font-mono text-slate-500">
                                         {s.ackTarget}m
                                     </td>
                                     <td className="py-2 text-right font-mono">
-                                        {s.ackPct !== null ? `${s.ackPct}%` : "—"}
+                                        {s.ackPct !== null ? (
+                                            <span
+                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.ackPct >= 80
+                                                        ? "bg-emerald-50 text-emerald-700"
+                                                        : "bg-rose-50 text-rose-700"
+                                                    }`}
+                                            >
+                                                {s.ackPct}%
+                                            </span>
+                                        ) : (
+                                            "—"
+                                        )}
                                     </td>
                                     <td className="py-2 text-right font-mono">
-                                        {s.fixPct !== null ? `${s.fixPct}%` : "—"}
+                                        {s.fixPct !== null ? (
+                                            <span
+                                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.fixPct >= 80
+                                                        ? "bg-emerald-50 text-emerald-700"
+                                                        : "bg-rose-50 text-rose-700"
+                                                    }`}
+                                            >
+                                                {s.fixPct}%
+                                            </span>
+                                        ) : (
+                                            "—"
+                                        )}
                                     </td>
                                 </tr>
                             ))}

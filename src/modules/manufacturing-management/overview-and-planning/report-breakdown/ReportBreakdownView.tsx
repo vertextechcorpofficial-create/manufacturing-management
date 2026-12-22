@@ -202,10 +202,10 @@ export function ReportBreakdownView({
     };
 
     return (
-        <div className="mx-auto max-w-2xl rounded-xl border border-border bg-card shadow-xs">
-            <div className="border-b px-6 py-4">
-                <h2 className="text-lg font-semibold">Report a breakdown</h2>
-                <p className="text-sm text-muted-foreground">
+        <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 px-6 py-4">
+                <h2 className="text-lg font-semibold text-slate-900">Report a breakdown</h2>
+                <p className="text-sm text-slate-500">
                     For problems Shop Floor Execution didn&apos;t catch, or to add operator details
                     to one it did. Downtime starts counting when you submit.
                 </p>
@@ -359,10 +359,10 @@ export function ReportBreakdownView({
                         <button
                             type="button"
                             onClick={() => setProductionStopped(true)}
-                            className={`rounded-md border py-2 text-sm font-medium transition ${
+                            className={`rounded-lg border py-2 text-sm font-medium transition ${
                                 productionStopped
-                                    ? "border-foreground bg-foreground text-background"
-                                    : "border-input bg-background hover:bg-muted"
+                                    ? "border-slate-900 bg-slate-900 text-white"
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                             }`}
                         >
                             Yes, machine stopped
@@ -370,10 +370,10 @@ export function ReportBreakdownView({
                         <button
                             type="button"
                             onClick={() => setProductionStopped(false)}
-                            className={`rounded-md border py-2 text-sm font-medium transition ${
+                            className={`rounded-lg border py-2 text-sm font-medium transition ${
                                 !productionStopped
-                                    ? "border-foreground bg-foreground text-background"
-                                    : "border-input bg-background hover:bg-muted"
+                                    ? "border-slate-900 bg-slate-900 text-white"
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                             }`}
                         >
                             No, running slow

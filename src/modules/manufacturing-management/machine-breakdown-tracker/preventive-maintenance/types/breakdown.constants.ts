@@ -135,6 +135,6 @@ export const ROOT_CAUSES = [
 
 export const API_BASE = "/api/manufacturing/machine-breakdown-tracker/preventive-maintenance";
 
-export const DIRECTUS_MEDIA_FOLDER_ID = "bc94fda3-e84c-4340-b940-4687bb49ee2c";
+export const DIRECTUS_MEDIA_FOLDER_ID = "246cbe91-8312-4602-8c66-d64e244935c6";
 export const MAX_MEDIA_UPLOAD_MB = 20;
 export const MAX_MEDIA_UPLOAD_BYTES = MAX_MEDIA_UPLOAD_MB * 1024 * 1024;

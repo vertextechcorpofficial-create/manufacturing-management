@@ -232,31 +232,40 @@ export function ReportsView({
         }
     };
 
+    const PERIOD_PILLS: Array<{ value: ReportPeriodKey; label: string }> = [
+        { value: "7d", label: "7 days" },
+        { value: "30d", label: "30 days" },
+        { value: "90d", label: "90 days" },
+        { value: "year", label: "This year" },
+        { value: "custom", label: "Custom" },
+    ];
+
     return (
         <div className="space-y-4">
             {/* Shared Filter & Export Bar */}
-            <div className="space-y-2 rounded-xl border bg-card p-3">
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                    <SearchableCombobox
-                        size="xs"
-                        className="w-36"
-                        value={filters.period}
-                        onChange={(v) => {
-                            if (v)
-                                setFilters((f) => ({
-                                    ...f,
-                                    period: v as ReportPeriodKey,
-                                }));
-                        }}
-                        searchPlaceholder="Period..."
-                        options={[
-                            { value: "7d", label: "Last 7 days" },
-                            { value: "30d", label: "Last 30 days" },
-                            { value: "90d", label: "Last 90 days" },
-                            { value: "year", label: "This year" },
-                            { value: "custom", label: "Custom range" },
-                        ]}
-                    />
+                    <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5">
+                        {PERIOD_PILLS.map((p) => {
+                            const active = filters.period === p.value;
+                            return (
+                                <button
+                                    key={p.value}
+                                    type="button"
+                                    onClick={() =>
+                                        setFilters((f) => ({ ...f, period: p.value }))
+                                    }
+                                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                                        active
+                                            ? "bg-white text-slate-900 shadow-xs"
+                                            : "text-slate-600 hover:text-slate-900"
+                                    }`}
+                                >
+                                    {p.label}
+                                </button>
+                            );
+                        })}
+                    </div>
 
                     {filters.period === "custom" && (
                         <>
@@ -416,22 +425,30 @@ export function ReportsView({
                 </div>
             </div>
 
-            {/* Report Sub-tabs */}
-            <div className="flex flex-wrap gap-2">
-                {SUB_TABS.map(([key, label]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        onClick={() => setSubTab(key)}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                            subTab === key
-                                ? "bg-foreground text-background"
-                                : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                        }`}
-                    >
-                        {label}
-                    </button>
-                ))}
+            {/* Underline Report Sub-tabs + Range Summary */}
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200">
+                <div className="flex flex-wrap items-end gap-5">
+                    {SUB_TABS.map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            onClick={() => setSubTab(key)}
+                            className={`-mb-px border-b-2 py-2.5 text-sm transition ${
+                                subTab === key
+                                    ? "border-slate-900 font-semibold text-slate-900"
+                                    : "border-transparent text-slate-500 hover:text-slate-800"
+                            }`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+                <span className="pb-2 text-xs text-slate-500">
+                    {window.label} ·{" "}
+                    <span className="font-mono text-slate-700">
+                        {window.fromYmd} → {window.toYmd}
+                    </span>
+                </span>
             </div>
 
             {subTab === "overview" && (

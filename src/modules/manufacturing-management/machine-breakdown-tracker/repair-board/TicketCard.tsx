@@ -47,7 +47,7 @@ export function TicketCard({
             ? "border-red-300 ring-1 ring-red-200"
             : overdue
               ? "border-rose-200"
-              : "border-border";
+              : "border-slate-200";
 
     const totalMedia =
         ticket.media.length + ticket.updates.reduce((acc, u) => acc + u.media.length, 0);
@@ -65,7 +65,7 @@ export function TicketCard({
                     onClick();
                 }
             }}
-            className={`cursor-pointer rounded-lg border bg-card p-3 transition hover:shadow-md ${borderClass}`}
+            className={`cursor-pointer rounded-lg border bg-white p-3 shadow-xs transition hover:shadow-md ${borderClass}`}
         >
             <div className="flex items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5">

@@ -303,23 +303,25 @@ export function PartsRegisterTab({
         <div className="space-y-4">
             {/* KPI strip */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <div className="rounded-xl border border-border bg-card px-4 py-3">
-                    <div className="text-xs text-muted-foreground">Registered parts</div>
-                    <div className="mt-0.5 font-mono text-2xl font-semibold">{kpis.totalParts}</div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Registered parts</div>
+                    <div className="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
+                        {kpis.totalParts}
+                    </div>
                 </div>
-                <div className="rounded-xl border border-border bg-card px-4 py-3">
-                    <div className="text-xs text-muted-foreground">Stock value</div>
-                    <div className="mt-0.5 font-mono text-2xl font-semibold">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Stock value</div>
+                    <div className="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
                         {formatPeso(kpis.totalValue)}
                     </div>
                     {kpis.custodyVal > 0 && (
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-[11px] text-slate-500">
                             incl. {formatPeso(kpis.custodyVal)} with technicians
                         </div>
                     )}
                 </div>
-                <div className="rounded-xl border border-border bg-card px-4 py-3">
-                    <div className="text-xs text-muted-foreground">Low stock</div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Low stock</div>
                     <div
                         className={`mt-0.5 font-mono text-2xl font-semibold ${
                             kpis.lowCount > 0 ? "text-rose-600" : "text-emerald-600"
@@ -328,9 +330,9 @@ export function PartsRegisterTab({
                         {kpis.lowCount}
                     </div>
                 </div>
-                <div className="rounded-xl border border-border bg-card px-4 py-3">
-                    <div className="text-xs text-muted-foreground">Used last 30 days</div>
-                    <div className="mt-0.5 font-mono text-2xl font-semibold">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <div className="text-xs text-slate-500">Used last 30 days</div>
+                    <div className="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
                         {formatPeso(kpis.used30Val)}
                     </div>
                 </div>
