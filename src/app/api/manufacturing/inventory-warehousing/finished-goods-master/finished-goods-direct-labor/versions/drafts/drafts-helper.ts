@@ -1,6 +1,11 @@
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { nowUtcSql } from "@/lib/datetime";
-import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema } from "../versions-helper";
+import {
+    getBOMDetailsForVersion,
+    ensureIsAutoBaseQtyFieldSchema,
+    ensureOtMultiplierFieldSchema,
+    parseOtMultiplier
+} from "../versions-helper";
 import { syncRoutesAndBOM, syncVersionOverheadItems } from "../../bom-details/bom-details-helper";
 import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } from "@/modules/manufacturing-management/inventory-warehousing/finished-goods-master/finished-goods-direct-labor/material-types";
 
@@ -338,6 +343,7 @@ export async function getDraftById(
             hours_required: Number(p.hours_required || 0),
             daily_rate: Number(p.daily_rate || 0),
             ot_hours: Number(p.ot_hours || 0),
+            ot_multiplier: parseOtMultiplier(p.ot_multiplier),
             include_mandates: Boolean(p.include_mandates ?? 1),
             sss_amount: Number(p.sss_amount || 0),
             phic_amount: Number(p.phic_amount || 0),
@@ -866,6 +872,9 @@ export async function createDraft(options: {
         }
 
         // Clone labor positions
+        if (laborPositions.length > 0) {
+            await ensureOtMultiplierFieldSchema();
+        }
         for (const p of laborPositions) {
             const posPayload = {
                 draft_id: draftId,
@@ -877,6 +886,7 @@ export async function createDraft(options: {
                 hours_required: Number(p.hours_required || 0),
                 daily_rate: Number(p.daily_rate || 0),
                 ot_hours: Number(p.ot_hours || 0),
+                ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                 include_mandates: p.include_mandates !== undefined ? (p.include_mandates ? 1 : 0) : 1,
                 sss_amount: Number(p.sss_amount || 0),
                 phic_amount: Number(p.phic_amount || 0),
@@ -1320,6 +1330,7 @@ export async function saveDraftDetails(
 
     // 3. Sync Direct Labor Positions with logical deletion
     if (data.labor_positions && Array.isArray(data.labor_positions)) {
+        await ensureOtMultiplierFieldSchema();
         const exPosRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_positions?filter[draft_id][_eq]=${draftId}&filter[is_deleted][_eq]=0&limit=-1`, { headers, cache: "no-store" });
         const existingPositions: Record<string, unknown>[] = exPosRes.ok ? (await exPosRes.json()).data || [] : [];
 
@@ -1371,6 +1382,7 @@ export async function saveDraftDetails(
                 hours_required: Number(p.hours_required || 0),
                 daily_rate: Number(p.daily_rate || 0),
                 ot_hours: Number(p.ot_hours || 0),
+                ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                 include_mandates: p.include_mandates !== undefined ? (p.include_mandates ? 1 : 0) : 1,
                 sss_amount: Number(p.sss_amount || 0),
                 phic_amount: Number(p.phic_amount || 0),
@@ -1379,7 +1391,7 @@ export async function saveDraftDetails(
             };
 
             if (!isNew && targetDraftPosId) {
-                await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_positions/${targetDraftPosId}`, {
+                const posSaveRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_positions/${targetDraftPosId}`, {
                     method: "PATCH",
                     headers,
                     body: JSON.stringify({
@@ -1388,8 +1400,12 @@ export async function saveDraftDetails(
                         updated_at: nowIso
                     })
                 });
+                if (!posSaveRes.ok) {
+                    const errTxt = await posSaveRes.text().catch(() => "");
+                    return { success: false, error: errTxt || "Failed to update direct labor position." };
+                }
             } else {
-                await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_positions`, {
+                const posSaveRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_positions`, {
                     method: "POST",
                     headers,
                     body: JSON.stringify({
@@ -1398,6 +1414,10 @@ export async function saveDraftDetails(
                         created_at: nowIso
                     })
                 });
+                if (!posSaveRes.ok) {
+                    const errTxt = await posSaveRes.text().catch(() => "");
+                    return { success: false, error: errTxt || "Failed to save direct labor position." };
+                }
             }
         }
     }

@@ -2,25 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { RawMaterialsLandedCostAuthError, requireModuleAccess } from "./_auth";
 import { RawMaterialsLandedCostError } from "./_fetch";
-import { fetchLiveForexRates } from "./_forex";
 import {
-    buildSheetPreview,
-    createDraftSheet,
-    excludeAllocation,
-    getComponentAnalysis,
-    getItemTrend,
-    getRegisterDetail,
-    getSheetDetail,
-    listExclusions,
+    addSupplierQuote,
+    listAuditLog,
     listFilterOptions,
-    listItemMedians,
-    listRegister,
-    listSheets,
-    restoreExclusion,
-    transitionSheet,
-    updateDraftSheet,
+    listItemLandedCosts,
+    saveItemQuotes,
+    softDeleteSupplierQuote,
 } from "./_domain";
-import type { SheetAction } from "./_types";
+import type { QuoteStatus } from "./_types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,18 +19,6 @@ function parseOptionalInt(value: string | null): number | null {
     if (!value || !value.trim()) return null;
     const n = Number(value);
     return Number.isSafeInteger(n) && n > 0 ? n : null;
-}
-
-function parseOptionalWindowMonths(value: string | null): number | null {
-    if (!value || !value.trim() || value.trim().toLowerCase() === "all") return null;
-    const n = Number(value);
-    return Number.isSafeInteger(n) && n > 0 ? n : null;
-}
-
-function parseOptionalNumber(value: string | null): number | undefined {
-    if (!value || !value.trim()) return undefined;
-    const n = Number(value);
-    return Number.isFinite(n) ? n : undefined;
 }
 
 function errorResponse(error: unknown) {
@@ -67,182 +45,88 @@ function errorResponse(error: unknown) {
     );
 }
 
-const positiveInt = z.coerce.number().int().positive();
-
-const previewBodySchema = z.object({
-    action: z.literal("preview"),
-    windowMonths: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
-    windowFromUtc: z.string().trim().optional().nullable(),
-    windowToUtc: z.string().trim().optional().nullable(),
-    productIds: z.array(positiveInt).min(1),
+const quoteLineSchema = z.object({
+    id: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+    supplierId: z.coerce.number().int().positive(),
+    currencyCode: z.string().trim().min(3).max(10),
+    inputAmount: z.string().trim().min(1),
+    fxRate: z.string().trim().min(1),
+    effectiveDate: z.string().trim().min(10).max(10),
+    status: z.enum(["Active", "Inactive"]),
+    remarks: z.string().max(500).nullable().optional(),
+    expectedUpdatedAtUtc: z.string().nullable().optional(),
 });
 
-const createDraftBodySchema = z.object({
-    action: z.literal("create-draft"),
-    windowMonths: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
-    windowFromUtc: z.string().trim().optional().nullable(),
-    windowToUtc: z.string().trim().min(1),
-    productIds: z.array(positiveInt).min(1),
-    previewHash: z.string().trim().min(1),
-    remarks: z.string().max(500).optional().nullable(),
-    idempotencyKey: z.string().trim().min(8).max(36),
-    revisedFromSnapshotId: positiveInt.optional().nullable(),
-    reversesSnapshotId: positiveInt.optional().nullable(),
+const saveItemQuotesSchema = z.object({
+    action: z.literal("save-item-quotes"),
+    productId: z.coerce.number().int().positive(),
+    quotes: z.array(quoteLineSchema).min(1),
 });
 
-const excludeBodySchema = z.object({
-    action: z.literal("exclude"),
-    allocationId: positiveInt,
-    reason: z.string().trim().min(3).max(500),
+const addSupplierQuoteSchema = z.object({
+    action: z.literal("add-supplier-quote"),
+    productId: z.coerce.number().int().positive(),
+    quote: z.object({
+        supplierId: z.coerce.number().int().positive(),
+        currencyCode: z.string().trim().min(3).max(10),
+        inputAmount: z.string().trim().min(1),
+        fxRate: z.string().trim().min(1),
+        effectiveDate: z.string().trim().min(10).max(10),
+        remarks: z.string().max(500).nullable().optional(),
+    }),
 });
 
-const updateDraftBodySchema = z.object({
-    action: z.literal("update-draft"),
-    snapshotId: positiveInt,
-    expectedRevision: positiveInt,
-    remarks: z.string().max(500).optional().nullable(),
-    refresh: z.boolean().optional(),
-    windowMonths: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
-    windowFromUtc: z.string().trim().optional().nullable(),
-    windowToUtc: z.string().trim().optional(),
-    productIds: z.array(positiveInt).optional(),
-    previewHash: z.string().trim().optional(),
-});
-
-const transitionBodySchema = z.object({
-    action: z.enum([
-        "submit",
-        "return",
-        "forward",
-        "approve",
-        "reject",
-        "post",
-        "finalize",
-        "reverse",
-        "cancel",
-    ]),
-    snapshotId: positiveInt,
-    note: z.string().max(500).optional().nullable(),
-});
-
-const restoreExclusionBodySchema = z.object({
-    action: z.literal("restore-exclusion"),
-    exclusionId: positiveInt,
+const softDeleteQuoteSchema = z.object({
+    action: z.literal("soft-delete-quote"),
+    productId: z.coerce.number().int().positive(),
+    quoteId: z.coerce.number().int().positive(),
     reason: z.string().trim().min(3).max(500),
 });
 
 export async function GET(request: NextRequest) {
     try {
-        await requireModuleAccess();
+        const actor = await requireModuleAccess();
         const params = request.nextUrl.searchParams;
-        const view = (params.get("view") || "register").trim().toLowerCase();
+        const view = (params.get("view") || "list").trim().toLowerCase();
 
         switch (view) {
             case "filters": {
-                const data = await listFilterOptions();
+                const data = await listFilterOptions(actor);
                 return NextResponse.json({ data });
             }
-            case "forex": {
-                const base = (params.get("base") || "PHP").trim().toUpperCase();
-                const force = params.get("force") === "true";
-                try {
-                    const data = await fetchLiveForexRates(base, force);
-                    return NextResponse.json({ data });
-                } catch (fxErr) {
-                    return NextResponse.json(
-                        {
-                            error:
-                                fxErr instanceof Error
-                                    ? fxErr.message
-                                    : "Unable to fetch live exchange rates.",
-                            code: "FOREX_UNAVAILABLE",
-                        },
-                        { status: 502 }
-                    );
-                }
-            }
-            case "register": {
-                const data = await listRegister({
+            case "list": {
+                const data = await listItemLandedCosts({
                     q: params.get("q"),
+                    productTypeId: parseOptionalInt(params.get("productTypeId")),
                     supplierId: parseOptionalInt(params.get("supplierId")),
-                    branchId: parseOptionalInt(params.get("branchId")),
-                    poCurrencyCode: params.get("poCurrencyCode"),
-                    dateFromUtc: params.get("dateFromUtc"),
-                    dateToUtc: params.get("dateToUtc"),
+                    onlyWithQuotes: params.get("onlyWithQuotes") === "true",
+                    underThreeSuppliers: params.get("underThreeSuppliers") === "true",
+                    sortBy: params.get("sortBy") || undefined,
                     page: parseOptionalInt(params.get("page")) ?? 1,
                     pageSize: parseOptionalInt(params.get("pageSize")) ?? 20,
+                    exportAll: params.get("exportAll") === "true",
                 });
                 return NextResponse.json({ data });
             }
-            case "register-detail": {
-                const computationId = parseOptionalInt(params.get("computationId"));
-                if (!computationId) {
-                    return NextResponse.json(
-                        { error: "computationId is required.", code: "INVALID_COMPUTATION_ID" },
-                        { status: 400 }
-                    );
-                }
-                const data = await getRegisterDetail(computationId);
-                return NextResponse.json({ data });
-            }
-            case "items": {
-                const data = await listItemMedians({
-                    windowMonths: parseOptionalWindowMonths(params.get("windowMonths")),
-                    windowFromUtc: params.get("windowFromUtc"),
-                    windowToUtc: params.get("windowToUtc"),
-                    productTypeId: parseOptionalInt(params.get("productTypeId")),
-                    q: params.get("q"),
-                    driftThresholdPct: parseOptionalNumber(params.get("driftThresholdPct")),
-                    onlyWithPrices: params.get("onlyWithPrices") === "true",
-                    page: parseOptionalInt(params.get("page")) ?? 1,
-                    pageSize: parseOptionalInt(params.get("pageSize")) ?? 25,
-                });
-                return NextResponse.json({ data });
-            }
-            case "item-trend": {
+            case "audit": {
                 const productId = parseOptionalInt(params.get("productId"));
                 if (!productId) {
                     return NextResponse.json(
-                        { error: "productId is required.", code: "INVALID_PRODUCT_ID" },
+                        {
+                            error: "A valid productId is required to view audit history.",
+                            code: "INVALID_PRODUCT_ID",
+                        },
                         { status: 400 }
                     );
                 }
-                const data = await getItemTrend(productId);
-                return NextResponse.json({ data });
-            }
-            case "components": {
-                const data = await getComponentAnalysis({
-                    windowMonths: parseOptionalWindowMonths(params.get("windowMonths")),
-                    windowFromUtc: params.get("windowFromUtc"),
-                    windowToUtc: params.get("windowToUtc"),
-                    supplierId: parseOptionalInt(params.get("supplierId")),
-                    branchId: parseOptionalInt(params.get("branchId")),
-                    poCurrencyCode: params.get("poCurrencyCode"),
-                });
-                return NextResponse.json({ data });
-            }
-            case "exclusions": {
-                const data = await listExclusions();
-                return NextResponse.json({ data });
-            }
-            case "sheets": {
-                const data = await listSheets({
-                    status: params.get("status"),
+                const data = await listAuditLog({
+                    productId,
+                    actionType: params.get("actionType"),
                     q: params.get("q"),
                     page: parseOptionalInt(params.get("page")) ?? 1,
                     pageSize: parseOptionalInt(params.get("pageSize")) ?? 20,
+                    exportAll: params.get("exportAll") === "true",
                 });
-                return NextResponse.json({ data });
-            }
-            case "sheet-detail": {
-                const snapshotId = parseOptionalInt(params.get("snapshotId"));
-                if (!snapshotId) {
-                    return NextResponse.json(
-                        { error: "snapshotId is required.", code: "INVALID_SHEET_ID" },
-                        { status: 400 }
-                    );
-                }
-                const data = await getSheetDetail(snapshotId);
                 return NextResponse.json({ data });
             }
             default: {
@@ -268,139 +152,103 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const action = String(body.action || "");
+        const action = typeof body.action === "string" ? body.action.trim() : "";
 
-        if (action === "preview") {
-            const parsed = previewBodySchema.safeParse(body);
+        if (action === "add-supplier-quote") {
+            const parsed = addSupplierQuoteSchema.safeParse(body);
             if (!parsed.success) {
+                const firstIssue = parsed.error.issues[0];
+                const issueHint = firstIssue
+                    ? ` (${firstIssue.path.join(".")}: ${firstIssue.message})`
+                    : "";
                 return NextResponse.json(
-                    { error: "Select at least one valid item to preview.", code: "VALIDATION_ERROR", details: parsed.error.flatten() },
+                    {
+                        error: `Please fix invalid or missing quote fields before adding${issueHint}.`,
+                        code: "VALIDATION_ERROR",
+                        details: parsed.error.flatten(),
+                    },
                     { status: 400 }
                 );
             }
-            const data = await buildSheetPreview({
-                windowMonths: parsed.data.windowMonths ?? null,
-                windowFromUtc: parsed.data.windowFromUtc ?? null,
-                windowToUtc: parsed.data.windowToUtc ?? null,
-                productIds: parsed.data.productIds,
-            });
-            return NextResponse.json({ data });
-        }
-
-        if (action === "create-draft") {
-            const parsed = createDraftBodySchema.safeParse(body);
-            if (!parsed.success) {
-                return NextResponse.json(
-                    { error: "Incomplete or invalid cost sheet draft details.", code: "VALIDATION_ERROR", details: parsed.error.flatten() },
-                    { status: 400 }
-                );
-            }
-            const result = await createDraftSheet(
+            const data = await addSupplierQuote(
                 {
-                    windowMonths: parsed.data.windowMonths ?? null,
-                    windowFromUtc: parsed.data.windowFromUtc ?? null,
-                    windowToUtc: parsed.data.windowToUtc,
-                    productIds: parsed.data.productIds,
-                    previewHash: parsed.data.previewHash,
-                    remarks: parsed.data.remarks ?? null,
-                    idempotencyKey: parsed.data.idempotencyKey,
-                    revisedFromSnapshotId: parsed.data.revisedFromSnapshotId ?? null,
-                    reversesSnapshotId: parsed.data.reversesSnapshotId ?? null,
+                    productId: parsed.data.productId,
+                    quote: {
+                        supplierId: parsed.data.quote.supplierId,
+                        currencyCode: parsed.data.quote.currencyCode,
+                        inputAmount: parsed.data.quote.inputAmount,
+                        fxRate: parsed.data.quote.fxRate,
+                        effectiveDate: parsed.data.quote.effectiveDate,
+                        remarks: parsed.data.quote.remarks ?? null,
+                    },
                 },
                 actor
             );
-            return NextResponse.json(
-                { data: result.detail, warning: result.historyWarning },
-                { status: 201 }
-            );
+            return NextResponse.json({ data }, { status: 201 });
         }
 
-        if (action === "exclude") {
-            const parsed = excludeBodySchema.safeParse(body);
+        if (action === "soft-delete-quote") {
+            const parsed = softDeleteQuoteSchema.safeParse(body);
             if (!parsed.success) {
                 return NextResponse.json(
-                    { error: "An allocation line and a reason (at least 3 characters) are required.", code: "VALIDATION_ERROR", details: parsed.error.flatten() },
+                    {
+                        error: "A valid quote and a delete reason (at least 3 characters) are required.",
+                        code: "VALIDATION_ERROR",
+                        details: parsed.error.flatten(),
+                    },
                     { status: 400 }
                 );
             }
-            const data = await excludeAllocation(parsed.data.allocationId, parsed.data.reason, actor);
-            return NextResponse.json({ data }, { status: 201 });
+            const data = await softDeleteSupplierQuote(
+                {
+                    productId: parsed.data.productId,
+                    quoteId: parsed.data.quoteId,
+                    reason: parsed.data.reason,
+                },
+                actor
+            );
+            return NextResponse.json({ data });
+        }
+
+        if (action === "save-item-quotes") {
+            const parsed = saveItemQuotesSchema.safeParse(body);
+            if (!parsed.success) {
+                const firstIssue = parsed.error.issues[0];
+                const issueHint = firstIssue
+                    ? ` (${firstIssue.path.join(".")}: ${firstIssue.message})`
+                    : "";
+                return NextResponse.json(
+                    {
+                        error: `Please fix invalid or missing supplier quote fields before saving${issueHint}.`,
+                        code: "VALIDATION_ERROR",
+                        details: parsed.error.flatten(),
+                    },
+                    { status: 400 }
+                );
+            }
+
+            const data = await saveItemQuotes(
+                {
+                    productId: parsed.data.productId,
+                    quotes: parsed.data.quotes.map((q) => ({
+                        id: q.id ?? null,
+                        supplierId: q.supplierId,
+                        currencyCode: q.currencyCode,
+                        inputAmount: q.inputAmount,
+                        fxRate: q.fxRate,
+                        effectiveDate: q.effectiveDate,
+                        status: q.status as QuoteStatus,
+                        remarks: q.remarks ?? null,
+                        expectedUpdatedAtUtc: q.expectedUpdatedAtUtc ?? null,
+                    })),
+                },
+                actor
+            );
+            return NextResponse.json({ data });
         }
 
         return NextResponse.json(
             { error: `Unsupported POST action "${action}".`, code: "UNKNOWN_ACTION" },
-            { status: 400 }
-        );
-    } catch (error) {
-        return errorResponse(error);
-    }
-}
-
-export async function PATCH(request: NextRequest) {
-    try {
-        const actor = await requireModuleAccess();
-        const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!body || typeof body !== "object") {
-            return NextResponse.json(
-                { error: "Invalid JSON request body.", code: "INVALID_BODY" },
-                { status: 400 }
-            );
-        }
-
-        const action = String(body.action || "");
-
-        if (action === "update-draft") {
-            const parsed = updateDraftBodySchema.safeParse(body);
-            if (!parsed.success) {
-                return NextResponse.json(
-                    { error: "Invalid draft update request.", code: "VALIDATION_ERROR", details: parsed.error.flatten() },
-                    { status: 400 }
-                );
-            }
-            const result = await updateDraftSheet(
-                parsed.data.snapshotId,
-                {
-                    expectedRevision: parsed.data.expectedRevision,
-                    remarks: parsed.data.remarks,
-                    refresh: parsed.data.refresh,
-                    windowMonths: parsed.data.windowMonths,
-                    windowFromUtc: parsed.data.windowFromUtc,
-                    windowToUtc: parsed.data.windowToUtc,
-                    productIds: parsed.data.productIds,
-                    previewHash: parsed.data.previewHash,
-                },
-                actor
-            );
-            return NextResponse.json({ data: result.detail, warning: result.historyWarning });
-        }
-
-        if (action === "restore-exclusion") {
-            const parsed = restoreExclusionBodySchema.safeParse(body);
-            if (!parsed.success) {
-                return NextResponse.json(
-                    { error: "An exclusion ID and restore reason (at least 3 characters) are required.", code: "VALIDATION_ERROR", details: parsed.error.flatten() },
-                    { status: 400 }
-                );
-            }
-            const data = await restoreExclusion(parsed.data.exclusionId, parsed.data.reason, actor);
-            return NextResponse.json({ data });
-        }
-
-        const parsedTransition = transitionBodySchema.safeParse(body);
-        if (parsedTransition.success) {
-            const result = await transitionSheet(
-                parsedTransition.data.snapshotId,
-                {
-                    action: parsedTransition.data.action as SheetAction,
-                    note: parsedTransition.data.note ?? null,
-                },
-                actor
-            );
-            return NextResponse.json({ data: result.detail, warning: result.historyWarning });
-        }
-
-        return NextResponse.json(
-            { error: `Unsupported PATCH action "${action}".`, code: "UNKNOWN_ACTION" },
             { status: 400 }
         );
     } catch (error) {

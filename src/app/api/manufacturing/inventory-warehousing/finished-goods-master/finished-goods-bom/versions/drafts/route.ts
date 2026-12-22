@@ -111,7 +111,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
     try {
         const body = await request.json();
-        const { draftId, action, reason, details, routes, laborPositions, overheads, sectionReadiness } = body;
+        const { draftId, action, reason, details, routes, laborPositions, overheads, sectionReadiness, expectedBomState } = body;
 
         if (!draftId) {
             return NextResponse.json({ error: "Missing required field: draftId" }, { status: 400 });
@@ -146,10 +146,21 @@ export async function PATCH(request: Request) {
                 routes,
                 labor_positions: laborPositions,
                 overheads,
-                sectionReadiness
+                sectionReadiness,
+                expectedBomState
             }, userId);
 
             if (!res.success) {
+                if (res.conflict) {
+                    return NextResponse.json(
+                        {
+                            error: res.error || "BOM was modified by another user.",
+                            code: "BOM_CONFLICT",
+                            latestDraft: res.draft ?? null
+                        },
+                        { status: 409 }
+                    );
+                }
                 return NextResponse.json({ error: res.error || "Failed to save draft details" }, { status: 400 });
             }
             return NextResponse.json({

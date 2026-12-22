@@ -202,6 +202,7 @@ export interface VersionPosition {
     hours_required?: number | string;
     daily_rate?: number | string;
     ot_hours?: number | string;
+    ot_multiplier?: number | string;
     include_mandates?: boolean;
     sss_amount?: number | string;
     phic_amount?: number | string;
@@ -267,6 +268,7 @@ export interface RoutePosition {
     category?: 'direct_labor' | 'maintenance';
     hours_required?: number | string;
     ot_hours?: number | string;
+    ot_multiplier?: number | string;
     include_mandates?: boolean;
     sss_amount?: number | string;
     phic_amount?: number | string;

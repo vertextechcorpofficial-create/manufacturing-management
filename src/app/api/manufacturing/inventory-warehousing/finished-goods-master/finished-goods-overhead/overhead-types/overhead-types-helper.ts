@@ -1,21 +1,32 @@
 import {
     createLegacyOverheadType,
-    getActiveExpenseTypeOptions,
+    getEligibleExpenseAccounts,
+    listExpenseTypes,
 } from "@/app/api/manufacturing/expense-types/_domain";
 
 export async function fetchAllOverheadTypes(): Promise<unknown[]> {
-    try {
-        const options = await getActiveExpenseTypeOptions();
-        return options.map(option => ({
-            id: option.id,
-            overhead_name: option.label,
-            coa_id: option.coaId,
+    const [types, accounts] = await Promise.all([
+        listExpenseTypes({ status: "active" }),
+        getEligibleExpenseAccounts(),
+    ]);
+    const eligibleAccountIds = new Set(accounts.map(account => account.coaId));
+
+    return types
+        .filter(type => type.coaId && eligibleAccountIds.has(type.coaId) && type.name.length > 0)
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map(type => ({
+            id: type.id,
+            overhead_name: type.name,
+            coa_id: type.chartOfAccount
+                ? {
+                    coa_id: type.chartOfAccount.coaId,
+                    gl_code: type.chartOfAccount.glCode || undefined,
+                    account_title: type.chartOfAccount.accountTitle,
+                }
+                : type.coaId,
+            description: type.description,
             is_active: true,
         }));
-    } catch (e) {
-        console.error("[Manufacturing Directus API] Failed fetching overhead types:", e);
-        return [];
-    }
 }
 
 export async function createOverheadType(data: { name: string; coa_id?: number | null; description?: string; created_by?: number | null }): Promise<unknown> {

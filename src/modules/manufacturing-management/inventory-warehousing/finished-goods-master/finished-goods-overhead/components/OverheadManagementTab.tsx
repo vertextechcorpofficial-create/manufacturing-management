@@ -1,23 +1,15 @@
 /* eslint-disable */
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
-import { Plus, Trash2, Calculator, Info, Check, ShieldCheck, Building2, BookOpen, Layers } from "lucide-react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Plus, Trash2, Info, Check, Building2, BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { OverheadType, ChartOfAccount } from "../types";
+import { OverheadType, ChartOfAccount, VersionOverheadItem } from "../types";
 import { CreatableSelect } from "./CreatableSelect";
 import { toast } from "sonner";
 
-export interface VersionOverheadItem {
-    id: string;
-    draft_overhead_id?: number;
-    overhead_type_id?: number;
-    overhead_name: string;
-    cost_per_unit: number;
-    allocation_basis?: string;
-    is_active: boolean;
-    remarks?: string;
-}
+export type { VersionOverheadItem };
 
 interface OverheadManagementTabProps {
     overheadTypes?: OverheadType[];
@@ -48,41 +40,69 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
     const [regCoaId, setRegCoaId] = useState("");
     const [regDescription, setRegDescription] = useState("");
     const [isSubmittingReg, setIsSubmittingReg] = useState(false);
+    const hasFetchedOverheadTypesRef = useRef(false);
 
     useEffect(() => {
-        if (!overheadTypes || overheadTypes.length === 0) {
-            fetch("/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-overhead/overhead-types")
-                .then((res) => (res.ok ? res.json() : []))
-                .then((data) => {
-                    if (Array.isArray(data)) {
-                        setFetchedOverheadTypes(data);
-                        if (setOverheadTypes) {
-                            setOverheadTypes(data);
-                        }
+        if (overheadTypes && overheadTypes.length > 0) return;
+        if (hasFetchedOverheadTypesRef.current) return;
+        hasFetchedOverheadTypesRef.current = true;
+
+        fetch("/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-overhead/overhead-types", { cache: "no-store" })
+            .then(async (res) => {
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || "Failed to load overhead types.");
+                }
+                return res.json();
+            })
+            .then((data) => {
+                if (Array.isArray(data)) {
+                    setFetchedOverheadTypes(data);
+                    if (setOverheadTypes) {
+                        setOverheadTypes(data);
                     }
-                })
-                .catch((err) => console.error("Failed fetching overhead types:", err));
-        }
+                }
+            })
+            .catch((err) => {
+                console.error("Failed fetching overhead types:", err);
+                toast.error(err instanceof Error ? err.message : "Failed to load overhead types.");
+            });
     }, [overheadTypes, setOverheadTypes]);
 
     // Load Chart of Accounts when registration modal opens
     useEffect(() => {
         if (isRegisterModalOpen && chartOfAccounts.length === 0) {
             setLoadingCoa(true);
-            fetch("/api/manufacturing/expense-types?view=gl-accounts")
-                .then((res) => (res.ok ? res.json() : { data: [] }))
+            fetch("/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-overhead/chart-of-accounts", { cache: "no-store" })
+                .then(async (res) => {
+                    if (!res.ok) {
+                        const errData = await res.json().catch(() => ({}));
+                        throw new Error(errData.error || "Failed to load Chart of Accounts.");
+                    }
+                    return res.json();
+                })
                 .then((payload) => {
                     const data = Array.isArray(payload) ? payload : payload?.data || [];
                     if (Array.isArray(data)) {
-                        setChartOfAccounts(data.map((account: { coaId: number; glCode?: string | null; accountTitle?: string }) => ({
-                            coa_id: account.coaId,
-                            gl_code: account.glCode || undefined,
-                            account_title: account.accountTitle || "Untitled Account",
+                        setChartOfAccounts(data.map((account: {
+                            coaId?: number;
+                            coa_id?: number;
+                            glCode?: string | null;
+                            gl_code?: string | null;
+                            accountTitle?: string;
+                            account_title?: string;
+                        }) => ({
+                            coa_id: Number(account.coaId ?? account.coa_id),
+                            gl_code: (account.glCode ?? account.gl_code) || undefined,
+                            account_title: account.accountTitle || account.account_title || "Untitled Account",
                             status: "active",
                         })));
                     }
                 })
-                .catch((err) => console.error("Failed fetching chart of accounts:", err))
+                .catch((err) => {
+                    console.error("Failed fetching chart of accounts:", err);
+                    toast.error(err instanceof Error ? err.message : "Failed to load Chart of Accounts.");
+                })
                 .finally(() => setLoadingCoa(false));
         }
     }, [isRegisterModalOpen, chartOfAccounts.length]);
@@ -141,20 +161,39 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
     const [selectedTypeId, setSelectedTypeId] = useState<string>("");
     const [customOverheadName, setCustomOverheadName] = useState<string>("");
     const [newCostPerUnit, setNewCostPerUnit] = useState<string>("");
+    const [newAllocationBasis, setNewAllocationBasis] = useState<"per_unit" | "per_batch">("per_unit");
     const [newRemarks, setNewRemarks] = useState<string>("");
     const [isAdding, setIsAdding] = useState(false);
+    const [costDrafts, setCostDrafts] = useState<Record<string, string>>({});
+
+    const versionKey = `${editedVersionDetails?.draft_id ?? ""}-${editedVersionDetails?.version_id ?? ""}`;
+    useEffect(() => {
+        setCostDrafts({});
+    }, [versionKey]);
+
+    const baseQuantity = Math.max(1, Number(editedVersionDetails?.base_quantity) || 1);
+
+    const getUnitOverheadCost = React.useCallback((item: VersionOverheadItem): number => {
+        const rawCost = Number(item.cost_per_unit) || 0;
+        if (!Number.isFinite(rawCost)) return 0;
+        const basis = String(item.allocation_basis || "per_unit").toLowerCase().trim();
+        if (basis === "per_batch") {
+            return rawCost / baseQuantity;
+        }
+        return rawCost;
+    }, [baseQuantity]);
 
     // Calculate total active overhead cost per unit
     const totalActiveOverhead = useMemo(() => {
         return overheadItems
             .filter((item) => item.is_active)
-            .reduce((sum, item) => sum + (Number(item.cost_per_unit) || 0), 0);
-    }, [overheadItems]);
+            .reduce((sum, item) => sum + getUnitOverheadCost(item), 0);
+    }, [overheadItems, getUnitOverheadCost]);
 
     const updateOverheadItems = (updated: VersionOverheadItem[]) => {
         const total = updated
             .filter((item) => item.is_active)
-            .reduce((sum, item) => sum + (Number(item.cost_per_unit) || 0), 0);
+            .reduce((sum, item) => sum + getUnitOverheadCost(item), 0);
         const roundedTotal = Math.round(total * 10000) / 10000;
         setEditedVersionDetails((prev: any) => ({
             ...prev,
@@ -250,13 +289,29 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
             return;
         }
 
-        const costVal = parseFloat(newCostPerUnit) || 0;
+        const duplicateExists = overheadItems.some((existing) => {
+            if (finalTypeId && existing.overhead_type_id && Number(existing.overhead_type_id) === finalTypeId) {
+                return true;
+            }
+            return existing.overhead_name.trim().toLowerCase() === finalName.toLowerCase();
+        });
+        if (duplicateExists) {
+            toast.error(`"${finalName}" is already in this version's overhead list.`);
+            return;
+        }
+
+        const costVal = parseFloat(newCostPerUnit);
+        if (newCostPerUnit.trim() === "" || !Number.isFinite(costVal) || costVal <= 0) {
+            toast.error("Overhead cost must be greater than 0.");
+            return;
+        }
+
         const newItem: VersionOverheadItem = {
             id: `ov-${Date.now()}`,
             overhead_type_id: finalTypeId,
             overhead_name: finalName,
             cost_per_unit: costVal,
-            allocation_basis: "per_unit",
+            allocation_basis: newAllocationBasis,
             is_active: true,
             remarks: newRemarks.trim() || undefined
         };
@@ -266,34 +321,51 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
         setSelectedTypeId("");
         setCustomOverheadName("");
         setNewCostPerUnit("");
+        setNewAllocationBasis("per_unit");
         setNewRemarks("");
         setIsAdding(false);
     };
 
     return (
-        <div className="space-y-6">
-            {/* Header section */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                    <h3 className="text-lg font-medium text-foreground flex items-center gap-2">
-                        <Calculator className="h-5 w-5 text-primary" /> Version Overhead Management
-                    </h3>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                        Manage factory and indirect manufacturing overhead costs allocated per unit to this version.
-                    </p>
+        <div className="space-y-4">
+            {/* Compact Summary & Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-card border border-border rounded-xl p-4 shadow-2xs">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <div className="space-y-0.5">
+                        <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                            Total Manufacturing Overhead
+                        </span>
+                        <div className="flex items-baseline gap-2">
+                            <span className="text-xl font-black text-foreground font-mono">
+                                ₱{totalActiveOverhead.toFixed(4)}
+                            </span>
+                            <span className="text-xs font-semibold text-muted-foreground">/ unit</span>
+                        </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground border-l pl-4 border-border/60">
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                            {overheadItems.filter((i) => i.is_active).length} active item(s)
+                        </span>
+                        <span>•</span>
+                        <span className="rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                            Per Unit / Per Batch
+                        </span>
+                        <span>•</span>
+                        <span>Batch: {baseQuantity.toLocaleString()} units</span>
+                    </div>
                 </div>
                 {!isVersionLocked && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Button
                             variant="outline"
                             onClick={() => setIsRegisterModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 h-9 text-xs rounded-lg shadow-sm border-primary/30 text-primary hover:bg-primary/10"
+                            className="inline-flex items-center gap-1.5 h-9 text-xs rounded-lg shadow-2xs border-primary/30 text-primary hover:bg-primary/10"
                         >
                             <BookOpen className="h-3.5 w-3.5" /> Register Overhead Type to COA
                         </Button>
                         <Button
                             onClick={() => setIsAdding(true)}
-                            className="inline-flex items-center gap-1.5 h-9 text-xs rounded-lg shadow-sm"
+                            className="inline-flex items-center gap-1.5 h-9 text-xs rounded-lg shadow-2xs"
                         >
                             <Plus className="h-3.5 w-3.5" /> Add Overhead Item
                         </Button>
@@ -301,49 +373,26 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                 )}
             </div>
 
-            {/* System Basis & Total Active Overhead Card */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="md:col-span-2 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border border-primary/20 rounded-xl p-4 flex items-center gap-4">
-                    <div className="h-10 w-10 rounded-lg bg-primary/15 flex items-center justify-center shrink-0 text-primary">
-                        <ShieldCheck className="h-5 w-5" />
-                    </div>
-                    <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-foreground uppercase tracking-wider">Allocation Basis:</span>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-primary text-primary-foreground shadow-xs">
-                                Per Unit (Fixed)
-                            </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                            All version overhead costs are allocated per finished unit to standard product COGS.
-                        </p>
-                    </div>
-                </div>
-
-                <div className="bg-card border border-border rounded-xl p-4 flex flex-col justify-center space-y-1">
-                    <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total Version Overhead</span>
-                    <div className="flex items-baseline gap-2">
-                        <span className="text-2xl font-black text-foreground font-mono">
-                            ₱{totalActiveOverhead.toFixed(4)}
-                        </span>
-                        <span className="text-xs font-semibold text-muted-foreground">/ unit</span>
-                    </div>
-                    <span className="text-[10px] text-emerald-600 font-medium">
-                        {overheadItems.filter((i) => i.is_active).length} active items in unit COGS
-                    </span>
-                </div>
-            </div>
-
             {/* Add New Item Form */}
+            <AnimatePresence>
             {isAdding && (
-                <form onSubmit={handleAddOverhead} className="bg-card border border-primary/30 rounded-xl p-4 shadow-md space-y-4 animate-in fade-in slide-in-from-top-2 duration-200">
+                <motion.form
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.15 }}
+                    onSubmit={handleAddOverhead}
+                    className="bg-card border border-primary/30 rounded-xl p-4 shadow-md space-y-4"
+                >
                     <div className="flex justify-between items-center border-b pb-2">
                         <h4 className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                             <Plus className="h-3.5 w-3.5 text-primary" /> Add Overhead Item from Catalog
                         </h4>
-                        <span className="text-[10px] text-muted-foreground font-semibold">Allocation: Per Unit</span>
+                        <span className="text-[10px] text-muted-foreground font-semibold">
+                            Allocation: {newAllocationBasis === "per_batch" ? `Per Batch (${baseQuantity.toLocaleString()} units)` : "Per Unit"}
+                        </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div className="space-y-1 sm:col-span-2">
                             <div className="flex justify-between items-center">
                                 <label className="text-[11px] font-semibold text-muted-foreground">Search / Select Overhead Type *</label>
@@ -371,7 +420,21 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-[11px] font-semibold text-muted-foreground">Cost per Unit (₱) *</label>
+                            <label className="text-[11px] font-semibold text-muted-foreground">Allocation Basis</label>
+                            <select
+                                value={newAllocationBasis}
+                                onChange={(e) => setNewAllocationBasis(e.target.value === "per_batch" ? "per_batch" : "per_unit")}
+                                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:ring-1 focus:ring-primary h-9 font-medium"
+                            >
+                                <option value="per_unit">Per Unit</option>
+                                <option value="per_batch">Per Batch</option>
+                            </select>
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[11px] font-semibold text-muted-foreground">
+                                {newAllocationBasis === "per_batch" ? "Cost per Batch (₱) *" : "Cost per Unit (₱) *"}
+                            </label>
                             <input
                                 type="number"
                                 step="0.0001"
@@ -384,9 +447,14 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                                 onChange={(e) => setNewCostPerUnit(e.target.value)}
                                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:ring-1 focus:ring-primary h-9"
                             />
+                            {newAllocationBasis === "per_batch" && Number(newCostPerUnit) > 0 && (
+                                <p className="text-[10px] text-muted-foreground font-mono">
+                                    = ₱{(Number(newCostPerUnit) / baseQuantity).toFixed(4)} / unit
+                                </p>
+                            )}
                         </div>
 
-                        <div className="space-y-1 sm:col-span-3">
+                        <div className="space-y-1 sm:col-span-4">
                             <label className="text-[11px] font-semibold text-muted-foreground">Remarks / Notes</label>
                             <input
                                 type="text"
@@ -410,8 +478,9 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                             Add to Version
                         </Button>
                     </div>
-                </form>
+                </motion.form>
             )}
+            </AnimatePresence>
 
             {/* Overhead Items Table */}
             <div className="bg-card border border-border rounded-xl shadow-xs overflow-hidden">
@@ -454,14 +523,22 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                                 <tr className="border-b bg-muted/40 text-[11px] font-bold text-muted-foreground uppercase">
                                     <th className="py-2.5 px-4">Status</th>
                                     <th className="py-2.5 px-4">Overhead Type Name</th>
-                                    <th className="py-2.5 px-4 text-right">Cost per Unit (₱)</th>
+                                    <th className="py-2.5 px-4 text-right">Amount (₱)</th>
                                     <th className="py-2.5 px-4">Allocation Basis</th>
                                     <th className="py-2.5 px-4">Remarks</th>
                                     {!isVersionLocked && <th className="py-2.5 px-4 text-center">Action</th>}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
-                                {overheadItems.map((item) => (
+                                {overheadItems.map((item) => {
+                                    const itemBasis = String(item.allocation_basis || "per_unit").toLowerCase().trim();
+                                    const isKnownBasis = itemBasis === "per_unit" || itemBasis === "per_batch";
+                                    const displayedCostValue = costDrafts[item.id] !== undefined
+                                        ? costDrafts[item.id]
+                                        : String(item.cost_per_unit ?? 0);
+                                    const perUnitEquivalent = getUnitOverheadCost(item);
+
+                                    return (
                                     <tr
                                         key={item.id}
                                         className={`transition-colors ${
@@ -494,28 +571,72 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                                             </span>
                                         </td>
                                         <td className="py-2.5 px-4 text-right font-mono font-bold">
-                                            <input
-                                                type="number"
-                                                step="0.0001"
-                                                min="0"
-                                                disabled={isVersionLocked}
-                                                value={item.cost_per_unit}
-                                                onFocus={(e) => e.target.select()}
-                                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                                                onChange={(e) =>
-                                                    handleUpdateItem(
-                                                        item.id,
-                                                        "cost_per_unit",
-                                                        parseFloat(e.target.value) || 0
-                                                    )
-                                                }
-                                                className="w-28 text-right bg-background border border-border rounded px-2 py-1 text-xs font-mono font-bold outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:bg-muted/30"
-                                            />
+                                            <div className="inline-flex flex-col items-end gap-0.5">
+                                                <input
+                                                    type="number"
+                                                    step="0.0001"
+                                                    min="0"
+                                                    disabled={isVersionLocked}
+                                                    value={displayedCostValue}
+                                                    onFocus={(e) => {
+                                                        if (e.target.value === "0") {
+                                                            setCostDrafts(prev => ({ ...prev, [item.id]: "" }));
+                                                        } else {
+                                                            e.target.select();
+                                                        }
+                                                    }}
+                                                    onClick={(e) => {
+                                                        const input = e.target as HTMLInputElement;
+                                                        if (input.value === "0") {
+                                                            setCostDrafts(prev => ({ ...prev, [item.id]: "" }));
+                                                        } else {
+                                                            input.select();
+                                                        }
+                                                    }}
+                                                    onChange={(e) => {
+                                                        const raw = e.target.value;
+                                                        setCostDrafts(prev => ({ ...prev, [item.id]: raw }));
+                                                        if (raw.trim() !== "") {
+                                                            const parsed = parseFloat(raw);
+                                                            if (Number.isFinite(parsed) && parsed >= 0) {
+                                                                handleUpdateItem(item.id, "cost_per_unit", parsed);
+                                                            }
+                                                        }
+                                                    }}
+                                                    onBlur={(e) => {
+                                                        const parsed = parseFloat(e.target.value);
+                                                        const normalized = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+                                                        setCostDrafts(prev => {
+                                                            const next = { ...prev };
+                                                            delete next[item.id];
+                                                            return next;
+                                                        });
+                                                        if (normalized !== item.cost_per_unit) {
+                                                            handleUpdateItem(item.id, "cost_per_unit", normalized);
+                                                        }
+                                                    }}
+                                                    className="w-28 text-right bg-background border border-border rounded px-2 py-1 text-xs font-mono font-bold outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:bg-muted/30"
+                                                />
+                                                {itemBasis === "per_batch" && (
+                                                    <span className="text-[10px] font-normal text-muted-foreground">
+                                                        = ₱{perUnitEquivalent.toFixed(4)} / unit
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="py-2.5 px-4">
-                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-muted text-foreground border border-border">
-                                                Per Unit
-                                            </span>
+                                            <select
+                                                disabled={isVersionLocked}
+                                                value={itemBasis}
+                                                onChange={(e) => handleUpdateItem(item.id, "allocation_basis", e.target.value)}
+                                                className="h-7 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground outline-none focus:ring-1 focus:ring-primary disabled:opacity-60 disabled:bg-muted/30"
+                                            >
+                                                <option value="per_unit">Per Unit</option>
+                                                <option value="per_batch">Per Batch</option>
+                                                {!isKnownBasis && (
+                                                    <option value={itemBasis}>{itemBasis}</option>
+                                                )}
+                                            </select>
                                         </td>
                                         <td className="py-2.5 px-4 text-muted-foreground text-[11px]">
                                             <input
@@ -540,7 +661,8 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                                             </td>
                                         )}
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                             <tfoot>
                                 <tr className="bg-muted/50 border-t font-bold text-foreground">
@@ -550,7 +672,7 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                                     <td className="py-3 px-4 text-right font-mono text-sm text-primary">
                                         ₱{totalActiveOverhead.toFixed(4)}
                                     </td>
-                                    <td colSpan={3} className="py-3 px-4 text-xs text-muted-foreground">
+                                    <td colSpan={isVersionLocked ? 2 : 3} className="py-3 px-4 text-xs text-muted-foreground">
                                         Per Unit (Synced to version COGS)
                                     </td>
                                 </tr>
@@ -561,11 +683,22 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
             </div>
 
             {/* Formal Register New Overhead Type Modal (Linked to Chart of Accounts) */}
+            <AnimatePresence>
             {isRegisterModalOpen && (
-                <div className="fixed inset-0 bg-background/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
-                    <form
+                <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                    className="fixed inset-0 bg-background/80 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+                >
+                    <motion.form
+                        initial={{ opacity: 0, scale: 0.96, y: -8 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.96, y: -8 }}
+                        transition={{ duration: 0.14, ease: "easeOut" }}
                         onSubmit={handleRegisterNewOverheadType}
-                        className="bg-card border border-primary/30 rounded-xl shadow-xl w-full max-w-lg p-6 space-y-5 animate-in zoom-in-95 duration-200 text-foreground"
+                        className="bg-card border border-primary/30 rounded-xl shadow-xl w-full max-w-lg p-6 space-y-5 text-foreground"
                     >
                         <div className="flex justify-between items-start border-b pb-3">
                             <div>
@@ -637,9 +770,10 @@ export const OverheadManagementTab: React.FC<OverheadManagementTabProps> = ({
                                 {isSubmittingReg ? "Registering..." : "Register Overhead Type"}
                             </Button>
                         </div>
-                    </form>
-                </div>
+                    </motion.form>
+                </motion.div>
             )}
+            </AnimatePresence>
         </div>
     );
 };

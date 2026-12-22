@@ -45,8 +45,8 @@ export interface CostingRouteInput {
      */
     setupPerRun?: boolean;
     /**
-     * Work center rated capacity (units/hour). It applies to RUN time only: a machine
-     * produces nothing during setup, so one step batch can never exceed capacity x run hours.
+     * Work center rated capacity (units/hour). Used as a rated guideline to flag
+     * over-capacity steps (`isCapacityLimited`), while honoring the user's entered `stepBatchSize`.
      */
     capacityPerHour?: number | null;
     materials?: CostingMaterialInput[];
@@ -64,9 +64,9 @@ export interface CostingRouteBreakdown {
     machineOverheadCost: number;
     machineCostPerUnit: number;
     stepBatchSize: number;
-    /** Step batch actually used for costing: min(stepBatchSize, capacity x run hours). */
+    /** Step batch used for costing (honors entered `stepBatchSize` without capping). */
     effectiveStepBatchSize: number;
-    /** true when the entered step batch exceeds what the work center can run in one batch. */
+    /** true when the entered step batch exceeds the work center's rated capacity x run hours. */
     isCapacityLimited: boolean;
     /** Machine cost per unit only (materials are NOT included). */
     totalCost: number;
@@ -142,11 +142,11 @@ export function calculateRouteBreakdown(input: CostingRouteInput): CostingRouteB
     const setupPerRun = input.setupPerRun !== false;
 
     // Setup/run hours describe ONE step batch, so scale by the number of runs.
-    // A batch larger than capacity x run hours is impossible, so cost it at the capacity limit.
+    // Rated capacity is checked for warning visibility without capping the user's entered batch size.
     const capacityPerHour = nonNegative(input.capacityPerHour);
     const maxStepBatch = capacityPerHour > 0 && runHours > 0 ? capacityPerHour * runHours : Infinity;
-    const effectiveStepBatchSize = Math.min(stepBatchSize, maxStepBatch);
-    const isCapacityLimited = effectiveStepBatchSize < stepBatchSize - 1e-9;
+    const effectiveStepBatchSize = stepBatchSize;
+    const isCapacityLimited = Number.isFinite(maxStepBatch) && stepBatchSize > maxStepBatch + 1e-9;
     const runs = baseQuantity / effectiveStepBatchSize;
     const machineHours = setupPerRun
         ? (setupHours + runHours) * runs
@@ -259,8 +259,14 @@ export function calculateRoutesRollup(input: {
 // ---------------------------------------------------------------------------
 
 const HOURS_PER_DAY = 8;
-const OT_MULTIPLIER = 1.25; // ordinary working day; rest days / holidays differ
+export const DEFAULT_OT_MULTIPLIER = 1.25; // ordinary working day (PH Labor Code Art. 87); flat/exempt roles may use 1.0
 const WORKING_DAYS_PER_MONTH = 26;
+
+export function resolveOtMultiplier(value: unknown): number {
+    if (value === null || value === undefined || value === "") return DEFAULT_OT_MULTIPLIER;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : DEFAULT_OT_MULTIPLIER;
+}
 
 /**
  * Employer-share statutory rates (Philippines). VERIFY against the official
@@ -293,6 +299,7 @@ function estimateEmployerContributionsPerDay(dailyRate: number): { sss: number; 
 export interface PositionCostBreakdown {
     regularWage: number;
     otWage: number;
+    otMultiplier: number;
     /** Employer statutory contributions for the whole headcount. */
     sss: number;
     phic: number;
@@ -317,7 +324,8 @@ export function calculatePositionCostBreakdown(pos: VersionPosition): PositionCo
     // If hours_required is set, pay for those hours; otherwise one full day.
     // (Decide whether hours_required should already exclude ot_hours to avoid double counting.)
     const regularWage = (hoursRequired > 0 ? effectiveHourlyRate * hoursRequired : dailyRate) * headcount;
-    const otWage = otHours * effectiveHourlyRate * OT_MULTIPLIER * headcount;
+    const otMultiplier = resolveOtMultiplier(pos.ot_multiplier);
+    const otWage = otHours * effectiveHourlyRate * otMultiplier * headcount;
 
     let sss = 0;
     let phic = 0;
@@ -334,7 +342,7 @@ export function calculatePositionCostBreakdown(pos: VersionPosition): PositionCo
     }
     const benefits = sss + phic + hdmf;
 
-    return { regularWage, otWage, sss, phic, hdmf, benefits, total: regularWage + otWage + benefits };
+    return { regularWage, otWage, otMultiplier, sss, phic, hdmf, benefits, total: regularWage + otWage + benefits };
 }
 
 export function calculatePositionBatchCost(pos: VersionPosition): number {
@@ -473,6 +481,7 @@ export interface BottleneckStepCapacity {
 export interface BottleneckCalculationResult {
     bottleneckRate: number;
     bottleneckStepIndex: number;
+    limitingStepBatchSize: number;
     averageRate: number;
     stepCapacities: BottleneckStepCapacity[];
     netProductionHours: number;
@@ -539,12 +548,9 @@ export function calculateBottleneckBaseQuantity(input: {
         // Capacity applies to RUN time only: setup time produces nothing.
         const runHours = nonNegative(r.run_time_hours);
         const maxStepBatchCapacity = hasWcCap && runHours > 0 ? parseFloat((wcCap * runHours).toFixed(4)) : null;
-        const effectiveBatch = maxStepBatchCapacity !== null
-            ? Math.min(stepBatchSize, maxStepBatchCapacity)
-            : stepBatchSize;
         const isCapped = maxStepBatchCapacity !== null && stepBatchSize > maxStepBatchCapacity + 1e-6;
-        // Sustained rate over the full cycle (setup + run).
-        const hourlyRate = isConfigured ? effectiveBatch / rawHours : 0;
+        // Sustained rate over the full cycle (setup + run), honoring entered stepBatchSize without capping.
+        const hourlyRate = isConfigured ? stepBatchSize / rawHours : 0;
 
         return {
             stepIndex: index,
@@ -591,10 +597,12 @@ export function calculateBottleneckBaseQuantity(input: {
     const computedBaseQuantity = grossOutput;
     const netBaseQuantity = grossOutput * (yieldPct / 100);
     const cappedSteps = stepCapacities.filter(s => s.isCapped);
+    const limitingStepBatchSize = bottleneckStepIndex >= 0 ? stepCapacities[bottleneckStepIndex].stepBatchSize : 0;
 
     return {
         bottleneckRate,
         bottleneckStepIndex,
+        limitingStepBatchSize,
         averageRate,
         stepCapacities,
         netProductionHours,

@@ -6,18 +6,70 @@ import {
     QATemplate,
     Unit,
     BFFCatalogProduct,
-    RouteStep
+    RouteStep,
+    Brand,
+    Category
 } from "../types";
 import type { DraftSectionStatus } from "../components/DraftContextHeader";
 
 const API_BASE = "/api/manufacturing/inventory-warehousing/finished-goods-master/finished-goods-bom";
 
-async function parseError(res: Response, fallback: string): Promise<Error> {
+export interface PrimaryVersionSummary {
+    version_id: number;
+    version_name: string;
+    is_primary: boolean;
+}
+
+function extractId(value: unknown): number | undefined {
+    if (value === null || value === undefined || value === "") return undefined;
+    if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : undefined;
+    if (typeof value === "string") {
+        const parsed = Number(value.trim());
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+    }
+    if (typeof value === "object") {
+        const obj = value as Record<string, unknown>;
+        const candidate = obj.category_id ?? obj.brand_id ?? obj.unit_id ?? obj.id ?? obj.product_id;
+        return extractId(candidate);
+    }
+    return undefined;
+}
+
+function resolveProductMasterStatus(statusValue: unknown, isActiveValue: unknown): "Active" | "Inactive" {
+    const isActive = isActiveValue === undefined || isActiveValue === null
+        ? true
+        : typeof isActiveValue === "boolean"
+            ? isActiveValue
+            : typeof isActiveValue === "number"
+                ? isActiveValue !== 0
+                : String(isActiveValue).trim().toLowerCase() !== "false" && String(isActiveValue).trim() !== "0";
+    if (!isActive) return "Inactive";
+    if (typeof statusValue === "string") {
+        const s = statusValue.trim().toLowerCase();
+        if (s === "inactive" || s === "archived" || s === "disabled" || s === "deactivated" || s === "draft") {
+            return "Inactive";
+        }
+    }
+    return "Active";
+}
+
+export interface BomApiError extends Error {
+    status?: number;
+    code?: string;
+}
+
+async function parseError(res: Response, fallback: string): Promise<BomApiError> {
+    let message = fallback;
+    let code: string | undefined;
     try {
         const err = await res.json();
-        if (err?.error) return new Error(String(err.error));
+        if (err?.error) message = String(err.error);
+        if (err?.code) code = String(err.code);
     } catch { }
-    return new Error(fallback);
+    const error: BomApiError = new Error(message);
+    error.status = res.status;
+    if (code) error.code = code;
+    return error;
 }
 
 function isFinishedGood(p: BFFCatalogProduct): boolean {
@@ -45,6 +97,8 @@ export async function fetchCatalogAndFinishedGoods(): Promise<{
         const parsedUomId = rawUom && typeof rawUom === "object"
             ? Number((rawUom as { unit_id?: unknown; id?: unknown }).unit_id ?? (rawUom as { id?: unknown }).id)
             : Number(rawUom);
+        const parentId = extractId(p.parent_id) ?? null;
+        const resolvedStatus = resolveProductMasterStatus((p as unknown as { status?: string }).status, p.isActive);
         return {
             id: String(p.product_id),
             sku: p.product_code || `SKU-${p.product_id}`,
@@ -56,9 +110,12 @@ export async function fetchCatalogAndFinishedGoods(): Promise<{
             baseUomId: Number.isFinite(parsedUomId) && parsedUomId > 0 ? parsedUomId : null,
             expectedYieldPercent: 100,
             targetSellingPrice: Number(p.price_per_unit || 0),
-            parentProduct: !p.parent_id,
-            status: (p.isActive === false ? "Inactive" : "Active") as "Active" | "Inactive",
-            isActive: p.isActive !== false,
+            parentProduct: parentId === null,
+            parent_id: parentId,
+            product_brand: extractId(p.product_brand),
+            product_category: extractId(p.product_category),
+            status: resolvedStatus,
+            isActive: resolvedStatus === "Active",
             bom: [],
             routings: [],
             cost_per_unit: p.cost_per_unit ? Number(p.cost_per_unit) : undefined
@@ -66,6 +123,24 @@ export async function fetchCatalogAndFinishedGoods(): Promise<{
     });
 
     return { products, allCatalogProducts: raw };
+}
+
+export async function fetchBrands(): Promise<Brand[]> {
+    const res = await fetch(`${API_BASE}/brands`, { cache: "no-store" });
+    if (!res.ok) throw await parseError(res, "Failed to load brands.");
+    return res.json();
+}
+
+export async function fetchCategories(): Promise<Category[]> {
+    const res = await fetch(`${API_BASE}/categories`, { cache: "no-store" });
+    if (!res.ok) throw await parseError(res, "Failed to load categories.");
+    return res.json();
+}
+
+export async function fetchPrimaryVersionsMap(): Promise<Record<string, PrimaryVersionSummary>> {
+    const res = await fetch(`${API_BASE}/primary-versions`, { cache: "no-store" });
+    if (!res.ok) throw await parseError(res, "Failed to load primary versions.");
+    return res.json();
 }
 
 export async function fetchOperations(): Promise<OperationType[]> {
@@ -141,6 +216,10 @@ export async function saveBomDraftSection(payload: {
     };
     routes: RouteStep[];
     bomStatus?: DraftSectionStatus;
+    expectedBomState?: {
+        bom_status?: DraftSectionStatus | null;
+        bom_updated_at?: string | null;
+    };
 }): Promise<{ success: boolean; draft: Record<string, unknown>; recheckTriggered?: string[] }> {
     const res = await fetch(`${API_BASE}/versions/drafts`, {
         method: "PATCH",
@@ -150,7 +229,8 @@ export async function saveBomDraftSection(payload: {
             action: "save",
             details: payload.details,
             routes: payload.routes,
-            sectionReadiness: payload.bomStatus ? { bom_status: payload.bomStatus } : undefined
+            sectionReadiness: payload.bomStatus ? { bom_status: payload.bomStatus } : undefined,
+            expectedBomState: payload.expectedBomState
         })
     });
     if (!res.ok) throw await parseError(res, "Failed to save BOM draft.");

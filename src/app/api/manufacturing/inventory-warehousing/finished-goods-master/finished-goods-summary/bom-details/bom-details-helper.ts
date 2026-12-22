@@ -1,6 +1,11 @@
 /* eslint-disable */
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
-import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema } from "../versions/versions-helper";
+import {
+    getBOMDetailsForVersion,
+    ensureIsAutoBaseQtyFieldSchema,
+    ensureOtMultiplierFieldSchema,
+    parseOtMultiplier
+} from "../versions/versions-helper";
 import {
     isMaterialType,
     isMaterialTypeCompatible,
@@ -217,6 +222,7 @@ export async function syncVersionLaborPositions(
             await fetch(`${DIRECTUS_URL}/items/${collectionName}/${pos.id}`, { method: "DELETE", headers }).catch(() => { });
         }
 
+        await ensureOtMultiplierFieldSchema();
         for (const pItem of laborPositions) {
             const posPayload = {
                 version_id: versionId,
@@ -228,6 +234,7 @@ export async function syncVersionLaborPositions(
                 hours_required: Number(pItem.hours_required ?? pItem.hoursRequired ?? 0),
                 daily_rate: Number(pItem.daily_rate ?? pItem.dailyRate ?? pItem.daily_wage ?? 0),
                 ot_hours: Number(pItem.ot_hours ?? pItem.otHours ?? 0),
+                ot_multiplier: parseOtMultiplier(pItem.ot_multiplier ?? pItem.otMultiplier),
                 include_mandates: pItem.include_mandates !== undefined ? Boolean(pItem.include_mandates) : true,
                 sss_amount: Number(pItem.sss_amount ?? pItem.sssAmount ?? 0),
                 phic_amount: Number(pItem.phic_amount ?? pItem.phicAmount ?? 0),

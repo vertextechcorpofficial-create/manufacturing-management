@@ -40,6 +40,7 @@ export interface AuthorizedModuleActor {
     userId: number;
     displayName: string;
     admin: boolean;
+    roleLabel: string;
 }
 
 function positiveInt(value: unknown): number | null {
@@ -59,6 +60,21 @@ function formatDisplayName(user: AuthenticatedUserResponse): string {
         .join(" ");
     if (name) return name;
     if (typeof user.email === "string" && user.email.trim()) return user.email.trim();
+    return "User";
+}
+
+function formatRoleLabel(rawRole: unknown, admin: boolean): string {
+    if (admin) return "Administrator";
+    if (typeof rawRole === "string") {
+        const trimmed = rawRole.trim();
+        if (trimmed) {
+            if (trimmed.toUpperCase() === "ADMIN") return "Administrator";
+            return trimmed
+                .replace(/[_-]+/g, " ")
+                .toLowerCase()
+                .replace(/\b\w/g, (char) => char.toUpperCase());
+        }
+    }
     return "User";
 }
 
@@ -224,5 +240,6 @@ export async function requireModuleAccess(): Promise<AuthorizedModuleActor> {
         userId,
         displayName: formatDisplayName(authenticated),
         admin,
+        roleLabel: formatRoleLabel(userRecord?.role, admin),
     };
 }

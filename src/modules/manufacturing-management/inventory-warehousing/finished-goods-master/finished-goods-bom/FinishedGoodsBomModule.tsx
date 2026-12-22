@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { GitFork, Save, CheckCircle2, Loader2, AlertCircle, RotateCcw, Plus } from "lucide-react";
+import { GitFork, Save, CheckCircle2, Loader2, AlertCircle, RotateCcw, Plus, ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import {
     Product,
@@ -13,11 +13,15 @@ import {
     QATemplate,
     Unit,
     BFFCatalogProduct,
-    RouteStep
+    RouteStep,
+    Brand,
+    Category
 } from "./types";
 import { RoutesBOMTab } from "./components/RoutesBOMTab";
+import { ProductSelectionTable } from "./components/ProductSelectionTable";
 import {
     DraftContextHeader,
+    type DraftSectionStatus,
     type DraftSummaryInfo,
     type ActiveVersionInfo,
     type VersionSelection
@@ -27,6 +31,9 @@ import { VersionRecipeSkeleton } from "./components/FinishedGoodsSkeleton";
 import { ScrollTopBottomButtons } from "./components/ScrollTopBottomButtons";
 import {
     fetchCatalogAndFinishedGoods,
+    fetchBrands,
+    fetchCategories,
+    fetchPrimaryVersionsMap,
     fetchOperations,
     fetchWorkCenters,
     fetchQATemplates,
@@ -35,7 +42,8 @@ import {
     fetchActiveDrafts,
     fetchApprovedVersionDetails,
     initiateDraft,
-    saveBomDraftSection
+    saveBomDraftSection,
+    type PrimaryVersionSummary
 } from "./services/bom-api";
 
 export default function FinishedGoodsBomModule() {
@@ -48,6 +56,9 @@ export default function FinishedGoodsBomModule() {
 
     const [products, setProducts] = useState<Product[]>([]);
     const [allCatalogProducts, setAllCatalogProducts] = useState<BFFCatalogProduct[]>([]);
+    const [brands, setBrands] = useState<Brand[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
+    const [primaryVersionsMap, setPrimaryVersionsMap] = useState<Record<string, PrimaryVersionSummary>>({});
     const [operationTypes, setOperationTypes] = useState<OperationType[]>([]);
     const [workCenters, setWorkCenters] = useState<WorkCenter[]>([]);
     const [qaTemplates, setQaTemplates] = useState<QATemplate[]>([]);
@@ -68,6 +79,7 @@ export default function FinishedGoodsBomModule() {
     const [saving, setSaving] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [conflictMessage, setConflictMessage] = useState<string | null>(null);
 
     const [createModalState, setCreateModalState] = useState<{
         isOpen: boolean;
@@ -78,8 +90,11 @@ export default function FinishedGoodsBomModule() {
         setLoadingMeta(true);
         setLoadError(null);
         try {
-            const [{ products: fgList, allCatalogProducts: catalog }, ops, wcs, qas, unitList] = await Promise.all([
+            const [{ products: fgList, allCatalogProducts: catalog }, brandList, catList, primaryMap, ops, wcs, qas, unitList] = await Promise.all([
                 fetchCatalogAndFinishedGoods(),
+                fetchBrands(),
+                fetchCategories(),
+                fetchPrimaryVersionsMap(),
                 fetchOperations(),
                 fetchWorkCenters(),
                 fetchQATemplates(),
@@ -87,6 +102,9 @@ export default function FinishedGoodsBomModule() {
             ]);
             setProducts(fgList);
             setAllCatalogProducts(catalog);
+            setBrands(brandList);
+            setCategories(catList);
+            setPrimaryVersionsMap(primaryMap);
             setOperationTypes(ops);
             setWorkCenters(wcs);
             setQaTemplates(qas);
@@ -113,7 +131,7 @@ export default function FinishedGoodsBomModule() {
                 return;
             }
         }
-        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : products[0].id));
+        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : ""));
     }, [products, requestedProductId]);
 
     const selectedProduct = useMemo(
@@ -129,6 +147,7 @@ export default function FinishedGoodsBomModule() {
     ) => {
         setSelection(target);
         setHasUnsavedChanges(false);
+        setConflictMessage(null);
 
         if (!target) {
             setEditedVersionDetails({});
@@ -177,6 +196,7 @@ export default function FinishedGoodsBomModule() {
         preferredSelection?: VersionSelection
     ) => {
         setLoadingSpec(true);
+        setConflictMessage(null);
         try {
             const [verList, draftList] = await Promise.all([
                 fetchVersions(productId),
@@ -235,6 +255,15 @@ export default function FinishedGoodsBomModule() {
     useEffect(() => {
         if (selectedProduct) {
             loadProductSpec(Number(selectedProduct.id));
+        } else {
+            setVersions([]);
+            setDrafts([]);
+            setRawDrafts([]);
+            setSelection(null);
+            setEditedVersionDetails({});
+            setEditedRoutes([]);
+            setHasUnsavedChanges(false);
+            setConflictMessage(null);
         }
     }, [selectedProduct, loadProductSpec]);
 
@@ -258,6 +287,11 @@ export default function FinishedGoodsBomModule() {
     const handleSelectProduct = (id: string) => {
         setSelectedProductId(id);
         router.replace(`/mm/inventory-warehousing/finished-goods-master/finished-goods-bom?productId=${encodeURIComponent(id)}`);
+    };
+
+    const handleBackToProducts = () => {
+        setSelectedProductId("");
+        router.replace("/mm/inventory-warehousing/finished-goods-master/finished-goods-bom");
     };
 
     const handleSelectVersionOrDraft = async (sel: { kind: "draft" | "version"; id: number }) => {
@@ -303,6 +337,7 @@ export default function FinishedGoodsBomModule() {
     };
 
     const isVersionLocked = !activeDraft || activeDraft.status !== "Draft";
+    const isBomReady = activeDraft?.bom_status === "Ready";
 
     const handleSaveBom = async (markReady: boolean) => {
         if (!activeDraft || activeDraft.status !== "Draft" || !selectedProduct) return;
@@ -322,6 +357,15 @@ export default function FinishedGoodsBomModule() {
             toast.error("Add at least one workstation route step before marking BOM Ready.");
             return;
         }
+        if (markReady && editedRoutes.some(r => !r.work_center_id || !(Number(r.step_batch_size) > 0))) {
+            toast.error("Each production line step must have a Work Station and a Step Batch Size greater than 0 before marking BOM Ready.");
+            return;
+        }
+
+        const wasBomReady = activeDraft.bom_status === "Ready";
+        const targetBomStatus: DraftSectionStatus | undefined = markReady
+            ? "Ready"
+            : (wasBomReady ? "Pending" : undefined);
 
         setSaving(true);
         try {
@@ -334,9 +378,14 @@ export default function FinishedGoodsBomModule() {
                     uom_id: selectedProduct.baseUomId ?? undefined
                 },
                 routes: editedRoutes,
-                bomStatus: markReady ? "Ready" : undefined
+                bomStatus: targetBomStatus,
+                expectedBomState: {
+                    bom_status: activeDraft.bom_status ?? "Pending",
+                    bom_updated_at: activeDraft.bom_updated_at ?? null
+                }
             });
             setHasUnsavedChanges(false);
+            setConflictMessage(null);
             if (res.draft) {
                 const updatedInfo = res.draft as unknown as DraftSummaryInfo;
                 setDrafts(prev => prev.map(d => (d.draft_id === updatedInfo.draft_id ? updatedInfo : d)));
@@ -345,13 +394,24 @@ export default function FinishedGoodsBomModule() {
             }
             if (res.recheckTriggered && res.recheckTriggered.length > 0) {
                 toast.warning(
-                    `Saved! Because batch size or yield changed, ${res.recheckTriggered.join(" and ")} were flagged as Needs Recheck.`
+                    !markReady && wasBomReady
+                        ? `Saved and reverted BOM to Pending. Because batch size or yield changed, ${res.recheckTriggered.join(" and ")} were flagged as Needs Recheck.`
+                        : `Saved! Because batch size or yield changed, ${res.recheckTriggered.join(" and ")} were flagged as Needs Recheck.`
                 );
+            } else if (markReady) {
+                toast.success("BOM & Routes saved and marked Ready.");
+            } else if (wasBomReady) {
+                toast.success("BOM draft saved and reverted to Pending. Click Mark BOM Ready when finished.");
             } else {
-                toast.success(markReady ? "BOM & Routes saved and marked Ready." : "BOM & Routes draft saved.");
+                toast.success("BOM & Routes draft saved.");
             }
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to save BOM.");
+            const typedErr = err as { status?: number; code?: string; message?: string };
+            const msg = err instanceof Error ? err.message : "Failed to save BOM.";
+            if (typedErr?.status === 409 || typedErr?.code === "BOM_CONFLICT") {
+                setConflictMessage(msg);
+            }
+            toast.error(msg);
         } finally {
             setSaving(false);
         }
@@ -361,40 +421,57 @@ export default function FinishedGoodsBomModule() {
         <div ref={containerRef} className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                 <div className="space-y-0.5">
+                    {selectedProduct && (
+                        <button
+                            type="button"
+                            onClick={handleBackToProducts}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition cursor-pointer mb-1"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            Back to Products
+                        </button>
+                    )}
                     <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
                         <GitFork className="h-5 w-5 text-primary" />
                         BOM &amp; Production Line
                     </h1>
                     <p className="text-xs text-muted-foreground">
-                        Configure batch sizing, production line steps, QA template links, and BOM materials. Approved versions are locked—duplicate or create a new version to edit.
+                        Configure batch sizing, production line steps, QA checklists, and BOM materials.
                     </p>
                 </div>
 
-                {!isVersionLocked && (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {hasUnsavedChanges && (
-                            <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
-                        )}
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleSaveBom(false)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50 transition cursor-pointer"
-                        >
-                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                            Save Draft
-                        </button>
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleSaveBom(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
-                        >
-                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                            Mark BOM Ready
-                        </button>
-                    </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                    {!isVersionLocked && (
+                        <>
+                            {hasUnsavedChanges && (
+                                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                                    {isBomReady
+                                        ? "Unsaved changes — saving draft will revert BOM to Pending"
+                                        : "Unsaved changes"}
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleSaveBom(false)}
+                                title={isBomReady ? "Save changes and revert BOM status to Pending" : undefined}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                Save Draft
+                            </button>
+                            <button
+                                type="button"
+                                disabled={saving || (isBomReady && !hasUnsavedChanges)}
+                                onClick={() => handleSaveBom(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                {isBomReady && !hasUnsavedChanges ? "BOM Ready" : "Mark BOM Ready"}
+                            </button>
+                        </>
+                    )}
+                </div>
             </div>
 
             {loadError && (
@@ -409,63 +486,97 @@ export default function FinishedGoodsBomModule() {
                 </div>
             )}
 
-            <DraftContextHeader
-                currentSection="bom"
-                products={products}
-                selectedProduct={selectedProduct}
-                onSelectProduct={handleSelectProduct}
-                versions={versions}
-                drafts={drafts}
-                selection={selection}
-                onSelectVersionOrDraft={handleSelectVersionOrDraft}
-                activeDraft={activeDraft}
-                selectedVersion={selectedVersion}
-                loadingSpec={loadingMeta || loadingSpec}
-                onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate" })}
-            />
-
-            {loadingMeta || loadingSpec ? (
-                <VersionRecipeSkeleton />
-            ) : !activeDraft && !selectedVersion ? (
-                <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-xl border border-dashed bg-card p-10 text-center space-y-3"
-                >
-                    <GitFork className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
-                    <h2 className="text-sm font-semibold">No Specification Yet</h2>
-                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                        This finished good does not have any BOM version yet. Create its first version to define batch size, steps, and ingredients.
-                    </p>
+            {conflictMessage && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+                    <div className="flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{conflictMessage}</span>
+                    </div>
                     <button
                         type="button"
-                        disabled={!selectedProduct}
-                        onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
+                        disabled={!selectedProduct || loadingSpec}
+                        onClick={() => {
+                            if (!selectedProduct) return;
+                            setConflictMessage(null);
+                            setHasUnsavedChanges(false);
+                            loadProductSpec(Number(selectedProduct.id), selection);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-background/70 px-2.5 py-1 font-semibold hover:bg-background cursor-pointer disabled:opacity-50"
                     >
-                        <Plus className="h-3.5 w-3.5" />
-                        Create First Version
+                        <RotateCcw className="h-3.5 w-3.5" /> Reload Latest BOM
                     </button>
-                </motion.div>
+                </div>
+            )}
+
+            {!selectedProduct ? (
+                <ProductSelectionTable
+                    products={products}
+                    brands={brands}
+                    categories={categories}
+                    primaryVersionsMap={primaryVersionsMap}
+                    loading={loadingMeta}
+                    actionLabel="Open"
+                    onSelectProduct={handleSelectProduct}
+                />
             ) : (
-                <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
-                    <RoutesBOMTab
-                        editedRoutes={editedRoutes}
-                        setEditedRoutes={setEditedRoutes}
-                        operationTypes={operationTypes}
-                        setOperationTypes={setOperationTypes}
-                        workCenters={workCenters}
-                        qaTemplates={qaTemplates}
-                        units={units}
-                        catalogProducts={allCatalogProducts}
-                        setHasUnsavedChanges={setHasUnsavedChanges}
-                        editedVersionDetails={editedVersionDetails}
-                        setEditedVersionDetails={setEditedVersionDetails}
-                        productBaseUom={selectedProduct?.baseUom}
-                        isVersionLocked={isVersionLocked}
+                <>
+                    <DraftContextHeader
+                        currentSection="bom"
+                        selectedProduct={selectedProduct}
+                        versions={versions}
+                        drafts={drafts}
+                        selection={selection}
+                        onSelectVersionOrDraft={handleSelectVersionOrDraft}
+                        activeDraft={activeDraft}
+                        selectedVersion={selectedVersion}
+                        loadingSpec={loadingMeta || loadingSpec}
+                        onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
+                        onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate" })}
                     />
-                </motion.div>
+
+                    {loadingMeta || loadingSpec ? (
+                        <VersionRecipeSkeleton />
+                    ) : !activeDraft && !selectedVersion ? (
+                        <motion.div
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="rounded-xl border border-dashed bg-card p-10 text-center space-y-3"
+                        >
+                            <GitFork className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
+                            <h2 className="text-sm font-semibold">No Specification Yet</h2>
+                            <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                                This finished good does not have any BOM version yet. Create its first version to define batch size, steps, and ingredients.
+                            </p>
+                            <button
+                                type="button"
+                                disabled={!selectedProduct}
+                                onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
+                            >
+                                <Plus className="h-3.5 w-3.5" />
+                                Create First Version
+                            </button>
+                        </motion.div>
+                    ) : (
+                        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
+                            <RoutesBOMTab
+                                editedRoutes={editedRoutes}
+                                setEditedRoutes={setEditedRoutes}
+                                operationTypes={operationTypes}
+                                setOperationTypes={setOperationTypes}
+                                workCenters={workCenters}
+                                qaTemplates={qaTemplates}
+                                units={units}
+                                catalogProducts={allCatalogProducts}
+                                setHasUnsavedChanges={setHasUnsavedChanges}
+                                editedVersionDetails={editedVersionDetails}
+                                setEditedVersionDetails={setEditedVersionDetails}
+                                productBaseUom={selectedProduct?.baseUom}
+                                isVersionLocked={isVersionLocked}
+                            />
+                        </motion.div>
+                    )}
+                </>
             )}
 
             {selectedProduct && (

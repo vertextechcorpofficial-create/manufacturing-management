@@ -469,117 +469,82 @@ export async function syncRoutesAndBOM(
 }
 
 export async function syncVersionOverheadItems(versionId: number, overheadItems: any[]): Promise<boolean> {
-    try {
-        if (!Array.isArray(overheadItems)) return true;
+    if (!Array.isArray(overheadItems)) return true;
 
-        const filter = encodeURIComponent(JSON.stringify({ version_id: { _eq: versionId } }));
-        const existingRes = await fetch(`${DIRECTUS_URL}/items/product_version_overheads?filter=${filter}&limit=-1`, { headers, cache: "no-store" });
-        const existingData = existingRes.ok ? (await existingRes.json()).data || [] : [];
-
-        for (const item of existingData) {
-            await fetch(`${DIRECTUS_URL}/items/product_version_overheads/${item.id}`, { method: "DELETE", headers }).catch(() => { });
-        }
-
-        // Fetch available overhead types to dynamically map overhead_type_id by name if missing
-        const typesRes = await fetch(`${DIRECTUS_URL}/items/overhead_types?limit=-1`, { headers, cache: "no-store" }).catch(() => null);
-        const typesList: any[] = typesRes && typesRes.ok ? (await typesRes.json()).data || [] : [];
-        const typeByName = new Map(typesList.map((t: any) => [String(t.overhead_name || "").toLowerCase().trim(), Number(t.id)]));
-        const validIds = new Set(typesList.map((t: any) => Number(t.id)));
-        const fallbackTypeId = typesList.length > 0 ? Number(typesList[0].id) : null;
-
-        for (const item of overheadItems) {
-            const cost = Number(item.cost_per_unit ?? item.cost ?? item.cost_allocation ?? 0);
-            let typeId = Number(item.overhead_type_id || item.typeId || 0);
-            const remarks = String(item.overhead_name || item.remarks || "").trim();
-
-            // Validate that typeId actually exists in overhead_types
-            if (typeId > 0 && !validIds.has(typeId)) {
-                typeId = 0;
-            }
-
-            // If typeId is missing or invalid, resolve by overhead name
-            if (typeId <= 0 && remarks) {
-                const norm = remarks.toLowerCase().trim();
-                const matched = typeByName.get(norm);
-                if (matched) {
-                    typeId = matched;
-                } else {
-                    // Try partial / fuzzy match
-                    const partialMatch = typesList.find((t: any) => {
-                        const tName = String(t.overhead_name || "").toLowerCase().trim();
-                        return tName.includes(norm) || norm.includes(tName);
-                    });
-                    if (partialMatch) {
-                        typeId = Number(partialMatch.id);
-                    }
-                }
-            }
-
-            // If still not matched and remarks is present, auto-create the overhead type in Directus
-            if (typeId <= 0 && remarks) {
-                try {
-                    const createTypeRes = await fetch(`${DIRECTUS_URL}/items/overhead_types`, {
-                        method: "POST",
-                        headers,
-                        body: JSON.stringify({
-                            overhead_name: remarks,
-                            normalized_name: remarks.toLowerCase().trim(),
-                            is_active: 1
-                        })
-                    });
-                    if (createTypeRes.ok) {
-                        const createdType = (await createTypeRes.json()).data;
-                        if (createdType?.id) {
-                            typeId = Number(createdType.id);
-                            validIds.add(typeId);
-                            typeByName.set(remarks.toLowerCase().trim(), typeId);
-                            typesList.push(createdType);
-                        }
-                    }
-                } catch (createErr) {
-                    console.error("[Manufacturing Directus API] Failed to auto-create overhead type:", createErr);
-                }
-            }
-
-            // Fallback to first available active overhead type if still missing
-            if (typeId <= 0 && fallbackTypeId) {
-                typeId = fallbackTypeId;
-            }
-
-            if (typeId <= 0) {
-                console.error(`[Manufacturing Directus API] Unable to resolve valid overhead_type_id for item "${remarks}"`);
-                continue;
-            }
-
-            const is_active = item.is_active !== undefined ? Boolean(item.is_active) : true;
-
-            const rawBasis = String(item.allocation_basis || "per_unit").toLowerCase().trim();
-            const validBasis = ["per_unit", "per_batch", "per_machine_hour", "percentage_of_labor"].includes(rawBasis)
-                ? rawBasis
-                : (rawBasis.includes("batch") ? "per_batch" : "per_unit");
-
-            const postRes = await fetch(`${DIRECTUS_URL}/items/product_version_overheads`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                    version_id: versionId,
-                    overhead_type_id: typeId,
-                    cost,
-                    allocation_basis: validBasis,
-                    is_active,
-                    remarks: remarks || "Overhead"
-                })
-            });
-
-            if (!postRes.ok) {
-                const errText = await postRes.text().catch(() => "");
-                console.error(`[Manufacturing Directus API] Error inserting overhead item for version ${versionId}:`, errText);
-            }
-        }
-
-        return true;
-    } catch (e) {
-        console.error("[Manufacturing Directus API] Failed syncing version overhead items:", e);
-        return false;
+    const filter = encodeURIComponent(JSON.stringify({ version_id: { _eq: versionId } }));
+    const existingRes = await fetch(`${DIRECTUS_URL}/items/product_version_overheads?filter=${filter}&limit=-1`, { headers, cache: "no-store" });
+    if (!existingRes.ok) {
+        const errTxt = await existingRes.text().catch(() => "");
+        throw new Error(errTxt || `Failed to read existing overhead items for version #${versionId}.`);
     }
+    const existingData = (await existingRes.json()).data || [];
+
+    for (const item of existingData) {
+        const delRes = await fetch(`${DIRECTUS_URL}/items/product_version_overheads/${item.id}`, { method: "DELETE", headers });
+        if (!delRes.ok) {
+            const errTxt = await delRes.text().catch(() => "");
+            throw new Error(errTxt || `Failed to clear existing overhead item #${item.id}.`);
+        }
+    }
+
+    // Fetch available overhead types to dynamically map overhead_type_id by name if missing
+    const typesRes = await fetch(`${DIRECTUS_URL}/items/overhead_types?limit=-1`, { headers, cache: "no-store" });
+    if (!typesRes.ok) {
+        const errTxt = await typesRes.text().catch(() => "");
+        throw new Error(errTxt || "Failed to load overhead types catalog for GL validation.");
+    }
+    const typesList: any[] = (await typesRes.json()).data || [];
+    const typeByName = new Map(typesList.map((t: any) => [String(t.overhead_name || "").toLowerCase().trim(), Number(t.id)]));
+    const validIds = new Set(typesList.map((t: any) => Number(t.id)));
+
+    for (const item of overheadItems) {
+        const cost = Number(item.cost_per_unit ?? item.cost ?? item.cost_allocation ?? 0);
+        let typeId = Number(item.overhead_type_id || item.typeId || 0);
+        const overheadName = String(item.overhead_name || "").trim();
+        const userRemarks = typeof item.remarks === "string" ? item.remarks.trim() : "";
+
+        // Validate that typeId actually exists in overhead_types
+        if (typeId > 0 && !validIds.has(typeId)) {
+            typeId = 0;
+        }
+
+        // If typeId is missing, resolve strictly by exact normalized catalog name
+        if (typeId <= 0 && overheadName) {
+            const matched = typeByName.get(overheadName.toLowerCase());
+            if (matched) {
+                typeId = matched;
+            }
+        }
+
+        if (typeId <= 0) {
+            throw new Error(`Overhead item "${overheadName || "Unknown"}" is not linked to a valid Overhead Type in the catalog.`);
+        }
+
+        const is_active = item.is_active !== undefined ? Boolean(item.is_active) : true;
+
+        const rawBasis = String(item.allocation_basis || "per_unit").toLowerCase().trim();
+        const validBasis = ["per_unit", "per_batch", "per_machine_hour", "percentage_of_labor"].includes(rawBasis)
+            ? rawBasis
+            : (rawBasis.includes("batch") ? "per_batch" : "per_unit");
+
+        const postRes = await fetch(`${DIRECTUS_URL}/items/product_version_overheads`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                version_id: versionId,
+                overhead_type_id: typeId,
+                cost,
+                allocation_basis: validBasis,
+                is_active,
+                remarks: userRemarks || null
+            })
+        });
+
+        if (!postRes.ok) {
+            const errText = await postRes.text().catch(() => "");
+            throw new Error(errText || `Failed inserting overhead item "${overheadName}" for version #${versionId}.`);
+        }
+    }
+
+    return true;
 }

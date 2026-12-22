@@ -168,15 +168,15 @@ export const CostRollupTab: React.FC<CostRollupTabProps> = ({
             <div className="space-y-6 rounded-xl border bg-muted/10 p-5">
                 <div className="flex items-center justify-between">
                     <div>
-                        <h3 className="text-base font-bold text-foreground">Standard Cost & Profitability Rollup</h3>
-                        <p className="text-xs text-muted-foreground">Excel-aligned profit margins and overhead expense breakdown.</p>
+                        <h3 className="text-base font-bold text-foreground">Standard Cost &amp; Profitability Rollup</h3>
+                        <p className="text-xs text-muted-foreground">Standard profit margins and manufacturing overhead expense breakdown.</p>
                     </div>
                     <div className="flex items-center gap-2">
                         <button
                             type="button"
                             onClick={handleExportPDF}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-primary/10 border border-primary/20 text-primary hover:bg-primary/20 transition-all cursor-pointer shadow-2xs"
-                            title="Generate and download jsPDF document"
+                            title="Download cost rollup report as PDF"
                         >
                             <FileText className="h-3.5 w-3.5 text-primary" /> Download PDF
                         </button>

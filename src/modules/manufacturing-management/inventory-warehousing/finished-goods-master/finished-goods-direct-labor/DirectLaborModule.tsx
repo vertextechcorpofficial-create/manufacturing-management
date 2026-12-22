@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
@@ -12,27 +13,31 @@ import {
     AlertCircle,
     RotateCcw,
     Ban,
-    Plus
+    ArrowLeft,
+    ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
-import { Product, ProductVersion, VersionLaborPosition } from "./types";
+import { Product, ProductVersion, VersionLaborPosition, Brand, Category } from "./types";
 import { DirectLaborStandardsTab } from "./components/DirectLaborStandardsTab";
+import { ProductSelectionTable } from "./components/ProductSelectionTable";
 import {
     DraftContextHeader,
     type DraftSummaryInfo,
     type ActiveVersionInfo,
     type VersionSelection
 } from "./components/DraftContextHeader";
-import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { MarkNaModal } from "./components/MarkNaModal";
 import { VersionRecipeSkeleton } from "./components/FinishedGoodsSkeleton";
 import {
     fetchFinishedGoods,
+    fetchBrands,
+    fetchCategories,
+    fetchPrimaryVersionsMap,
     fetchVersions,
     fetchActiveDrafts,
     fetchApprovedVersionDetails,
-    initiateDraft,
-    saveDirectLaborSection
+    saveDirectLaborSection,
+    type PrimaryVersionSummary
 } from "./services/direct-labor-api";
 
 export default function DirectLaborModule() {
@@ -43,6 +48,9 @@ export default function DirectLaborModule() {
     const requestedVersionId = searchParams.get("versionId");
 
     const [products, setProducts] = useState<Product[]>([]);
+    const [brands, setBrands] = useState<Brand[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
+    const [primaryVersionsMap, setPrimaryVersionsMap] = useState<Record<string, PrimaryVersionSummary>>({});
     const [selectedProductId, setSelectedProductId] = useState<string>("");
     const [versions, setVersions] = useState<ActiveVersionInfo[]>([]);
     const [drafts, setDrafts] = useState<DraftSummaryInfo[]>([]);
@@ -52,23 +60,25 @@ export default function DirectLaborModule() {
 
     const [loadingProducts, setLoadingProducts] = useState(true);
     const [loadingSpec, setLoadingSpec] = useState(false);
-    const [creatingVersion, setCreatingVersion] = useState(false);
     const [saving, setSaving] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [isNaModalOpen, setIsNaModalOpen] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
 
-    const [createModalState, setCreateModalState] = useState<{
-        isOpen: boolean;
-        mode: "blank" | "duplicate";
-    }>({ isOpen: false, mode: "blank" });
-
     const loadProducts = useCallback(async () => {
         setLoadingProducts(true);
         setLoadError(null);
         try {
-            const list = await fetchFinishedGoods();
+            const [list, brandList, catList, primaryMap] = await Promise.all([
+                fetchFinishedGoods(),
+                fetchBrands(),
+                fetchCategories(),
+                fetchPrimaryVersionsMap()
+            ]);
             setProducts(list);
+            setBrands(brandList);
+            setCategories(catList);
+            setPrimaryVersionsMap(primaryMap);
         } catch (err) {
             const msg = err instanceof Error ? err.message : "Failed to load finished goods.";
             setLoadError(msg);
@@ -91,7 +101,7 @@ export default function DirectLaborModule() {
                 return;
             }
         }
-        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : products[0].id));
+        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : ""));
     }, [products, requestedProductId]);
 
     const selectedProduct = useMemo(
@@ -211,6 +221,13 @@ export default function DirectLaborModule() {
     useEffect(() => {
         if (selectedProduct) {
             loadSpec(Number(selectedProduct.id));
+        } else {
+            setVersions([]);
+            setDrafts([]);
+            setRawDrafts([]);
+            setSelection(null);
+            setEditedVersionDetails({});
+            setHasUnsavedChanges(false);
         }
     }, [selectedProduct, loadSpec]);
 
@@ -236,6 +253,11 @@ export default function DirectLaborModule() {
         router.replace(`/mm/inventory-warehousing/finished-goods-master/finished-goods-direct-labor?productId=${encodeURIComponent(id)}`);
     };
 
+    const handleBackToProducts = () => {
+        setSelectedProductId("");
+        router.replace("/mm/inventory-warehousing/finished-goods-master/finished-goods-direct-labor");
+    };
+
     const handleSelectVersionOrDraft = async (sel: { kind: "draft" | "version"; id: number }) => {
         if (!selectedProduct) return;
         setLoadingSpec(true);
@@ -247,38 +269,8 @@ export default function DirectLaborModule() {
         }
     };
 
-    const handleCreateVersion = async (payload: CreateVersionPayload) => {
-        if (!selectedProduct) return;
-        setCreatingVersion(true);
-        try {
-            const res = await initiateDraft({
-                productId: Number(selectedProduct.id),
-                mode: payload.mode,
-                versionName: payload.versionName,
-                sourceVersionId: payload.sourceVersionId ?? null,
-                sourceDraftId: payload.sourceDraftId ?? null,
-                baseQuantity: payload.baseQuantity,
-                uomId: selectedProduct.baseUomId ?? undefined,
-                expectedYieldPercentage: payload.expectedYieldPercentage
-            });
-            const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
-            setCreateModalState(prev => ({ ...prev, isOpen: false }));
-            toast.success(
-                payload.mode === "duplicate"
-                    ? `Duplicated into new draft "${payload.versionName}".`
-                    : `Created new blank draft "${payload.versionName}".`
-            );
-            const nextSel: VersionSelection = newDraftId > 0 ? { kind: "draft", id: newDraftId } : null;
-            if (nextSel) updateUrlParams(selectedProduct.id, nextSel);
-            await loadSpec(Number(selectedProduct.id), nextSel);
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to create version.");
-        } finally {
-            setCreatingVersion(false);
-        }
-    };
-
     const isVersionLocked = !activeDraft || activeDraft.status !== "Draft";
+    const hasLaborEntries = ((editedVersionDetails.labor_positions || []) as VersionLaborPosition[]).length > 0;
 
     const handleSaveLabor = async (markReady: boolean) => {
         if (!activeDraft || activeDraft.status !== "Draft") return;
@@ -345,50 +337,63 @@ export default function DirectLaborModule() {
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
-                <div className="space-y-0.5">
+                <div className="min-w-0 grow basis-[22rem] space-y-0.5">
+                    {selectedProduct && (
+                        <button
+                            type="button"
+                            onClick={handleBackToProducts}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition cursor-pointer mb-1"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            Back to Products
+                        </button>
+                    )}
                     <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
                         <Briefcase className="h-5 w-5 text-primary" />
                         Direct Labor Standards
                     </h1>
-                    <p className="text-xs text-muted-foreground">
-                        Define production manpower positions, hours per batch, rates, and statutory mandates. Approved versions are locked—duplicate or create a new version to edit.
+                    <p className="text-xs text-balance text-muted-foreground">
+                        Define production manpower positions, daily wages, overtime, and statutory mandates.
                     </p>
                 </div>
 
-                {!isVersionLocked && (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {hasUnsavedChanges && (
-                            <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
-                        )}
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => setIsNaModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 transition cursor-pointer"
-                        >
-                            <Ban className="h-3.5 w-3.5" />
-                            Mark as N/A
-                        </button>
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleSaveLabor(false)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50 transition cursor-pointer"
-                        >
-                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                            Save Draft
-                        </button>
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleSaveLabor(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
-                        >
-                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                            Mark Direct Labor Ready
-                        </button>
-                    </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                    {!isVersionLocked && (
+                        <>
+                            {hasUnsavedChanges && (
+                                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
+                            )}
+                            <button
+                                type="button"
+                                disabled={saving || hasLaborEntries}
+                                title={hasLaborEntries ? "Remove all labor positions first to mark as N/A" : "Mark Direct Labor as Not Applicable"}
+                                onClick={() => setIsNaModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
+                            >
+                                <Ban className="h-3.5 w-3.5" />
+                                Mark as N/A
+                            </button>
+                            <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleSaveLabor(false)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                Save Draft
+                            </button>
+                            <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleSaveLabor(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                Mark Direct Labor Ready
+                            </button>
+                        </>
+                    )}
+                </div>
             </div>
 
             {loadError && (
@@ -403,107 +408,99 @@ export default function DirectLaborModule() {
                 </div>
             )}
 
-            <DraftContextHeader
-                currentSection="labor"
-                products={products}
-                selectedProduct={selectedProduct}
-                onSelectProduct={handleSelectProduct}
-                versions={versions}
-                drafts={drafts}
-                selection={selection}
-                onSelectVersionOrDraft={handleSelectVersionOrDraft}
-                activeDraft={activeDraft}
-                selectedVersion={selectedVersion}
-                loadingSpec={loadingProducts || loadingSpec}
-                onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate" })}
-            />
-
-            {activeDraft?.labor_status === "Needs Recheck" && (
-                <motion.div
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
-                >
-                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                    <div>
-                        <p className="font-bold">Direct Labor Needs Recheck</p>
-                        <p className="mt-0.5 opacity-90">
-                            BOM batch quantity or expected yield was updated. Please verify manpower hours for{" "}
-                            <strong>{activeDraft.base_quantity ?? "-"} {selectedProduct?.baseUom || ""}</strong> and click{" "}
-                            <strong>Mark Direct Labor Ready</strong>.
-                        </p>
-                    </div>
-                </motion.div>
-            )}
-
-            {activeDraft?.labor_status === "N/A" && (
-                <div className="flex items-start gap-2.5 rounded-xl border bg-muted/60 px-4 py-3 text-xs text-muted-foreground">
-                    <Ban className="h-4 w-4 shrink-0 mt-0.5" />
-                    <div>
-                        <p className="font-bold text-foreground">Marked as Not Applicable (N/A)</p>
-                        <p className="mt-0.5">Reason: {activeDraft.labor_na_reason || "No reason provided."}</p>
-                    </div>
-                </div>
-            )}
-
-            {loadingProducts || loadingSpec ? (
-                <VersionRecipeSkeleton />
-            ) : !activeDraft && !selectedVersion ? (
-                <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-xl border border-dashed bg-card p-10 text-center space-y-3"
-                >
-                    <Briefcase className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
-                    <h2 className="text-sm font-semibold">No Specification Yet</h2>
-                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                        Create an initial version draft (or let Engineering create it in BOM first) before assigning Direct Labor standards.
-                    </p>
-                    <button
-                        type="button"
-                        disabled={!selectedProduct}
-                        onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
-                    >
-                        <Plus className="h-3.5 w-3.5" />
-                        Create First Version
-                    </button>
-                </motion.div>
-            ) : (
-                <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
-                    <DirectLaborStandardsTab
-                        editedVersionDetails={editedVersionDetails}
-                        setEditedVersionDetails={setEditedVersionDetails}
-                        setHasUnsavedChanges={setHasUnsavedChanges}
-                        isVersionLocked={isVersionLocked}
-                    />
-                </motion.div>
-            )}
-
-            <MarkNaModal
-                isOpen={isNaModalOpen}
-                sectionLabel="Direct Labor"
-                initialReason={activeDraft?.labor_na_reason}
-                saving={saving}
-                onClose={() => setIsNaModalOpen(false)}
-                onConfirm={handleConfirmNa}
-            />
-
-            {selectedProduct && (
-                <CreateVersionModal
-                    isOpen={createModalState.isOpen}
-                    initialMode={createModalState.mode}
-                    initialSource={selection}
-                    productSku={selectedProduct.sku}
-                    productName={selectedProduct.title}
-                    baseUom={selectedProduct.baseUom}
-                    versions={versions}
-                    drafts={drafts}
-                    creating={creatingVersion}
-                    onClose={() => setCreateModalState(prev => ({ ...prev, isOpen: false }))}
-                    onSubmit={handleCreateVersion}
+            {!selectedProduct ? (
+                <ProductSelectionTable
+                    products={products}
+                    brands={brands}
+                    categories={categories}
+                    primaryVersionsMap={primaryVersionsMap}
+                    loading={loadingProducts}
+                    actionLabel="Open"
+                    onSelectProduct={handleSelectProduct}
                 />
+            ) : (
+                <>
+                    <DraftContextHeader
+                        currentSection="labor"
+                        selectedProduct={selectedProduct}
+                        versions={versions}
+                        drafts={drafts}
+                        selection={selection}
+                        onSelectVersionOrDraft={handleSelectVersionOrDraft}
+                        activeDraft={activeDraft}
+                        selectedVersion={selectedVersion}
+                        loadingSpec={loadingProducts || loadingSpec}
+                    />
+
+                    {activeDraft?.labor_status === "Needs Recheck" && (
+                        <motion.div
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+                        >
+                            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="font-bold">Direct Labor Needs Recheck</p>
+                                <p className="mt-0.5 opacity-90">
+                                    BOM batch quantity or expected yield was updated. Please verify manpower hours for{" "}
+                                    <strong>{activeDraft.base_quantity ?? "-"} {selectedProduct?.baseUom || ""}</strong> and click{" "}
+                                    <strong>Mark Direct Labor Ready</strong>.
+                                </p>
+                            </div>
+                        </motion.div>
+                    )}
+
+                    {activeDraft?.labor_status === "N/A" && (
+                        <div className="flex items-start gap-2.5 rounded-xl border bg-muted/60 px-4 py-3 text-xs text-muted-foreground">
+                            <Ban className="h-4 w-4 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="font-bold text-foreground">Marked as Not Applicable (N/A)</p>
+                                <p className="mt-0.5">Reason: {activeDraft.labor_na_reason || "No reason provided."}</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {loadingProducts || loadingSpec ? (
+                        <VersionRecipeSkeleton />
+                    ) : !activeDraft && !selectedVersion ? (
+                        <motion.div
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="rounded-xl border border-dashed bg-card p-10 text-center space-y-3"
+                        >
+                            <Briefcase className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
+                            <h2 className="text-sm font-semibold">No Specification Yet</h2>
+                            <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                                Create an initial version draft in BOM &amp; Production Line before assigning Direct Labor standards.
+                            </p>
+                            <Link
+                                href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-bom?productId=${encodeURIComponent(selectedProduct.id)}`}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
+                            >
+                                Go to BOM &amp; Production Line
+                                <ArrowRight className="h-3.5 w-3.5" />
+                            </Link>
+                        </motion.div>
+                    ) : (
+                        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
+                            <DirectLaborStandardsTab
+                                editedVersionDetails={editedVersionDetails}
+                                setEditedVersionDetails={setEditedVersionDetails}
+                                setHasUnsavedChanges={setHasUnsavedChanges}
+                                isVersionLocked={isVersionLocked}
+                            />
+                        </motion.div>
+                    )}
+
+                    <MarkNaModal
+                        isOpen={isNaModalOpen}
+                        sectionLabel="Direct Labor"
+                        initialReason={activeDraft?.labor_na_reason}
+                        saving={saving}
+                        onClose={() => setIsNaModalOpen(false)}
+                        onConfirm={handleConfirmNa}
+                    />
+                </>
             )}
         </div>
     );

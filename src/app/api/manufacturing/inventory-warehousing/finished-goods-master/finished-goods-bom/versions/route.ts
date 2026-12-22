@@ -5,7 +5,12 @@ import { parseUtc } from "@/lib/datetime";
 import { productUpdateAuditFields } from "@/app/api/manufacturing/product-audit";
 import { getUserIdFromToken } from "@/app/api/manufacturing/item-management/auth-helper";
 import { getTodayDateString } from "@/app/api/manufacturing/directus-api";
-import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema } from "./versions-helper";
+import {
+    getBOMDetailsForVersion,
+    ensureIsAutoBaseQtyFieldSchema,
+    ensureOtMultiplierFieldSchema,
+    parseOtMultiplier
+} from "./versions-helper";
 
 interface VersionRecord {
     version_id: number;
@@ -389,6 +394,7 @@ export async function POST(request: Request) {
                     if (!testRes || !testRes.ok) {
                         targetCollection = "manufacturing_version_positions";
                     }
+                    await ensureOtMultiplierFieldSchema();
                     for (const pos of passedLabor) {
                         const newPosPayload = {
                             version_id: createdVersionId,
@@ -400,6 +406,7 @@ export async function POST(request: Request) {
                             hours_required: Number(pos.hours_required) || 0,
                             daily_rate: Number(pos.daily_rate) || 0,
                             ot_hours: Number(pos.ot_hours) || 0,
+                            ot_multiplier: parseOtMultiplier(pos.ot_multiplier),
                             include_mandates: pos.include_mandates !== undefined ? Boolean(pos.include_mandates) : true,
                             sss_amount: Number(pos.sss_amount) || 0,
                             phic_amount: Number(pos.phic_amount) || 0,
@@ -513,6 +520,7 @@ export async function POST(request: Request) {
                     }
                     if (oldPosRes && oldPosRes.ok) {
                         const oldPositions = (await oldPosRes.json()).data || [];
+                        await ensureOtMultiplierFieldSchema();
                         for (const pos of oldPositions) {
                             const newPosPayload = {
                                 version_id: createdVersionId,
@@ -524,6 +532,7 @@ export async function POST(request: Request) {
                                 hours_required: pos.hours_required || 0,
                                 daily_rate: pos.daily_rate || 0,
                                 ot_hours: pos.ot_hours || 0,
+                                ot_multiplier: parseOtMultiplier(pos.ot_multiplier),
                                 include_mandates: pos.include_mandates !== undefined ? Boolean(pos.include_mandates) : true,
                                 sss_amount: pos.sss_amount || 0,
                                 phic_amount: pos.phic_amount || 0,
