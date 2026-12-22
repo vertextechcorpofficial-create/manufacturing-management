@@ -1,347 +1,197 @@
 "use client";
 
 import React from "react";
-import { AnimatePresence } from "framer-motion";
+import { AlertCircle, ArrowLeftRight, RefreshCw } from "lucide-react";
 import {
-    ArrowLeftRight,
-    BarChart3,
-    Calculator,
-    ClipboardCheck,
-    FileSpreadsheet,
-    RefreshCw,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { useRawMaterialsLandedCost } from "./hooks/useRawMaterialsLandedCost";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { FilterToolbar } from "./components/FilterToolbar";
+import { ItemsTable } from "./components/ItemsTable";
+import { ItemWorkspaceModal } from "./components/ItemWorkspaceModal";
 import { KpiCards } from "./components/KpiCards";
-import { RegisterTab } from "./components/RegisterTab";
-import { RegisterDetailModal } from "./components/RegisterDetailModal";
-import { ItemCostsTab } from "./components/ItemCostsTab";
-import { ExcludedLinesDrawer } from "./components/ExcludedLinesDrawer";
-import { CreateEditDraftModal } from "./components/CreateEditDraftModal";
-import { SheetsTab } from "./components/SheetsTab";
-import { SheetDetailModal } from "./components/SheetDetailModal";
-import { ReportsTab } from "./components/ReportsTab";
-import { ReasonModal } from "./components/ReasonModal";
-import { TabPanelMotion } from "./components/MotionPrimitives";
-import { formatRate } from "./utils/format";
-import type { ModuleTabKey } from "./types";
-
-const MODULE_TABS: Array<{
-    key: ModuleTabKey;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-}> = [
-    { key: "items", label: "Item Costs (Median)", icon: Calculator },
-    { key: "register", label: "Landed Cost Register", icon: FileSpreadsheet },
-    { key: "sheets", label: "Reference Cost Sheets", icon: ClipboardCheck },
-    { key: "reports", label: "Reports & Analytics", icon: BarChart3 },
-];
+import { PaginationBar } from "./components/PaginationBar";
+import { useRawMaterialsLandedCost } from "./hooks/useRawMaterialsLandedCost";
+import { formatCompactRate } from "./utils/format";
 
 export default function RawMaterialsLandedCostModule() {
     const state = useRawMaterialsLandedCost();
 
-    const foreignCurrencies = (state.filters?.currencies || []).filter(
+    const foreignCurrencies = (state.filterOptions?.currencies || []).filter(
         (c) => c.currencyCode.toUpperCase() !== "PHP"
     );
-    const pendingSheetCount = state.itemData?.kpis.pendingSheetCount ?? 0;
 
     return (
-        <div className="mx-auto flex w-full max-w-[1520px] flex-col gap-5 pb-8">
-            {/* Hero Banner */}
-            <section className="relative overflow-hidden rounded-2xl border-b-4 border-blue-500 bg-[#142c50] bg-linear-to-r from-[#0f2444] via-[#15315b] to-[#1b3d70] px-6 py-6 text-white shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="max-w-2xl">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-blue-200">
-                            Financials &amp; Costing
-                        </p>
-                        <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
+        <TooltipProvider delayDuration={180}>
+            <div className="mx-auto flex w-full max-w-[1520px] flex-col gap-4 pb-8">
+                {/* Compact workspace header with Forex Manager strip */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                             Raw Materials Landed Cost
                         </h1>
-                        <p className="mt-1.5 text-sm text-blue-100/90">
-                            Median landed costing, finalized purchase-order register, and charge breakdowns for Raw Materials and Packaging Items.
+                        <p className="text-xs text-muted-foreground sm:text-sm">
+                            Maintain supplier quotes per item, track the live Supplier Median, and compare against finalized PO landed cost medians.
                         </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+
+                    {foreignCurrencies.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1.5 text-[11px] shadow-xs">
+                            <ArrowLeftRight className="h-3 w-3 text-muted-foreground" />
+                            <span className="font-medium text-muted-foreground">FX (PHP):</span>
+                            {foreignCurrencies.map((cur) => (
+                                <span
+                                    key={cur.currencyCode}
+                                    className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-foreground"
+                                    title={cur.currencyName}
+                                >
+                                    {cur.currencyCode} {cur.exchangeRate ? `₱${formatCompactRate(cur.exchangeRate)}` : "-"}
+                                </span>
+                            ))}
+                        </div>
+                    ) : null}
+                </div>
+
+                {/* Filter Options Error Banner */}
+                {state.filtersError && !state.isLoadingFilters ? (
+                    <div
+                        role="alert"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-2.5 text-xs text-destructive"
+                    >
+                        <div className="flex min-w-0 items-center gap-2">
+                            <AlertCircle className="h-4 w-4 shrink-0" />
+                            <span className="min-w-0 truncate font-medium">
+                                Unable to load supplier and currency options: {state.filtersError}
+                            </span>
+                        </div>
                         <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={state.refreshCurrent}
-                            className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white"
+                            onClick={() => void state.refreshAll()}
+                            className="h-7 shrink-0 border-destructive/40 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
-                            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                            Refresh
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Exchange Rates Strip (Forex Manager DB rates + optional on-demand live refresh) */}
-                {foreignCurrencies.length > 0 ? (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-blue-200">
-                                <ArrowLeftRight className="h-3.5 w-3.5" />
-                                {state.liveForex ? "Live Exchange Rates (PHP):" : "Forex Manager Rates (PHP):"}
-                            </span>
-                            {foreignCurrencies.map((cur) => {
-                                const code = cur.currencyCode.toUpperCase();
-                                const liveVal = state.liveForex?.ratesToBase?.[code];
-                                const displayRate =
-                                    typeof liveVal === "number" && liveVal > 0
-                                        ? `₱${formatRate(liveVal)}`
-                                        : cur.exchangeRate
-                                          ? `₱${formatRate(cur.exchangeRate)}`
-                                          : "-";
-                                return (
-                                    <span
-                                        key={code}
-                                        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-0.5 font-mono text-[11px] tabular-nums"
-                                        title={cur.currencyName}
-                                    >
-                                        <span className="font-semibold text-white">{code}</span>
-                                        <span className="text-blue-100">{displayRate}</span>
-                                    </span>
-                                );
-                            })}
-                            {state.liveForex?.date ? (
-                                <span className="text-[11px] text-blue-200/80">
-                                    Live as of {state.liveForex.date}
-                                </span>
-                            ) : state.forexError ? (
-                                <span className="text-[11px] text-amber-200" title={state.forexError}>
-                                    Live feed unavailable (-)
-                                </span>
-                            ) : (
-                                <span className="text-[11px] text-blue-200/80">
-                                    Configured in Forex Manager
-                                </span>
-                            )}
-                        </div>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={state.forexLoading}
-                            onClick={state.refreshLiveForex}
-                            className="h-7 px-2.5 text-xs text-blue-100 hover:bg-white/15 hover:text-white"
-                        >
-                            <RefreshCw
-                                className={`mr-1.5 h-3 w-3 ${state.forexLoading ? "animate-spin" : ""}`}
-                            />
-                            Check Live Rates
+                            <RefreshCw className="mr-1 h-3 w-3" />
+                            Retry
                         </Button>
                     </div>
                 ) : null}
-            </section>
 
-            {/* KPI Strip */}
-            <KpiCards
-                kpis={state.itemData?.kpis ?? null}
-                driftThresholdPct={state.driftThresholdPct}
-                loading={state.itemLoading}
-            />
+                {/* KPI Summary Cards */}
+                <KpiCards
+                    kpis={state.kpis}
+                    productTypes={state.filterOptions?.productTypes || []}
+                    isLoading={state.isLoadingList}
+                    underThreeFiltered={state.filters.underThreeSuppliers}
+                    onClearUnderThree={state.clearUnderThreeSuppliers}
+                    onToggleUnderThree={state.toggleUnderThreeSuppliers}
+                />
 
-            {/* Segmented Tab Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border bg-muted/50 p-1">
-                    {MODULE_TABS.map((tab) => {
-                        const Icon = tab.icon;
-                        const isActive = state.activeTab === tab.key;
-                        return (
-                            <Button
-                                key={tab.key}
-                                type="button"
-                                size="sm"
-                                variant={isActive ? "default" : "ghost"}
-                                onClick={() => state.setActiveTab(tab.key)}
-                                className={`h-9 gap-1.5 rounded-lg px-3.5 text-xs font-medium ${
-                                    isActive ? "shadow-xs" : "text-muted-foreground hover:text-foreground"
-                                }`}
+                {/* Search & Filter Toolbar */}
+                <FilterToolbar
+                    searchInput={state.searchInput}
+                    onSearchChange={state.setSearchInput}
+                    filters={state.filters}
+                    productTypes={state.filterOptions?.productTypes || []}
+                    suppliers={state.filterOptions?.suppliers || []}
+                    isLoadingSuppliers={state.isLoadingFilters}
+                    isLoadingList={state.isLoadingList}
+                    isExporting={state.isExporting}
+                    hasActiveFilters={state.hasActiveFilters}
+                    onProductTypeChange={state.setProductTypeFilter}
+                    onSupplierChange={state.setSupplierFilter}
+                    onOnlyWithQuotesChange={state.setOnlyWithQuotes}
+                    onClearUnderThree={state.clearUnderThreeSuppliers}
+                    onResetFilters={state.resetFilters}
+                    onRefresh={() => void state.refreshAll()}
+                    onExportExcel={() => void state.handleExportExcel()}
+                />
+
+                {/* Sortable Items Table */}
+                <ItemsTable
+                    items={state.items}
+                    isLoading={state.isLoadingList}
+                    error={state.listError}
+                    timeZone={state.timeZone}
+                    activeProductId={state.activeItem?.productId ?? null}
+                    sortBy={state.filters.sortBy}
+                    hasActiveFilters={state.hasActiveFilters}
+                    onSortByChange={state.setSortBy}
+                    onOpenQuotes={state.openItemQuotes}
+                    onOpenHistory={state.openItemHistory}
+                    onResetFilters={state.resetFilters}
+                    onRetry={() => void state.refreshAll()}
+                />
+
+                {/* Pagination */}
+                <PaginationBar
+                    page={state.filters.page}
+                    pageSize={state.filters.pageSize}
+                    totalItems={state.totalItems}
+                    itemLabel="items"
+                    onPageChange={state.setPage}
+                    onPageSizeChange={state.setPageSize}
+                    pageSizeChoices={[10, 20, 50]}
+                />
+
+                {/* Unified Wide Centered Workspace Modal (Supplier Quotes + Audit History Tabs) */}
+                <ItemWorkspaceModal
+                    item={state.activeItem}
+                    activeTab={state.workspaceTab}
+                    timeZone={state.timeZone}
+                    suppliers={state.filterOptions?.suppliers || []}
+                    currencies={state.filterOptions?.currencies || []}
+                    actorRoleLabel={state.filterOptions?.actorRoleLabel || "User"}
+                    onRequestClose={state.requestCloseWorkspace}
+                    onRequestTabChange={state.requestWorkspaceTabChange}
+                    onDirtyChange={state.handleItemDirtyChange}
+                    onSaved={state.handleItemSaved}
+                />
+
+                {/* Unsaved Edits Guard Dialog */}
+                <AlertDialog
+                    open={state.pendingDiscardAction !== null}
+                    onOpenChange={(open) => {
+                        if (!open) state.cancelDiscardAndSwitch();
+                    }}
+                >
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>Discard unsaved quote changes?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                                You have unsaved edits for{" "}
+                                {state.activeItem ? (
+                                    <strong className="font-semibold text-foreground">
+                                        {state.activeItem.productName}
+                                    </strong>
+                                ) : (
+                                    "this item"
+                                )}
+                                . Switching tabs or closing now will discard those draft changes.
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel onClick={state.cancelDiscardAndSwitch}>
+                                Keep Editing
+                            </AlertDialogCancel>
+                            <AlertDialogAction
+                                onClick={state.confirmDiscardAndSwitch}
+                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                             >
-                                <Icon className="h-4 w-4" />
-                                {tab.label}
-                                {tab.key === "sheets" && pendingSheetCount > 0 ? (
-                                    <Badge
-                                        variant="secondary"
-                                        className="ml-1 h-5 rounded-full px-1.5 font-mono text-[10px] tabular-nums"
-                                    >
-                                        {pendingSheetCount}
-                                    </Badge>
-                                ) : null}
-                            </Button>
-                        );
-                    })}
-                </div>
+                                Discard Changes
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </div>
-
-            {/* Active Tab Content */}
-            <AnimatePresence mode="wait">
-                {state.activeTab === "items" ? (
-                    <TabPanelMotion tabKey="tab-items">
-                        <ItemCostsTab
-                            items={state.itemData?.items ?? []}
-                            totalItems={state.itemData?.totalItems ?? 0}
-                            page={state.itemPage}
-                            pageSize={state.itemPageSize}
-                            loading={state.itemLoading}
-                            filters={state.filters}
-                            excluded={state.itemData?.excluded ?? null}
-                            windowValue={state.itemWindow}
-                            dateFrom={state.itemDateFrom}
-                            dateTo={state.itemDateTo}
-                            productTypeId={state.itemProductType}
-                            query={state.itemQuery}
-                            driftThresholdPct={state.driftThresholdPct}
-                            onlyWithPrices={state.onlyWithPrices}
-                            selectedProductIds={state.selectedProductIds}
-                            timeZone={state.timeZone}
-                            trendByProduct={state.trendByProduct}
-                            onWindowChange={state.setItemWindow}
-                            onDateFromChange={state.setItemDateFrom}
-                            onDateToChange={state.setItemDateTo}
-                            onProductTypeChange={state.setItemProductType}
-                            onQueryChange={state.setItemQuery}
-                            onDriftThresholdChange={state.setDriftThresholdPct}
-                            onOnlyWithPricesChange={state.setOnlyWithPrices}
-                            onToggleSelect={state.toggleSelectProduct}
-                            onToggleSelectAllOnPage={state.toggleSelectAllOnPage}
-                            onPageChange={state.setItemPage}
-                            onPageSizeChange={state.setItemPageSize}
-                            onLoadTrend={state.loadTrendForProduct}
-                            onOpenExcluded={() => state.setExcludedOpen(true)}
-                            onRequestExclude={state.requestExcludeLine}
-                            onOpenCreateDraft={state.openCreateDraftFromSelection}
-                            onExportExcel={() => void state.exportItemsExcel()}
-                        />
-                    </TabPanelMotion>
-                ) : null}
-
-                {state.activeTab === "register" ? (
-                    <TabPanelMotion tabKey="tab-register">
-                        <RegisterTab
-                            rows={state.regRows}
-                            total={state.regTotal}
-                            page={state.regPage}
-                            pageSize={state.regPageSize}
-                            loading={state.regLoading}
-                            filters={state.filters}
-                            liveForex={state.liveForex}
-                            query={state.regQuery}
-                            supplierId={state.regSupplierId}
-                            branchId={state.regBranchId}
-                            poCurrencyCode={state.regCurrency}
-                            dateFrom={state.regDateFrom}
-                            dateTo={state.regDateTo}
-                            timeZone={state.timeZone}
-                            onQueryChange={state.setRegQuery}
-                            onSupplierChange={state.setRegSupplierId}
-                            onBranchChange={state.setRegBranchId}
-                            onCurrencyChange={state.setRegCurrency}
-                            onDateFromChange={state.setRegDateFrom}
-                            onDateToChange={state.setRegDateTo}
-                            onResetFilters={state.resetRegisterFilters}
-                            onPageChange={state.setRegPage}
-                            onPageSizeChange={state.setRegPageSize}
-                            onOpenDetail={(id) => void state.openRegisterDetail(id)}
-                            onExportExcel={() => void state.exportRegisterExcel()}
-                        />
-                    </TabPanelMotion>
-                ) : null}
-
-                {state.activeTab === "sheets" ? (
-                    <TabPanelMotion tabKey="tab-sheets">
-                        <SheetsTab
-                            rows={state.sheetRows}
-                            total={state.sheetTotal}
-                            page={state.sheetPage}
-                            pageSize={state.sheetPageSize}
-                            loading={state.sheetLoading}
-                            statusFilter={state.sheetStatusFilter}
-                            query={state.sheetQuery}
-                            timeZone={state.timeZone}
-                            onStatusChange={state.setSheetStatusFilter}
-                            onQueryChange={state.setSheetQuery}
-                            onPageChange={state.setSheetPage}
-                            onPageSizeChange={state.setSheetPageSize}
-                            onOpenDetail={(id) => void state.openSheetDetail(id)}
-                            onExportExcel={() => void state.exportSheetsExcel()}
-                        />
-                    </TabPanelMotion>
-                ) : null}
-
-                {state.activeTab === "reports" ? (
-                    <TabPanelMotion tabKey="tab-reports">
-                        <ReportsTab
-                            data={state.reportData}
-                            loading={state.reportLoading}
-                            filters={state.filters}
-                            liveForex={state.liveForex}
-                            windowValue={state.reportWindow}
-                            dateFrom={state.reportDateFrom}
-                            dateTo={state.reportDateTo}
-                            supplierId={state.reportSupplierId}
-                            branchId={state.reportBranchId}
-                            poCurrencyCode={state.reportCurrency}
-                            onWindowChange={state.setReportWindow}
-                            onDateFromChange={state.setReportDateFrom}
-                            onDateToChange={state.setReportDateTo}
-                            onSupplierChange={state.setReportSupplierId}
-                            onBranchChange={state.setReportBranchId}
-                            onCurrencyChange={state.setReportCurrency}
-                            onExportComponentsExcel={() => void state.exportComponentsExcel()}
-                        />
-                    </TabPanelMotion>
-                ) : null}
-            </AnimatePresence>
-
-            {/* Modals */}
-            <RegisterDetailModal
-                detail={state.regDetail}
-                open={state.regDetailOpen}
-                timeZone={state.timeZone}
-                configuredCurrencies={state.filters?.currencies || []}
-                liveForex={state.liveForex}
-                onClose={() => state.setRegDetailOpen(false)}
-                onRequestExclude={state.requestExcludeLine}
-                onRequestRestore={state.requestRestoreLine}
-            />
-
-            <ExcludedLinesDrawer
-                open={state.excludedOpen}
-                excluded={state.itemData?.excluded ?? null}
-                timeZone={state.timeZone}
-                onClose={() => state.setExcludedOpen(false)}
-                onRequestRestore={state.requestRestoreLine}
-            />
-
-            <CreateEditDraftModal
-                mode={state.draftModalMode}
-                timeZone={state.timeZone}
-                onClose={() => state.setDraftModalMode(null)}
-                onSaved={(detail) => void state.handleDraftSaved(detail)}
-            />
-
-            <SheetDetailModal
-                detail={state.sheetDetail}
-                open={state.sheetDetailOpen}
-                timeZone={state.timeZone}
-                actionBusy={state.actionSubmitting}
-                onClose={() => state.setSheetDetailOpen(false)}
-                onReloadDetail={state.reloadSheetDetail}
-                onEditDraft={state.openEditDraft}
-                onRequestTransition={state.requestSheetTransition}
-                onReviseRejected={state.openReviseRejected}
-                onExportExcel={(detail) => void state.exportSheetDetailExcel(detail)}
-            />
-
-            <ReasonModal
-                open={state.reasonConfig !== null}
-                config={state.reasonConfig}
-                submitting={state.actionSubmitting}
-                onClose={state.closeReasonModal}
-                onConfirm={state.confirmPendingAction}
-            />
-        </div>
+        </TooltipProvider>
     );
 }

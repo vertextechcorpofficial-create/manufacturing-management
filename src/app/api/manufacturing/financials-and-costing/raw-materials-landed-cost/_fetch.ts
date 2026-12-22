@@ -118,60 +118,6 @@ export async function directusRequest<T>(
     };
 }
 
-export async function directusUploadFile(file: File): Promise<{ id: string }> {
-    const { baseUrl, token } = getDirectusConfig();
-    const formData = new FormData();
-    formData.set("file", file, file.name);
-    formData.set("title", file.name);
-
-    let response: Response;
-    try {
-        response = await fetch(`${baseUrl}/files`, {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${token}`,
-            },
-            body: formData,
-            cache: "no-store",
-            signal: AbortSignal.timeout(30000),
-        });
-    } catch {
-        throw new RawMaterialsLandedCostError(
-            503,
-            "FILE_UPLOAD_UNREACHABLE",
-            "Unable to reach file storage service."
-        );
-    }
-
-    const rawText = await response.text();
-    let payload: unknown = null;
-    try {
-        payload = rawText ? JSON.parse(rawText) : null;
-    } catch {
-        payload = { error: rawText };
-    }
-
-    if (!response.ok) {
-        const { message } = extractDirectusError(payload);
-        throw new RawMaterialsLandedCostError(
-            response.status >= 500 ? 503 : response.status === 413 ? 413 : 400,
-            "FILE_UPLOAD_FAILED",
-            message
-        );
-    }
-
-    const data = ((payload as Record<string, unknown>)?.data ?? payload) as { id?: unknown };
-    const id = typeof data?.id === "string" ? data.id.trim() : "";
-    if (!id) {
-        throw new RawMaterialsLandedCostError(
-            503,
-            "FILE_UPLOAD_NO_ID",
-            "File upload did not return a file identifier."
-        );
-    }
-    return { id };
-}
-
 /**
  * Exhaustive, truncation-proof paginated fetch from Directus.
  * - Uses deterministic `sortField` + offset paging (`pageSize` default 500).
@@ -271,45 +217,4 @@ export function chunkArray<T>(items: readonly T[], chunkSize = 200): T[][] {
         chunks.push(items.slice(i, i + chunkSize));
     }
     return chunks;
-}
-
-/**
- * Directus PATCH-by-query so every status transition or optimistic revision flip
- * asserts exact pre-state (`filter`) without relying solely on optional DB triggers.
- */
-export async function patchByQuery<T extends DirectusRow>(
-    collection: string,
-    filter: Record<string, unknown>,
-    data: Record<string, unknown>
-): Promise<T[]> {
-    const res = await directusRequest<T[] | T>(`/items/${collection}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-            query: { filter },
-            data,
-        }),
-    });
-    if (Array.isArray(res.data)) return res.data;
-    return res.data ? [res.data] : [];
-}
-
-export async function countRows(
-    collection: string,
-    filter: Record<string, unknown>
-): Promise<number> {
-    const params = new URLSearchParams({
-        limit: "0",
-        meta: "filter_count",
-        filter: JSON.stringify(filter),
-    });
-    const res = await directusRequest<DirectusRow[]>(`/items/${collection}?${params.toString()}`);
-    const count = Number(res.meta?.filter_count);
-    if (!Number.isFinite(count) || count < 0) {
-        throw new RawMaterialsLandedCostError(
-            503,
-            "COUNT_VERIFICATION_FAILED",
-            `Unable to verify persisted row count in ${collection}.`
-        );
-    }
-    return count;
 }
