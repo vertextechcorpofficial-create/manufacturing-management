@@ -18,11 +18,11 @@ import {
     Undo2,
     ArrowUpRight,
     Star,
-    Copy,
-    Plus,
     Layers,
     Eye,
-    Archive
+    Archive,
+    ArrowLeft,
+    ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTimeZone } from "@/providers/TimeZoneProvider";
@@ -34,7 +34,9 @@ import {
     RouteStep,
     BOMItem,
     VersionLaborPosition,
-    VersionOverheadItem
+    VersionOverheadItem,
+    Brand,
+    Category
 } from "./types";
 import {
     calculateCostBreakdown,
@@ -43,6 +45,7 @@ import {
     calculateRoutesRollup
 } from "./costing";
 import { CostRollupTab } from "./components/CostRollupTab";
+import { ProductSelectionTable } from "./components/ProductSelectionTable";
 import {
     DraftContextHeader,
     type DraftSummaryInfo,
@@ -50,22 +53,24 @@ import {
     type DraftSectionStatus,
     type VersionSelection
 } from "./components/DraftContextHeader";
-import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { CancelRevisionModal } from "./components/CancelRevisionModal";
 import { ConfirmActionModal, type ConfirmActionModalProps } from "./components/ConfirmActionModal";
 import { CostingTabSkeleton } from "./components/FinishedGoodsSkeleton";
 import {
     fetchCatalogAndFinishedGoods,
+    fetchBrands,
+    fetchCategories,
+    fetchPrimaryVersionsMap,
     fetchWorkCenters,
     fetchVersions,
     fetchActiveDrafts,
     fetchApprovedVersionDetails,
-    initiateDraft,
     setPrimaryVersion,
     archiveVersion,
     submitDraftForApproval,
     reopenDraft,
-    cancelDraft
+    cancelDraft,
+    type PrimaryVersionSummary
 } from "./services/summary-api";
 
 function getChecklistBadge(status: DraftSectionStatus) {
@@ -93,6 +98,9 @@ export default function FinishedGoodsSummaryModule() {
 
     const [products, setProducts] = useState<Product[]>([]);
     const [allCatalogProducts, setAllCatalogProducts] = useState<BFFCatalogProduct[]>([]);
+    const [brands, setBrands] = useState<Brand[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
+    const [primaryVersionsMap, setPrimaryVersionsMap] = useState<Record<string, PrimaryVersionSummary>>({});
     const [workCenters, setWorkCenters] = useState<WorkCenter[]>([]);
 
     const [selectedProductId, setSelectedProductId] = useState<string>("");
@@ -106,7 +114,6 @@ export default function FinishedGoodsSummaryModule() {
 
     const [loadingMeta, setLoadingMeta] = useState(true);
     const [loadingSpec, setLoadingSpec] = useState(false);
-    const [creatingVersion, setCreatingVersion] = useState(false);
     const [settingPrimary, setSettingPrimary] = useState(false);
     const [archiving, setArchiving] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -114,12 +121,6 @@ export default function FinishedGoodsSummaryModule() {
     const [cancelling, setCancelling] = useState(false);
     const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
-
-    const [createModalState, setCreateModalState] = useState<{
-        isOpen: boolean;
-        mode: "blank" | "duplicate";
-        sourceOverride?: VersionSelection;
-    }>({ isOpen: false, mode: "blank" });
 
     const [confirmModal, setConfirmModal] = useState<ConfirmActionModalProps>({
         isOpen: false,
@@ -139,12 +140,18 @@ export default function FinishedGoodsSummaryModule() {
         setLoadingMeta(true);
         setLoadError(null);
         try {
-            const [{ products: fgList, allCatalogProducts: catalog }, wcs] = await Promise.all([
+            const [{ products: fgList, allCatalogProducts: catalog }, brandList, catList, primaryMap, wcs] = await Promise.all([
                 fetchCatalogAndFinishedGoods(),
+                fetchBrands(),
+                fetchCategories(),
+                fetchPrimaryVersionsMap(),
                 fetchWorkCenters()
             ]);
             setProducts(fgList);
             setAllCatalogProducts(catalog);
+            setBrands(brandList);
+            setCategories(catList);
+            setPrimaryVersionsMap(primaryMap);
             setWorkCenters(wcs);
         } catch (err) {
             const msg = err instanceof Error ? err.message : "Failed to load summary metadata.";
@@ -168,7 +175,7 @@ export default function FinishedGoodsSummaryModule() {
                 return;
             }
         }
-        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : products[0].id));
+        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : ""));
     }, [products, requestedProductId]);
 
     const selectedProduct = useMemo(
@@ -318,6 +325,16 @@ export default function FinishedGoodsSummaryModule() {
         if (selectedProduct) {
             setSimulationTargetPrice(selectedProduct.targetSellingPrice || 0);
             loadSpec(Number(selectedProduct.id));
+        } else {
+            setVersions([]);
+            setDrafts([]);
+            setRawDrafts([]);
+            setSelection(null);
+            setWorkingDetails({});
+            setWorkingRoutes([]);
+            setSimulationYield(100);
+            setSimulationTargetPrice(0);
+            setSimulationPriceOverrides({});
         }
     }, [selectedProduct, loadSpec]);
 
@@ -437,6 +454,11 @@ export default function FinishedGoodsSummaryModule() {
         router.replace(`/mm/inventory-warehousing/finished-goods-master/finished-goods-summary?productId=${encodeURIComponent(id)}`);
     };
 
+    const handleBackToProducts = () => {
+        setSelectedProductId("");
+        router.replace("/mm/inventory-warehousing/finished-goods-master/finished-goods-summary");
+    };
+
     const handleSelectVersionOrDraft = async (sel: { kind: "draft" | "version"; id: number }) => {
         if (!selectedProduct) return;
         setLoadingSpec(true);
@@ -445,37 +467,6 @@ export default function FinishedGoodsSummaryModule() {
             updateUrlParams(selectedProduct.id, sel);
         } finally {
             setLoadingSpec(false);
-        }
-    };
-
-    const handleCreateVersion = async (payload: CreateVersionPayload) => {
-        if (!selectedProduct) return;
-        setCreatingVersion(true);
-        try {
-            const res = await initiateDraft({
-                productId: Number(selectedProduct.id),
-                mode: payload.mode,
-                versionName: payload.versionName,
-                sourceVersionId: payload.sourceVersionId ?? null,
-                sourceDraftId: payload.sourceDraftId ?? null,
-                baseQuantity: payload.baseQuantity,
-                uomId: selectedProduct.baseUomId ?? undefined,
-                expectedYieldPercentage: payload.expectedYieldPercentage
-            });
-            const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
-            setCreateModalState({ isOpen: false, mode: "blank" });
-            toast.success(
-                payload.mode === "duplicate"
-                    ? `Duplicated into new draft "${payload.versionName}".`
-                    : `Created new blank draft "${payload.versionName}".`
-            );
-            const nextSel: VersionSelection = newDraftId > 0 ? { kind: "draft", id: newDraftId } : null;
-            if (nextSel) updateUrlParams(selectedProduct.id, nextSel);
-            await loadSpec(Number(selectedProduct.id), nextSel);
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to create version.");
-        } finally {
-            setCreatingVersion(false);
         }
     };
 
@@ -724,12 +715,22 @@ export default function FinishedGoodsSummaryModule() {
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                 <div className="space-y-0.5">
+                    {selectedProduct && (
+                        <button
+                            type="button"
+                            onClick={handleBackToProducts}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition cursor-pointer mb-1"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            Back to Products
+                        </button>
+                    )}
                     <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
                         <ClipboardCheck className="h-5 w-5 text-primary" />
                         Specification Summary &amp; Approval Submission
                     </h1>
                     <p className="text-xs text-muted-foreground">
-                        Review BOM, Direct Labor, and Manufacturing Overhead cost rollups, manage all versions, set the Primary default, and submit drafts for QA approval.
+                        Review BOM, Direct Labor, and Manufacturing Overhead cost rollups, manage versions, and submit drafts for approval.
                     </p>
                 </div>
             </div>
@@ -746,22 +747,30 @@ export default function FinishedGoodsSummaryModule() {
                 </div>
             )}
 
-            <DraftContextHeader
-                currentSection="summary"
-                products={products}
-                selectedProduct={selectedProduct}
-                onSelectProduct={handleSelectProduct}
-                versions={versions}
-                drafts={drafts}
-                selection={selection}
-                onSelectVersionOrDraft={handleSelectVersionOrDraft}
-                activeDraft={activeDraft}
-                selectedVersion={selectedVersion}
-                loadingSpec={loadingMeta || loadingSpec}
-                onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate", sourceOverride: selection })}
-                rightExtraActions={headerActions}
-            />
+            {!selectedProduct ? (
+                <ProductSelectionTable
+                    products={products}
+                    brands={brands}
+                    categories={categories}
+                    primaryVersionsMap={primaryVersionsMap}
+                    loading={loadingMeta}
+                    actionLabel="Open"
+                    onSelectProduct={handleSelectProduct}
+                />
+            ) : (
+                <>
+                    <DraftContextHeader
+                        currentSection="summary"
+                        selectedProduct={selectedProduct}
+                        versions={versions}
+                        drafts={drafts}
+                        selection={selection}
+                        onSelectVersionOrDraft={handleSelectVersionOrDraft}
+                        activeDraft={activeDraft}
+                        selectedVersion={selectedVersion}
+                        loadingSpec={loadingMeta || loadingSpec}
+                        rightExtraActions={headerActions}
+                    />
 
             {/* Department Readiness Checklist (Shown when a Draft is open) */}
             {activeDraft && (activeDraft.status === "Draft" || activeDraft.status === "Pending Approval") && (
@@ -856,7 +865,7 @@ export default function FinishedGoodsSummaryModule() {
                             </h2>
                         </div>
                         <span className="text-[11px] text-muted-foreground">
-                            Approved versions are immutable. Click Duplicate to branch a new minor version (v1.1, v1.2...).
+                            Approved versions are immutable. Create or duplicate versions in BOM &amp; Production Line.
                         </span>
                     </div>
                     <div className="overflow-x-auto">
@@ -923,17 +932,6 @@ export default function FinishedGoodsSummaryModule() {
                                                         >
                                                             <Eye className="h-3 w-3" /> Open
                                                         </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setCreateModalState({
-                                                                isOpen: true,
-                                                                mode: "duplicate",
-                                                                sourceOverride: { kind: row.kind, id: row.id }
-                                                            })}
-                                                            className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-[11px] font-semibold hover:bg-muted transition cursor-pointer"
-                                                        >
-                                                            <Copy className="h-3 w-3" /> Duplicate
-                                                        </button>
                                                         {row.kind === "version" && row.status === "Active" && !row.isPrimary && row.rawVersion && (
                                                             <>
                                                                 <button
@@ -969,7 +967,7 @@ export default function FinishedGoodsSummaryModule() {
 
             {loadingMeta || loadingSpec ? (
                 <CostingTabSkeleton />
-            ) : !selectedProduct || (!activeDraft && !selectedVersion) ? (
+            ) : !activeDraft && !selectedVersion ? (
                 <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -978,17 +976,15 @@ export default function FinishedGoodsSummaryModule() {
                     <ClipboardCheck className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
                     <h2 className="text-sm font-semibold">No Specification to Summarize Yet</h2>
                     <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                        Create the first version to define BOM, Direct Labor, and Manufacturing Overhead before reviewing cost rollups and submitting for approval.
+                        Create the first version in BOM &amp; Production Line before reviewing cost rollups and submitting for approval.
                     </p>
-                    <button
-                        type="button"
-                        disabled={!selectedProduct}
-                        onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
+                    <Link
+                        href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-bom?productId=${encodeURIComponent(selectedProduct.id)}`}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
                     >
-                        <Plus className="h-3.5 w-3.5" />
-                        Create First Version
-                    </button>
+                        Go to BOM &amp; Production Line
+                        <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
                 </motion.div>
             ) : (
                 <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
@@ -1034,21 +1030,7 @@ export default function FinishedGoodsSummaryModule() {
             />
 
             <ConfirmActionModal {...confirmModal} />
-
-            {selectedProduct && (
-                <CreateVersionModal
-                    isOpen={createModalState.isOpen}
-                    initialMode={createModalState.mode}
-                    initialSource={createModalState.sourceOverride ?? selection}
-                    productSku={selectedProduct.sku}
-                    productName={selectedProduct.title}
-                    baseUom={selectedProduct.baseUom}
-                    versions={versions}
-                    drafts={drafts}
-                    creating={creatingVersion}
-                    onClose={() => setCreateModalState({ isOpen: false, mode: "blank" })}
-                    onSubmit={handleCreateVersion}
-                />
+                </>
             )}
         </div>
     );

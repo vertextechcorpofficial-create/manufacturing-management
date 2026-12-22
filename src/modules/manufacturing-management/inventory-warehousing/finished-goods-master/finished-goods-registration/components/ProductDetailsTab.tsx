@@ -41,6 +41,8 @@ interface ProductDetailsTabProps {
     handleCreateSection: (name: string) => Promise<number | undefined>;
     products: Product[];
     derivedCostPerUnit?: number;
+    readOnly?: boolean;
+    onSelectProduct?: (product: Product) => void;
 }
 
 export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
@@ -60,7 +62,9 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
     handleCreateSegment,
     handleCreateSection,
     products,
-    derivedCostPerUnit
+    derivedCostPerUnit,
+    readOnly = false,
+    onSelectProduct
 }) => {
     const [uploadingImage, setUploadingImage] = React.useState(false);
     const [imagePreview, setImagePreview] = React.useState<string | null>(null);
@@ -279,11 +283,12 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                 <input
                                     type="text"
                                     required
+                                    disabled={readOnly}
                                     value={editedDetails.title || ""}
                                     onChange={e => handleDetailChange("title", e.target.value)}
                                     aria-invalid={!!fieldError("title")}
                                     aria-describedby={fieldError("title") ? "edit-title-error" : undefined}
-                                    className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("title") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                    className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("title") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                 />
                                 {fieldError("title") && <p id="edit-title-error" className="text-[10px] text-red-600" role="alert">{fieldError("title")}</p>}
                             </div>
@@ -294,11 +299,12 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <input 
                                         type="text" 
                                         required
+                                        disabled={readOnly}
                                         value={editedDetails.sku || ""} 
                                         onChange={e => handleDetailChange("sku", e.target.value)}
                                         aria-invalid={!!fieldError("sku")}
                                         aria-describedby={fieldError("sku") ? "edit-sku-error" : undefined}
-                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("sku") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("sku") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                     />
                                     {fieldError("sku") && (
                                         <p id="edit-sku-error" className="text-[10px] text-red-600" role="alert">
@@ -310,9 +316,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Barcode / EAN</label>
                                     <input 
                                         type="text" 
+                                        disabled={readOnly}
                                         value={editedDetails.barcode || ""} 
                                         onChange={e => handleDetailChange("barcode", e.target.value)}
-                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all"
+                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default"
                                     />
                                 </div>
                             </div>
@@ -322,6 +329,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Brand <span className="text-red-500">*</span></label>
                                     <CreatableSelect
                                         options={brandOptions}
+                                        disabled={readOnly}
                                         value={(() => {
                                             const b = extractId(editedDetails.product_brand) ?? extractId(selectedProduct.product_brand);
                                             return b ? String(b) : "";
@@ -342,6 +350,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Category <span className="text-red-500">*</span></label>
                                     <CreatableSelect
                                         options={categoryOptions}
+                                        disabled={readOnly}
                                         value={(() => {
                                             const c = extractId(editedDetails.product_category) ?? extractId(selectedProduct.product_category);
                                             return c ? String(c) : "";
@@ -382,6 +391,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                 ) : (
                                     <CreatableSelect
                                         options={parentOptions}
+                                        disabled={readOnly}
                                         value={editedDetails.parent_id ? String(editedDetails.parent_id) : ""}
                                         onValueChange={(val) => handleDetailChange("parent_id", val ? Number(val) : null)}
                                         placeholder="Select parent product (Optional)..."
@@ -399,6 +409,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Segment</label>
                                     <CreatableSelect
                                         options={segmentOptions}
+                                        disabled={readOnly}
                                         value={editedDetails.product_segment ? String(editedDetails.product_segment) : ""}
                                         onValueChange={(val) => handleDetailChange("product_segment", val ? Number(val) : undefined)}
                                         placeholder="Segment..."
@@ -412,6 +423,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Class</label>
                                     <CreatableSelect
                                         options={classOptions}
+                                        disabled={readOnly}
                                         value={editedDetails.product_class ? String(editedDetails.product_class) : ""}
                                         onValueChange={(val) => handleDetailChange("product_class", val ? Number(val) : undefined)}
                                         placeholder="Class..."
@@ -425,6 +437,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Section</label>
                                     <CreatableSelect
                                         options={sectionOptions}
+                                        disabled={readOnly}
                                         value={editedDetails.product_section ? String(editedDetails.product_section) : ""}
                                         onValueChange={(val) => handleDetailChange("product_section", val ? Number(val) : undefined)}
                                         placeholder="Section..."
@@ -452,6 +465,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Base UOM <span className="text-red-500">*</span></label>
                                     <CreatableSelect
                                         options={filteredUomOptions}
+                                        disabled={readOnly}
                                         value={editedDetails.baseUom || ""}
                                         onValueChange={(val) => handleDetailChange("baseUom", val)}
                                         placeholder="Select UOM..."
@@ -467,6 +481,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <input 
                                         type="number" 
                                         required
+                                        disabled={readOnly}
                                         value={editedDetails.unit_of_measurement_count || ""} 
                                         onChange={e => {
                                             const valStr = e.target.value;
@@ -476,7 +491,6 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                             if (valNum !== undefined && editedDetails.parent_id) {
                                                 const parent = products.find(p => String(p.id) === String(editedDetails.parent_id));
                                                 if (parent) {
-                                                    handleDetailChange("targetSellingPrice", (parent.targetSellingPrice || 0) * valNum);
                                                     if (parent.cost_per_unit) {
                                                         handleDetailChange("cost_per_unit", parent.cost_per_unit * valNum);
                                                     }
@@ -485,7 +499,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                         }}
                                         aria-invalid={!!fieldError("unitOfMeasurementCount")}
                                         aria-describedby={fieldError("unitOfMeasurementCount") ? "edit-uom-count-error" : undefined}
-                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("unitOfMeasurementCount") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("unitOfMeasurementCount") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                     />
                                     {fieldError("unitOfMeasurementCount") && <p id="edit-uom-count-error" className="text-[10px] text-red-600" role="alert">{fieldError("unitOfMeasurementCount")}</p>}
                                 </div>
@@ -497,11 +511,12 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <input 
                                         type="number" 
                                         step="0.001"
+                                        disabled={readOnly}
                                         value={editedDetails.densityFactor !== undefined ? editedDetails.densityFactor : ""}
                                         onChange={e => handleDetailChange("densityFactor", e.target.value === "" ? undefined : Number(e.target.value))}
                                         aria-invalid={!!fieldError("densityFactor")}
                                         aria-describedby={fieldError("densityFactor") ? "edit-density-error" : undefined}
-                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("densityFactor") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("densityFactor") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                     />
                                     {fieldError("densityFactor") && <p id="edit-density-error" className="text-[10px] text-red-600" role="alert">{fieldError("densityFactor")}</p>}
                                 </div>
@@ -515,8 +530,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                         step="0.01"
                                         min="0"
                                         required
+                                        disabled={readOnly}
                                         value={editedDetails.maintaining_quantity !== undefined && editedDetails.maintaining_quantity !== null ? editedDetails.maintaining_quantity : ""}
                                         onFocus={(e) => {
+                                            if (readOnly) return;
                                             if (e.target.value === "0") {
                                                 handleDetailChange("maintaining_quantity", "");
                                             } else {
@@ -524,6 +541,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                             }
                                         }}
                                         onClick={(e) => {
+                                            if (readOnly) return;
                                             if ((e.target as HTMLInputElement).value === "0") {
                                                 handleDetailChange("maintaining_quantity", "");
                                             } else {
@@ -532,13 +550,14 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                         }}
                                         onChange={e => handleDetailChange("maintaining_quantity", e.target.value === "" ? "" : Number(e.target.value))}
                                         onBlur={(e) => {
+                                            if (readOnly) return;
                                             if (e.target.value.trim() === "" || isNaN(Number(e.target.value)) || Number(e.target.value) < 0) {
                                                 handleDetailChange("maintaining_quantity", 0);
                                             }
                                         }}
                                         aria-invalid={!!fieldError("maintainingQuantity")}
                                         aria-describedby={fieldError("maintainingQuantity") ? "edit-maintaining-error" : undefined}
-                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("maintainingQuantity") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("maintainingQuantity") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                     />
                                     {fieldError("maintainingQuantity") && <p id="edit-maintaining-error" className="text-[10px] text-red-600" role="alert">{fieldError("maintainingQuantity")}</p>}
                                 </div>
@@ -554,11 +573,12 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                                 type="number" 
                                                 step="0.1"
                                                 required
+                                                disabled={readOnly}
                                                 value={editedDetails.expectedYieldPercent ?? ""}
                                                 onChange={e => handleDetailChange("expectedYieldPercent", e.target.value === "" ? undefined : Number(e.target.value))}
                                                 aria-invalid={!!fieldError("expected_yield_percentage")}
                                                 aria-describedby={fieldError("expected_yield_percentage") ? "edit-yield-error" : undefined}
-                                                className={`w-full rounded-lg border bg-background pl-9 pr-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("expected_yield_percentage") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                                className={`w-full rounded-lg border bg-background pl-9 pr-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("expected_yield_percentage") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                             />
                                             {fieldError("expected_yield_percentage") && <p id="edit-yield-error" className="text-[10px] text-red-600" role="alert">{fieldError("expected_yield_percentage")}</p>}
                                         </div>
@@ -572,11 +592,12 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <input 
                                         type="number" 
                                         required
+                                        disabled={readOnly}
                                         value={editedDetails.product_shelf_life || ""} 
                                         onChange={e => handleDetailChange("product_shelf_life", e.target.value ? Number(e.target.value) : undefined)}
                                         aria-invalid={!!fieldError("productShelfLife")}
                                         aria-describedby={fieldError("productShelfLife") ? "edit-shelf-life-error" : undefined}
-                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all ${fieldError("productShelfLife") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
+                                        className={`w-full rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default ${fieldError("productShelfLife") ? "border-red-500 focus:ring-red-500" : "border-border"}`}
                                         placeholder="e.g. 365"
                                     />
                                     {fieldError("productShelfLife") && <p id="edit-shelf-life-error" className="text-[10px] text-red-600" role="alert">{fieldError("productShelfLife")}</p>}
@@ -587,10 +608,11 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                 <label className="text-[11px] font-bold text-muted-foreground uppercase">Short Description</label>
                                 <textarea 
                                     rows={3}
+                                    disabled={readOnly}
                                     value={editedDetails.description || ""} 
                                     onChange={e => handleDetailChange("description", e.target.value)}
                                     placeholder="Enter brief product overview or packaging specifications..."
-                                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary resize-none transition-all"
+                                    className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary resize-none transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default"
                                 />
                                 {selectedProduct.identityKey && (
                                     <p className="text-[10px] text-muted-foreground">
@@ -623,6 +645,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                 <div className="space-y-1">
                                     <label className="text-[11px] font-bold text-muted-foreground uppercase">Status</label>
                                     <select
+                                        disabled={readOnly}
                                         value={currentMasterStatus}
                                         onChange={e => {
                                             const newStatus = e.target.value;
@@ -632,7 +655,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                                 handleDetailChange("status" as unknown as keyof Product, "Active");
                                             }
                                         }}
-                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all font-semibold"
+                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all font-semibold disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default"
                                     >
                                         <option value="Active">Active</option>
                                         <option value="Inactive">Inactive</option>
@@ -645,9 +668,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                         <span className="text-xs font-semibold text-foreground select-none">
                                             {!isNoBom ? "Has BOM" : "No BOM"}
                                         </span>
-                                        <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                                        <label className={`relative inline-flex items-center shrink-0 ${readOnly ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}>
                                             <input
                                                 type="checkbox"
+                                                disabled={readOnly}
                                                 checked={!isNoBom}
                                                 onChange={(e) => {
                                                     handleDetailChange("has_bom", e.target.checked);
@@ -676,8 +700,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                             type="number" 
                                             step="0.01"
                                             min="0"
+                                            disabled={readOnly}
                                             value={editedDetails.cost_per_unit !== undefined && editedDetails.cost_per_unit !== null ? editedDetails.cost_per_unit : ""}
                                             onFocus={(e) => {
+                                                if (readOnly) return;
                                                 if (e.target.value === "0") {
                                                     handleDetailChange("cost_per_unit", "");
                                                 } else {
@@ -685,6 +711,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                                 }
                                             }}
                                             onClick={(e) => {
+                                                if (readOnly) return;
                                                 if ((e.target as HTMLInputElement).value === "0") {
                                                     handleDetailChange("cost_per_unit", "");
                                                 } else {
@@ -693,11 +720,12 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                             }}
                                             onChange={e => handleDetailChange("cost_per_unit", e.target.value === "" ? "" : Number(e.target.value))}
                                             onBlur={(e) => {
+                                                if (readOnly) return;
                                                 if (e.target.value.trim() === "" || isNaN(Number(e.target.value)) || Number(e.target.value) < 0) {
                                                     handleDetailChange("cost_per_unit", 0);
                                                 }
                                             }}
-                                            className="w-full rounded-lg border border-border bg-background pl-7 pr-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all font-mono font-bold"
+                                            className="w-full rounded-lg border border-border bg-background pl-7 pr-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all font-mono font-bold disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default"
                                             placeholder="0.00"
                                         />
                                     ) : (
@@ -730,9 +758,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     <input 
                                         type="number" 
                                         step="0.01" 
+                                        disabled={readOnly}
                                         value={editedDetails.targetSellingPrice || 0} 
                                         onChange={e => handleDetailChange("targetSellingPrice", parseFloat(e.target.value) || 0)}
-                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all"
+                                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary transition-all disabled:bg-muted/40 disabled:text-foreground disabled:opacity-90 disabled:cursor-default"
                                     />
                                 </div>
                             </div>
@@ -750,17 +779,19 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                                 unoptimized
                                                 className="object-cover"
                                             />
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    handleDetailChange("product_image", null);
-                                                    setImagePreview(null);
-                                                    setImageUploadError(null);
-                                                }}
-                                                className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-[10px] font-bold transition-all uppercase cursor-pointer"
-                                            >
-                                                Remove
-                                            </button>
+                                            {!readOnly && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        handleDetailChange("product_image", null);
+                                                        setImagePreview(null);
+                                                        setImageUploadError(null);
+                                                    }}
+                                                    className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-[10px] font-bold transition-all uppercase cursor-pointer"
+                                                >
+                                                    Remove
+                                                </button>
+                                            )}
                                         </div>
                                     ) : (
                                         <div className="w-16 h-16 rounded-lg bg-muted/20 border flex items-center justify-center text-muted-foreground/45 shrink-0">
@@ -770,10 +801,13 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                     
                                     <div className="flex-1 min-w-0 space-y-1">
                                         <p className="text-xs font-medium text-foreground truncate">
-                                            {editedDetails.product_image ? "Image attached" : "Select product image"}
+                                            {editedDetails.product_image
+                                                ? "Image attached"
+                                                : (readOnly ? "No image attached" : "Select product image")}
                                         </p>
                                         <p className="text-[10px] text-muted-foreground">PNG, JPG, or WEBP up to 5MB</p>
-                                        <label className="inline-flex items-center justify-center rounded-lg border bg-background hover:bg-muted text-foreground px-2.5 py-1 text-xs font-semibold cursor-pointer transition-all">
+                                        {!readOnly && (
+                                            <label className="inline-flex items-center justify-center rounded-lg border bg-background hover:bg-muted text-foreground px-2.5 py-1 text-xs font-semibold cursor-pointer transition-all">
                                             <span>{uploadingImage ? "Uploading..." : "Choose File"}</span>
                                             <input 
                                                 type="file" 
@@ -802,6 +836,7 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                                 className="hidden"
                                             />
                                         </label>
+                                        )}
                                         {imageUploadError && (
                                             <p className="text-[10px] text-destructive truncate" role="alert">
                                                 {imageUploadError}
@@ -835,7 +870,11 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                 <div className="pl-4 ml-5 border-l-2 border-dashed border-border/80 py-1 space-y-2">
                                     {familyChildren.length > 0 ? (
                                         familyChildren.map(child => (
-                                            <div key={child.id} className="flex items-center gap-2 bg-muted/45 border border-border/40 rounded-lg p-2.5 hover:bg-muted/65 transition-all">
+                                            <div
+                                                key={child.id}
+                                                onClick={() => onSelectProduct?.(child)}
+                                                className={`flex items-center gap-2 bg-muted/45 border border-border/40 rounded-lg p-2.5 hover:bg-muted/65 transition-all ${onSelectProduct ? "cursor-pointer" : ""}`}
+                                            >
                                                 <Sliders className="h-3.5 w-3.5 text-muted-foreground/60" />
                                                 <div className="flex-1 min-w-0">
                                                     <p className="text-[11px] font-semibold text-foreground truncate">{child.title}</p>
@@ -857,7 +896,10 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                             <div className="space-y-3">
                                 {/* Parent Node */}
                                 {parentProductObj && (
-                                    <div className="flex items-center gap-2.5 bg-muted/50 border border-border rounded-lg p-3">
+                                    <div
+                                        onClick={() => onSelectProduct?.(parentProductObj)}
+                                        className={`flex items-center gap-2.5 bg-muted/50 border border-border rounded-lg p-3 transition-all ${onSelectProduct ? "cursor-pointer hover:bg-muted/80" : ""}`}
+                                    >
                                         <Package className="h-4 w-4 text-muted-foreground/80" />
                                         <div>
                                             <p className="text-xs font-bold text-foreground">{parentProductObj.title} (Parent)</p>
@@ -873,10 +915,13 @@ export const ProductDetailsTab: React.FC<ProductDetailsTabProps> = ({
                                         return (
                                             <div 
                                                 key={sibling.id} 
+                                                onClick={() => {
+                                                    if (!isCurrent) onSelectProduct?.(sibling);
+                                                }}
                                                 className={`flex items-center gap-2 border p-2.5 rounded-lg transition-all ${
                                                     isCurrent 
                                                         ? "bg-primary/5 border-primary/20 ring-1 ring-primary/10" 
-                                                        : "bg-muted/30 border-border/40 hover:bg-muted/50"
+                                                        : `bg-muted/30 border-border/40 hover:bg-muted/50 ${onSelectProduct ? "cursor-pointer" : ""}`
                                                 }`}
                                             >
                                                 <Sliders className={`h-3.5 w-3.5 ${isCurrent ? "text-primary" : "text-muted-foreground/60"}`} />

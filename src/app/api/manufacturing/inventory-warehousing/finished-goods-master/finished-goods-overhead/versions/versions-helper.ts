@@ -215,6 +215,7 @@ export async function getBOMDetailsForVersion(
                     overhead_type_id: Number(item.overhead_type_id),
                     overhead_name: typesMap.get(Number(item.overhead_type_id)) || (item.remarks as string) || "Overhead Item",
                     cost_per_unit: Number(item.cost ?? item.cost_per_unit ?? 0),
+                    allocation_basis: (item.allocation_basis as string) || "per_unit",
                     is_active: readDirectusBoolean(item.is_active, true),
                     remarks: (item.remarks as string) || ""
                 }));

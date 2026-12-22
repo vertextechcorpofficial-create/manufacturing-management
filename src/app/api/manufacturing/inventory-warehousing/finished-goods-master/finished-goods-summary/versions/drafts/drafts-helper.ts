@@ -1,6 +1,6 @@
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { nowUtcSql } from "@/lib/datetime";
-import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema } from "../versions-helper";
+import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema, ensureOtMultiplierFieldSchema, parseOtMultiplier } from "../versions-helper";
 import { syncRoutesAndBOM, syncVersionOverheadItems } from "../../bom-details/bom-details-helper";
 import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } from "@/modules/manufacturing-management/inventory-warehousing/finished-goods-master/finished-goods-summary/material-types";
 
@@ -338,6 +338,7 @@ export async function getDraftById(
             hours_required: Number(p.hours_required || 0),
             daily_rate: Number(p.daily_rate || 0),
             ot_hours: Number(p.ot_hours || 0),
+            ot_multiplier: parseOtMultiplier(p.ot_multiplier),
             include_mandates: Boolean(p.include_mandates ?? 1),
             sss_amount: Number(p.sss_amount || 0),
             phic_amount: Number(p.phic_amount || 0),
@@ -866,6 +867,7 @@ export async function createDraft(options: {
         }
 
         // Clone labor positions
+        if (laborPositions.length > 0) await ensureOtMultiplierFieldSchema();
         for (const p of laborPositions) {
             const posPayload = {
                 draft_id: draftId,
@@ -877,6 +879,7 @@ export async function createDraft(options: {
                 hours_required: Number(p.hours_required || 0),
                 daily_rate: Number(p.daily_rate || 0),
                 ot_hours: Number(p.ot_hours || 0),
+                ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                 include_mandates: p.include_mandates !== undefined ? (p.include_mandates ? 1 : 0) : 1,
                 sss_amount: Number(p.sss_amount || 0),
                 phic_amount: Number(p.phic_amount || 0),
@@ -1370,6 +1373,7 @@ export async function saveDraftDetails(
             }
         }
 
+        if (posPlan.length > 0) await ensureOtMultiplierFieldSchema();
         for (const { incoming: p, targetDraftPosId, isNew } of posPlan) {
             const basePosPayload = {
                 draft_id: draftId,
@@ -1381,6 +1385,7 @@ export async function saveDraftDetails(
                 hours_required: Number(p.hours_required || 0),
                 daily_rate: Number(p.daily_rate || 0),
                 ot_hours: Number(p.ot_hours || 0),
+                ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                 include_mandates: p.include_mandates !== undefined ? (p.include_mandates ? 1 : 0) : 1,
                 sss_amount: Number(p.sss_amount || 0),
                 phic_amount: Number(p.phic_amount || 0),

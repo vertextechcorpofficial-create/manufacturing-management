@@ -212,9 +212,11 @@ export type VersionLaborPosition = VersionPosition;
 
 export interface VersionOverheadItem {
     id: string;
+    draft_overhead_id?: number;
     overhead_type_id?: number;
     overhead_name: string;
     cost_per_unit: number;
+    allocation_basis?: string;
     is_active: boolean;
     remarks?: string;
 }

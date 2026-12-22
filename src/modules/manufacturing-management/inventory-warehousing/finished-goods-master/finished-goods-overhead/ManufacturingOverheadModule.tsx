@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
@@ -12,29 +13,43 @@ import {
     AlertCircle,
     RotateCcw,
     Ban,
-    Plus
+    ArrowLeft,
+    ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
-import { Product, ProductVersion, OverheadType, VersionOverheadItem } from "./types";
+import { Product, ProductVersion, OverheadType, VersionOverheadItem, Brand, Category } from "./types";
 import { OverheadManagementTab } from "./components/OverheadManagementTab";
+import { ProductSelectionTable } from "./components/ProductSelectionTable";
 import {
     DraftContextHeader,
     type DraftSummaryInfo,
     type ActiveVersionInfo,
     type VersionSelection
 } from "./components/DraftContextHeader";
-import { CreateVersionModal, type CreateVersionPayload } from "./components/CreateVersionModal";
 import { MarkNaModal } from "./components/MarkNaModal";
 import { VersionRecipeSkeleton } from "./components/FinishedGoodsSkeleton";
 import {
     fetchFinishedGoods,
+    fetchBrands,
+    fetchCategories,
+    fetchPrimaryVersionsMap,
     fetchOverheadTypes,
     fetchVersions,
     fetchActiveDrafts,
     fetchApprovedVersionDetails,
-    initiateDraft,
-    saveOverheadSection
+    saveOverheadSection,
+    type PrimaryVersionSummary
 } from "./services/overhead-api";
+
+const computePerUnitCost = (item: VersionOverheadItem, baseQuantity: number): number => {
+    const cost = Number(item.cost_per_unit || 0);
+    if (!Number.isFinite(cost)) return 0;
+    const basis = String(item.allocation_basis || "per_unit").toLowerCase().trim();
+    if (basis === "per_batch" && baseQuantity > 0) {
+        return cost / baseQuantity;
+    }
+    return cost;
+};
 
 export default function ManufacturingOverheadModule() {
     const searchParams = useSearchParams();
@@ -44,6 +59,9 @@ export default function ManufacturingOverheadModule() {
     const requestedVersionId = searchParams.get("versionId");
 
     const [products, setProducts] = useState<Product[]>([]);
+    const [brands, setBrands] = useState<Brand[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
+    const [primaryVersionsMap, setPrimaryVersionsMap] = useState<Record<string, PrimaryVersionSummary>>({});
     const [overheadTypes, setOverheadTypes] = useState<OverheadType[]>([]);
     const [selectedProductId, setSelectedProductId] = useState<string>("");
     const [versions, setVersions] = useState<ActiveVersionInfo[]>([]);
@@ -54,26 +72,26 @@ export default function ManufacturingOverheadModule() {
 
     const [loadingMeta, setLoadingMeta] = useState(true);
     const [loadingSpec, setLoadingSpec] = useState(false);
-    const [creatingVersion, setCreatingVersion] = useState(false);
     const [saving, setSaving] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [isNaModalOpen, setIsNaModalOpen] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
 
-    const [createModalState, setCreateModalState] = useState<{
-        isOpen: boolean;
-        mode: "blank" | "duplicate";
-    }>({ isOpen: false, mode: "blank" });
-
     const loadMetadata = useCallback(async () => {
         setLoadingMeta(true);
         setLoadError(null);
         try {
-            const [fgList, ovhTypes] = await Promise.all([
+            const [fgList, brandList, catList, primaryMap, ovhTypes] = await Promise.all([
                 fetchFinishedGoods(),
+                fetchBrands(),
+                fetchCategories(),
+                fetchPrimaryVersionsMap(),
                 fetchOverheadTypes()
             ]);
             setProducts(fgList);
+            setBrands(brandList);
+            setCategories(catList);
+            setPrimaryVersionsMap(primaryMap);
             setOverheadTypes(ovhTypes);
         } catch (err) {
             const msg = err instanceof Error ? err.message : "Failed to load overhead metadata.";
@@ -97,7 +115,7 @@ export default function ManufacturingOverheadModule() {
                 return;
             }
         }
-        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : products[0].id));
+        setSelectedProductId(prev => (prev && products.some(p => p.id === prev) ? prev : ""));
     }, [products, requestedProductId]);
 
     const selectedProduct = useMemo(
@@ -219,6 +237,13 @@ export default function ManufacturingOverheadModule() {
     useEffect(() => {
         if (selectedProduct) {
             loadSpec(Number(selectedProduct.id));
+        } else {
+            setVersions([]);
+            setDrafts([]);
+            setRawDrafts([]);
+            setSelection(null);
+            setEditedVersionDetails({});
+            setHasUnsavedChanges(false);
         }
     }, [selectedProduct, loadSpec]);
 
@@ -244,6 +269,11 @@ export default function ManufacturingOverheadModule() {
         router.replace(`/mm/inventory-warehousing/finished-goods-master/finished-goods-overhead?productId=${encodeURIComponent(id)}`);
     };
 
+    const handleBackToProducts = () => {
+        setSelectedProductId("");
+        router.replace("/mm/inventory-warehousing/finished-goods-master/finished-goods-overhead");
+    };
+
     const handleSelectVersionOrDraft = async (sel: { kind: "draft" | "version"; id: number }) => {
         if (!selectedProduct) return;
         setLoadingSpec(true);
@@ -255,51 +285,32 @@ export default function ManufacturingOverheadModule() {
         }
     };
 
-    const handleCreateVersion = async (payload: CreateVersionPayload) => {
-        if (!selectedProduct) return;
-        setCreatingVersion(true);
-        try {
-            const res = await initiateDraft({
-                productId: Number(selectedProduct.id),
-                mode: payload.mode,
-                versionName: payload.versionName,
-                sourceVersionId: payload.sourceVersionId ?? null,
-                sourceDraftId: payload.sourceDraftId ?? null,
-                baseQuantity: payload.baseQuantity,
-                uomId: selectedProduct.baseUomId ?? undefined,
-                expectedYieldPercentage: payload.expectedYieldPercentage
-            });
-            const newDraftId = Number(res.draftId ?? (res.draft as { draft_id?: number } | undefined)?.draft_id);
-            setCreateModalState(prev => ({ ...prev, isOpen: false }));
-            toast.success(
-                payload.mode === "duplicate"
-                    ? `Duplicated into new draft "${payload.versionName}".`
-                    : `Created new blank draft "${payload.versionName}".`
-            );
-            const nextSel: VersionSelection = newDraftId > 0 ? { kind: "draft", id: newDraftId } : null;
-            if (nextSel) updateUrlParams(selectedProduct.id, nextSel);
-            await loadSpec(Number(selectedProduct.id), nextSel);
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to create version.");
-        } finally {
-            setCreatingVersion(false);
-        }
-    };
-
     const isVersionLocked = !activeDraft || activeDraft.status !== "Draft";
+    const hasOverheadEntries = ((editedVersionDetails.overhead_items || []) as VersionOverheadItem[]).length > 0;
 
     const handleSaveOverhead = async (markReady: boolean) => {
         if (!activeDraft || activeDraft.status !== "Draft") return;
         const items = (editedVersionDetails.overhead_items || []) as VersionOverheadItem[];
 
-        if (markReady && items.length === 0) {
-            toast.error("Add at least one overhead allocation, or click 'Mark as N/A' if no manufacturing overhead applies.");
+        if (items.some(i => !Number.isFinite(Number(i.cost_per_unit)) || Number(i.cost_per_unit) < 0)) {
+            toast.error("All overhead item costs must be 0 or greater.");
             return;
         }
 
-        const totalCustom = items
-            .filter(i => i.is_active !== false)
-            .reduce((sum, i) => sum + Number(i.cost_per_unit || 0), 0);
+        if (markReady) {
+            const hasActivePositiveItem = items.some(i => i.is_active !== false && Number(i.cost_per_unit || 0) > 0);
+            if (!hasActivePositiveItem) {
+                toast.error("Add at least one active overhead allocation with a cost greater than 0, or click 'Mark as N/A' if no manufacturing overhead applies.");
+                return;
+            }
+        }
+
+        const baseQty = Math.max(1, Number(editedVersionDetails.base_quantity ?? activeDraft.base_quantity ?? 1) || 1);
+        const totalCustom = Math.round(
+            items
+                .filter(i => i.is_active !== false)
+                .reduce((sum, i) => sum + computePerUnitCost(i, baseQty), 0) * 10000
+        ) / 10000;
 
         setSaving(true);
         try {
@@ -362,49 +373,62 @@ export default function ManufacturingOverheadModule() {
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                 <div className="space-y-0.5">
+                    {selectedProduct && (
+                        <button
+                            type="button"
+                            onClick={handleBackToProducts}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition cursor-pointer mb-1"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            Back to Products
+                        </button>
+                    )}
                     <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
                         <Calculator className="h-5 w-5 text-primary" />
                         Manufacturing Overhead
                     </h1>
                     <p className="text-xs text-muted-foreground">
-                        Allocate indirect manufacturing overhead costs linked to Chart of Accounts. Approved versions are locked—duplicate or create a new version to edit.
+                        Allocate indirect manufacturing overhead costs linked to Chart of Accounts.
                     </p>
                 </div>
 
-                {!isVersionLocked && (
-                    <div className="flex flex-wrap items-center gap-2">
-                        {hasUnsavedChanges && (
-                            <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
-                        )}
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => setIsNaModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 transition cursor-pointer"
-                        >
-                            <Ban className="h-3.5 w-3.5" />
-                            Mark as N/A
-                        </button>
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleSaveOverhead(false)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50 transition cursor-pointer"
-                        >
-                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                            Save Draft
-                        </button>
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleSaveOverhead(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
-                        >
-                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                            Mark Overhead Ready
-                        </button>
-                    </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                    {!isVersionLocked && (
+                        <>
+                            {hasUnsavedChanges && (
+                                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
+                            )}
+                            <button
+                                type="button"
+                                disabled={saving || hasOverheadEntries}
+                                title={hasOverheadEntries ? "Remove all overhead allocations first to mark as N/A" : "Mark Manufacturing Overhead as Not Applicable"}
+                                onClick={() => setIsNaModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
+                            >
+                                <Ban className="h-3.5 w-3.5" />
+                                Mark as N/A
+                            </button>
+                            <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleSaveOverhead(false)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                Save Draft
+                            </button>
+                            <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleSaveOverhead(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                            >
+                                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                Mark Manufacturing Overhead Ready
+                            </button>
+                        </>
+                    )}
+                </div>
             </div>
 
             {loadError && (
@@ -419,109 +443,101 @@ export default function ManufacturingOverheadModule() {
                 </div>
             )}
 
-            <DraftContextHeader
-                currentSection="overhead"
-                products={products}
-                selectedProduct={selectedProduct}
-                onSelectProduct={handleSelectProduct}
-                versions={versions}
-                drafts={drafts}
-                selection={selection}
-                onSelectVersionOrDraft={handleSelectVersionOrDraft}
-                activeDraft={activeDraft}
-                selectedVersion={selectedVersion}
-                loadingSpec={loadingMeta || loadingSpec}
-                onOpenNewVersion={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                onOpenDuplicate={() => setCreateModalState({ isOpen: true, mode: "duplicate" })}
-            />
-
-            {activeDraft?.overhead_status === "Needs Recheck" && (
-                <motion.div
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
-                >
-                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                    <div>
-                        <p className="font-bold">Manufacturing Overhead Needs Recheck</p>
-                        <p className="mt-0.5 opacity-90">
-                            BOM batch quantity or expected yield was updated. Please confirm overhead allocations for{" "}
-                            <strong>{activeDraft.base_quantity ?? "-"} {selectedProduct?.baseUom || ""}</strong> and click{" "}
-                            <strong>Mark Overhead Ready</strong>.
-                        </p>
-                    </div>
-                </motion.div>
-            )}
-
-            {activeDraft?.overhead_status === "N/A" && (
-                <div className="flex items-start gap-2.5 rounded-xl border bg-muted/60 px-4 py-3 text-xs text-muted-foreground">
-                    <Ban className="h-4 w-4 shrink-0 mt-0.5" />
-                    <div>
-                        <p className="font-bold text-foreground">Marked as Not Applicable (N/A)</p>
-                        <p className="mt-0.5">Reason: {activeDraft.overhead_na_reason || "No reason provided."}</p>
-                    </div>
-                </div>
-            )}
-
-            {loadingMeta || loadingSpec ? (
-                <VersionRecipeSkeleton />
-            ) : !activeDraft && !selectedVersion ? (
-                <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-xl border border-dashed bg-card p-10 text-center space-y-3"
-                >
-                    <Calculator className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
-                    <h2 className="text-sm font-semibold">No Specification Yet</h2>
-                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                        Create an initial version draft (or let Engineering create it in BOM first) before assigning Manufacturing Overhead allocations.
-                    </p>
-                    <button
-                        type="button"
-                        disabled={!selectedProduct}
-                        onClick={() => setCreateModalState({ isOpen: true, mode: "blank" })}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
-                    >
-                        <Plus className="h-3.5 w-3.5" />
-                        Create First Version
-                    </button>
-                </motion.div>
-            ) : (
-                <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
-                    <OverheadManagementTab
-                        overheadTypes={overheadTypes}
-                        setOverheadTypes={setOverheadTypes}
-                        editedVersionDetails={editedVersionDetails}
-                        setEditedVersionDetails={setEditedVersionDetails}
-                        setHasUnsavedChanges={setHasUnsavedChanges}
-                        isVersionLocked={isVersionLocked}
-                    />
-                </motion.div>
-            )}
-
-            <MarkNaModal
-                isOpen={isNaModalOpen}
-                sectionLabel="Manufacturing Overhead"
-                initialReason={activeDraft?.overhead_na_reason}
-                saving={saving}
-                onClose={() => setIsNaModalOpen(false)}
-                onConfirm={handleConfirmNa}
-            />
-
-            {selectedProduct && (
-                <CreateVersionModal
-                    isOpen={createModalState.isOpen}
-                    initialMode={createModalState.mode}
-                    initialSource={selection}
-                    productSku={selectedProduct.sku}
-                    productName={selectedProduct.title}
-                    baseUom={selectedProduct.baseUom}
-                    versions={versions}
-                    drafts={drafts}
-                    creating={creatingVersion}
-                    onClose={() => setCreateModalState(prev => ({ ...prev, isOpen: false }))}
-                    onSubmit={handleCreateVersion}
+            {!selectedProduct ? (
+                <ProductSelectionTable
+                    products={products}
+                    brands={brands}
+                    categories={categories}
+                    primaryVersionsMap={primaryVersionsMap}
+                    loading={loadingMeta}
+                    actionLabel="Open"
+                    onSelectProduct={handleSelectProduct}
                 />
+            ) : (
+                <>
+                    <DraftContextHeader
+                        currentSection="overhead"
+                        selectedProduct={selectedProduct}
+                        versions={versions}
+                        drafts={drafts}
+                        selection={selection}
+                        onSelectVersionOrDraft={handleSelectVersionOrDraft}
+                        activeDraft={activeDraft}
+                        selectedVersion={selectedVersion}
+                        loadingSpec={loadingMeta || loadingSpec}
+                    />
+
+                    {activeDraft?.overhead_status === "Needs Recheck" && (
+                        <motion.div
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
+                        >
+                            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="font-bold">Manufacturing Overhead Needs Recheck</p>
+                                <p className="mt-0.5 opacity-90">
+                                    BOM batch quantity or expected yield was updated. Please confirm overhead allocations for{" "}
+                                    <strong>{activeDraft.base_quantity ?? "-"} {selectedProduct?.baseUom || ""}</strong> and click{" "}
+                                    <strong>Mark Manufacturing Overhead Ready</strong>.
+                                </p>
+                            </div>
+                        </motion.div>
+                    )}
+
+                    {activeDraft?.overhead_status === "N/A" && (
+                        <div className="flex items-start gap-2.5 rounded-xl border bg-muted/60 px-4 py-3 text-xs text-muted-foreground">
+                            <Ban className="h-4 w-4 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="font-bold text-foreground">Marked as Not Applicable (N/A)</p>
+                                <p className="mt-0.5">Reason: {activeDraft.overhead_na_reason || "No reason provided."}</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {loadingMeta || loadingSpec ? (
+                        <VersionRecipeSkeleton />
+                    ) : !activeDraft && !selectedVersion ? (
+                        <motion.div
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="rounded-xl border border-dashed bg-card p-10 text-center space-y-3"
+                        >
+                            <Calculator className="h-8 w-8 mx-auto text-muted-foreground opacity-50" />
+                            <h2 className="text-sm font-semibold">No Specification Yet</h2>
+                            <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                                Create an initial version draft in BOM &amp; Production Line before assigning Manufacturing Overhead allocations.
+                            </p>
+                            <Link
+                                href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-bom?productId=${encodeURIComponent(selectedProduct.id)}`}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
+                            >
+                                Go to BOM &amp; Production Line
+                                <ArrowRight className="h-3.5 w-3.5" />
+                            </Link>
+                        </motion.div>
+                    ) : (
+                        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
+                            <OverheadManagementTab
+                                overheadTypes={overheadTypes}
+                                setOverheadTypes={setOverheadTypes}
+                                editedVersionDetails={editedVersionDetails}
+                                setEditedVersionDetails={setEditedVersionDetails}
+                                setHasUnsavedChanges={setHasUnsavedChanges}
+                                isVersionLocked={isVersionLocked}
+                            />
+                        </motion.div>
+                    )}
+
+                    <MarkNaModal
+                        isOpen={isNaModalOpen}
+                        sectionLabel="Manufacturing Overhead"
+                        initialReason={activeDraft?.overhead_na_reason}
+                        saving={saving}
+                        onClose={() => setIsNaModalOpen(false)}
+                        onConfirm={handleConfirmNa}
+                    />
+                </>
             )}
         </div>
     );

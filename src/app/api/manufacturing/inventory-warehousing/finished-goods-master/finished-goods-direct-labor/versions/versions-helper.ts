@@ -63,6 +63,52 @@ export async function ensureIsAutoBaseQtyFieldSchema(): Promise<void> {
     }
 }
 
+let otMultiplierSchemaChecked = false;
+export function parseOtMultiplier(value: unknown): number {
+    if (value === null || value === undefined || value === "") return 1.25;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : 1.25;
+}
+
+export async function ensureOtMultiplierFieldSchema(): Promise<void> {
+    if (otMultiplierSchemaChecked) return;
+    try {
+        let allOk = true;
+        for (const collection of ["product_version_positions", "product_manufacturing_version_draft_positions"]) {
+            const checkRes = await fetch(`${DIRECTUS_URL}/fields/${collection}/ot_multiplier`, { headers, cache: "no-store" });
+            if (checkRes.status === 404) {
+                const createRes = await fetch(`${DIRECTUS_URL}/fields/${collection}`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        field: "ot_multiplier",
+                        type: "decimal",
+                        meta: {
+                            interface: "input",
+                            readonly: false,
+                            hidden: false,
+                            width: "half",
+                            note: "Overtime rate multiplier (1.25 standard, 1.0 flat/exempt)"
+                        },
+                        schema: {
+                            default_value: 1.25,
+                            is_nullable: true,
+                            numeric_precision: 5,
+                            numeric_scale: 2
+                        }
+                    })
+                });
+                if (!createRes.ok) allOk = false;
+            } else if (!checkRes.ok) {
+                allOk = false;
+            }
+        }
+        if (allOk) otMultiplierSchemaChecked = true;
+    } catch (err) {
+        console.error("Error ensuring ot_multiplier field schema in Directus:", err);
+    }
+}
+
 export function isStandardBOMVersion(version: VersionSelectionCandidate) {
     const normalizedName = String(version.version_name ?? "")
         .trim()
@@ -238,6 +284,7 @@ export async function getBOMDetailsForVersion(
             hours_required: item.hours_required != null ? Number(item.hours_required) : undefined,
             daily_rate: item.daily_rate != null ? Number(item.daily_rate) : undefined,
             ot_hours: item.ot_hours != null ? Number(item.ot_hours) : 0,
+            ot_multiplier: parseOtMultiplier(item.ot_multiplier),
             include_mandates: readDirectusBoolean(item.include_mandates, true),
             sss_amount: item.sss_amount != null ? Number(item.sss_amount) : undefined,
             phic_amount: item.phic_amount != null ? Number(item.phic_amount) : undefined,
@@ -339,6 +386,7 @@ export async function getBOMDetailsForVersion(
                         hours_required: p.hours_required != null ? Number(p.hours_required) : undefined,
                         daily_rate: p.daily_rate != null ? Number(p.daily_rate) : undefined,
                         ot_hours: p.ot_hours != null ? Number(p.ot_hours) : 0,
+                        ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                         include_mandates: readDirectusBoolean(p.include_mandates, true),
                         sss_amount: p.sss_amount != null ? Number(p.sss_amount) : undefined,
                         phic_amount: p.phic_amount != null ? Number(p.phic_amount) : undefined,

@@ -369,7 +369,7 @@ const CreateVersionModalBody: React.FC<{
                         </PopoverContent>
                     </Popover>
                     <p className="text-[11px] text-muted-foreground">
-                        Clones BOM, Direct Labor, and Overhead into a new editable draft. Approved duplicates start with all 3 sections <strong>Inherited</strong> so you can update only what changed.
+                        Clones BOM, Direct Labor, and Manufacturing Overhead into a new editable draft. Approved duplicates start with all 3 sections <strong>Inherited</strong> so you can update only what changed.
                     </p>
                 </div>
             )}

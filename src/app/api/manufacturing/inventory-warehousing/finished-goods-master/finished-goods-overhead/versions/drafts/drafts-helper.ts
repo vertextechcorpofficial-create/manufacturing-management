@@ -45,6 +45,66 @@ async function resolveProductUomId(productId: number): Promise<number | null> {
 }
 
 let sectionReadinessSchemaChecked = false;
+let draftOverheadSchemaChecked = false;
+
+function readDraftBoolean(value: unknown, fallback: boolean): boolean {
+    if (value === null || value === undefined || value === "") return fallback;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value !== 0;
+    const normalized = String(value).trim().toLowerCase();
+    if (["false", "0", "no", "off", "inactive"].includes(normalized)) return false;
+    if (["true", "1", "yes", "on", "active"].includes(normalized)) return true;
+    return fallback;
+}
+
+function computePerUnitOverhead(cost: number, basis: string | undefined, baseQuantity: number): number {
+    const safeCost = Number.isFinite(cost) ? cost : 0;
+    const normalizedBasis = String(basis || "per_unit").toLowerCase().trim();
+    if (normalizedBasis === "per_batch" && baseQuantity > 0) {
+        return safeCost / baseQuantity;
+    }
+    return safeCost;
+}
+
+export async function ensureDraftOverheadFieldsSchema(): Promise<void> {
+    if (draftOverheadSchemaChecked) return;
+    const fieldsToEnsure = [
+        { field: "overhead_type_id", type: "integer", defaultVal: null, isNullable: true, maxLen: undefined },
+        { field: "is_active", type: "integer", defaultVal: 1, isNullable: false, maxLen: undefined },
+        { field: "remarks", type: "string", defaultVal: null, isNullable: true, maxLen: 255 }
+    ];
+    try {
+        let allOk = true;
+        for (const f of fieldsToEnsure) {
+            const checkRes = await fetch(
+                `${DIRECTUS_URL}/fields/product_manufacturing_version_draft_overheads/${f.field}`,
+                { headers, cache: "no-store" }
+            );
+            if (checkRes.status === 404) {
+                const createRes = await fetch(`${DIRECTUS_URL}/fields/product_manufacturing_version_draft_overheads`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        field: f.field,
+                        type: f.type,
+                        meta: { hidden: false, readonly: false, width: "half" },
+                        schema: {
+                            default_value: f.defaultVal,
+                            is_nullable: f.isNullable,
+                            ...(f.maxLen ? { max_length: f.maxLen } : {})
+                        }
+                    })
+                });
+                if (!createRes.ok) allOk = false;
+            } else if (!checkRes.ok) {
+                allOk = false;
+            }
+        }
+        if (allOk) draftOverheadSchemaChecked = true;
+    } catch (err) {
+        console.error("Error ensuring draft overhead schema in Directus:", err);
+    }
+}
 export async function ensureDraftSectionReadinessSchema(): Promise<void> {
     if (sectionReadinessSchemaChecked) return;
     const fieldsToEnsure = [
@@ -353,12 +413,12 @@ export async function getDraftById(
             id: String(o.draft_overhead_id),
             draft_overhead_id: o.draft_overhead_id,
             overhead_name: o.overhead_name || "Overhead",
-            overhead_type_id: o.overhead_type_id ? Number(o.overhead_type_id) : undefined,
+            overhead_type_id: o.overhead_type_id != null ? Number(o.overhead_type_id) : undefined,
             cost_per_unit: Number(o.cost_allocation || 0),
             cost: Number(o.cost_allocation || 0),
-            allocation_basis: o.allocation_basis || "per_unit",
-            is_active: true,
-            remarks: (o.overhead_name as string) || ""
+            allocation_basis: (o.allocation_basis as string) || "per_unit",
+            is_active: readDraftBoolean(o.is_active, true),
+            remarks: typeof o.remarks === "string" ? o.remarks : ""
         }));
 
         return {
@@ -898,13 +958,20 @@ export async function createDraft(options: {
         }
 
         // Clone overheads
+        if (overheads.length > 0) {
+            await ensureDraftOverheadFieldsSchema();
+        }
         for (const ovhItem of overheads) {
             const ovh = ovhItem as unknown as Record<string, unknown>;
+            const ovhRemarks = typeof ovh.remarks === "string" && ovh.remarks.trim() ? ovh.remarks.trim() : null;
             const ovhPayload = {
                 draft_id: draftId,
-                overhead_name: (ovh.overhead_name as string) || (ovh.remarks as string) || "Overhead",
+                overhead_type_id: ovh.overhead_type_id ? Number(ovh.overhead_type_id) : null,
+                overhead_name: (ovh.overhead_name as string) || ovhRemarks || "Overhead",
                 cost_allocation: Number(ovh.cost_per_unit ?? ovh.cost ?? 0),
                 allocation_basis: (ovh.allocation_basis as string) || "per_unit",
+                is_active: readDraftBoolean(ovh.is_active, true) ? 1 : 0,
+                remarks: ovhRemarks,
                 is_deleted: 0,
                 created_by: userId || null,
                 created_at: nowUtcSql()
@@ -1404,6 +1471,7 @@ export async function saveDraftDetails(
 
     // 4. Sync Overheads with logical deletion
     if (data.overheads && Array.isArray(data.overheads)) {
+        await ensureDraftOverheadFieldsSchema();
         const exOvhRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads?filter[draft_id][_eq]=${draftId}&filter[is_deleted][_eq]=0&limit=-1`, { headers, cache: "no-store" });
         const existingOverheads: Record<string, unknown>[] = exOvhRes.ok ? (await exOvhRes.json()).data || [] : [];
 
@@ -1420,10 +1488,19 @@ export async function saveDraftDetails(
             }
 
             let targetDraftOvhId: number | null = null;
+            const incomingTypeId = ovh.overhead_type_id != null ? Number(ovh.overhead_type_id) : 0;
 
             if (oId > 0 && existingOverheads.some(eo => Number(eo.draft_overhead_id) === oId && !matchedOvhIds.has(oId))) {
                 targetDraftOvhId = oId;
-            } else {
+            } else if (incomingTypeId > 0) {
+                const matchByType = existingOverheads.find(eo =>
+                    Number(eo.overhead_type_id) === incomingTypeId && !matchedOvhIds.has(Number(eo.draft_overhead_id))
+                );
+                if (matchByType) {
+                    targetDraftOvhId = Number(matchByType.draft_overhead_id);
+                }
+            }
+            if (!targetDraftOvhId) {
                 const incomingName = String(ovh.overhead_name || ovh.remarks || ovh.overheadName || "Overhead").trim().toLowerCase();
                 const matchByName = existingOverheads.find(eo =>
                     String(eo.overhead_name || "").trim().toLowerCase() === incomingName && !matchedOvhIds.has(Number(eo.draft_overhead_id))
@@ -1444,11 +1521,15 @@ export async function saveDraftDetails(
         for (const exO of existingOverheads) {
             const exOvhId = Number(exO.draft_overhead_id);
             if (!matchedOvhIds.has(exOvhId)) {
-                await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads/${exOvhId}`, {
+                const delRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads/${exOvhId}`, {
                     method: "PATCH",
                     headers,
                     body: JSON.stringify({ is_deleted: 1, deleted_at: nowIso, deleted_by: userId || null })
                 });
+                if (!delRes.ok) {
+                    const errTxt = await delRes.text().catch(() => "");
+                    return { success: false, error: errTxt || "Failed to remove draft overhead item." };
+                }
             }
         }
 
@@ -1465,17 +1546,24 @@ export async function saveDraftDetails(
                 : (rawBasis.includes("batch") ? "per_batch" : "per_unit");
 
             const ovhName = String(ovh.overhead_name || ovh.remarks || ovh.overheadName || "Overhead").trim();
+            const ovhRemarks = typeof ovh.remarks === "string" && ovh.remarks.trim() ? ovh.remarks.trim() : null;
+            const parsedTypeId = ovh.overhead_type_id != null && Number(ovh.overhead_type_id) > 0
+                ? Number(ovh.overhead_type_id)
+                : null;
 
             const baseOvhPayload = {
                 draft_id: draftId,
+                overhead_type_id: parsedTypeId,
                 overhead_name: ovhName || "Overhead",
                 cost_allocation: isNaN(costVal) ? 0 : costVal,
                 allocation_basis: validBasis,
+                is_active: readDraftBoolean(ovh.is_active, true) ? 1 : 0,
+                remarks: ovhRemarks,
                 is_deleted: 0
             };
 
             if (!isNew && targetDraftOvhId) {
-                await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads/${targetDraftOvhId}`, {
+                const ovhPatchRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads/${targetDraftOvhId}`, {
                     method: "PATCH",
                     headers,
                     body: JSON.stringify({
@@ -1484,8 +1572,12 @@ export async function saveDraftDetails(
                         updated_at: nowIso
                     })
                 });
+                if (!ovhPatchRes.ok) {
+                    const errTxt = await ovhPatchRes.text().catch(() => "");
+                    return { success: false, error: errTxt || "Failed to update draft overhead item." };
+                }
             } else {
-                await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads`, {
+                const ovhPostRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft_overheads`, {
                     method: "POST",
                     headers,
                     body: JSON.stringify({
@@ -1494,18 +1586,23 @@ export async function saveDraftDetails(
                         created_at: nowIso
                     })
                 });
+                if (!ovhPostRes.ok) {
+                    const errTxt = await ovhPostRes.text().catch(() => "");
+                    return { success: false, error: errTxt || "Failed to save draft overhead item." };
+                }
             }
         }
 
         // Keep custom_overhead on draft header accurately aligned with overhead total
+        const effectiveBaseQty = Math.max(1, Number(data.details?.base_quantity ?? draft.base_quantity ?? 1) || 1);
         const totalActiveOvh = data.overheads.reduce((sum, o) => {
-            const isAct = o.is_active !== undefined ? Boolean(o.is_active) : true;
-            if (!isAct) return sum;
+            if (!readDraftBoolean(o.is_active, true)) return sum;
             const c = Number(o.cost_per_unit ?? o.cost_allocation ?? o.cost ?? o.amount ?? 0);
-            return sum + (isNaN(c) ? 0 : c);
+            if (!Number.isFinite(c)) return sum;
+            return sum + computePerUnitOverhead(c, String(o.allocation_basis || "per_unit"), effectiveBaseQty);
         }, 0);
         const roundedTotalOvh = Math.round(totalActiveOvh * 10000) / 10000;
-        await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${draftId}`, {
+        const headerOvhRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${draftId}`, {
             method: "PATCH",
             headers,
             body: JSON.stringify({
@@ -1513,7 +1610,11 @@ export async function saveDraftDetails(
                 updated_by: userId || null,
                 updated_at: nowIso
             })
-        }).catch(() => { });
+        });
+        if (!headerOvhRes.ok) {
+            const errTxt = await headerOvhRes.text().catch(() => "");
+            return { success: false, error: errTxt || "Failed to update draft total overhead." };
+        }
     }
 
     const updatedDraft = await getDraftById(draftId, { includeDeleted: false });
@@ -1862,7 +1963,8 @@ export async function applyApprovedDraft(
                 cost_per_unit: Number(o.cost_per_unit ?? o.cost ?? o.cost_allocation ?? 0),
                 cost: Number(o.cost_per_unit ?? o.cost ?? o.cost_allocation ?? 0),
                 allocation_basis: validBasis,
-                is_active: o.is_active !== undefined ? Boolean(o.is_active) : true
+                is_active: readDraftBoolean(o.is_active, true),
+                remarks: typeof o.remarks === "string" ? o.remarks : ""
             };
         });
 

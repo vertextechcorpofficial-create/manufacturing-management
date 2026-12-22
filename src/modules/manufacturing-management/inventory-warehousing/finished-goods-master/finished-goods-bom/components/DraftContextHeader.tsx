@@ -1,19 +1,13 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import Link from "next/link";
 import {
     Check,
     ChevronsUpDown,
     GitFork,
-    CheckCircle2,
     Clock,
-    AlertTriangle,
-    Circle,
-    ArrowRight,
     Loader2,
     Lock,
-    Ban,
     Copy,
     Plus,
     Star,
@@ -75,9 +69,7 @@ export type VersionSelection =
 
 interface DraftContextHeaderProps {
     currentSection: "bom" | "labor" | "overhead" | "summary";
-    products: Product[];
     selectedProduct: Product | null;
-    onSelectProduct: (productId: string) => void;
     versions: ActiveVersionInfo[];
     drafts: DraftSummaryInfo[];
     selection: VersionSelection;
@@ -90,41 +82,8 @@ interface DraftContextHeaderProps {
     rightExtraActions?: React.ReactNode;
 }
 
-function getPillStyle(status: DraftSectionStatus) {
-    switch (status) {
-        case "Ready":
-            return {
-                cls: "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                icon: CheckCircle2
-            };
-        case "Inherited":
-            return {
-                cls: "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-                icon: CheckCircle2
-            };
-        case "Needs Recheck":
-            return {
-                cls: "border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300",
-                icon: AlertTriangle
-            };
-        case "N/A":
-            return {
-                cls: "border-slate-500/35 bg-slate-500/10 text-slate-700 dark:text-slate-300",
-                icon: Ban
-            };
-        default:
-            return {
-                cls: "border-border bg-muted/60 text-muted-foreground",
-                icon: Circle
-            };
-    }
-}
-
 export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
-    currentSection,
-    products,
     selectedProduct,
-    onSelectProduct,
     versions,
     drafts,
     selection,
@@ -136,7 +95,6 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
     onOpenDuplicate,
     rightExtraActions
 }) => {
-    const [productOpen, setProductOpen] = useState(false);
     const [versionOpen, setVersionOpen] = useState(false);
 
     const editableDrafts = useMemo(() => drafts.filter(d => d.status === "Draft" || d.status === "Revision Required"), [drafts]);
@@ -153,31 +111,8 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
             ? versionNameById.get(Number(activeDraft.source_version_id)) || null
             : null);
 
-    const querySuffix = useMemo(() => {
-        if (!selectedProduct) return "";
-        const params = new URLSearchParams({ productId: selectedProduct.id });
-        if (selection?.kind === "draft") params.set("draftId", String(selection.id));
-        else if (selection?.kind === "version") params.set("versionId", String(selection.id));
-        return `?${params.toString()}`;
-    }, [selectedProduct, selection]);
-
     const workingBaseQty = activeDraft?.base_quantity ?? selectedVersion?.base_quantity ?? null;
     const workingYield = activeDraft?.expected_yield_percentage ?? selectedVersion?.expected_yield_percentage ?? null;
-
-    const bomStatus: DraftSectionStatus = activeDraft?.bom_status || "Pending";
-    const laborStatus: DraftSectionStatus = activeDraft?.labor_status || "Pending";
-    const overheadStatus: DraftSectionStatus = activeDraft?.overhead_status || "Pending";
-
-    const sectionLinks: Array<{
-        key: "bom" | "labor" | "overhead";
-        label: string;
-        href: string;
-        status: DraftSectionStatus;
-    }> = [
-        { key: "bom", label: "BOM", href: `/mm/inventory-warehousing/finished-goods-master/finished-goods-bom${querySuffix}`, status: bomStatus },
-        { key: "labor", label: "Direct Labor", href: `/mm/inventory-warehousing/finished-goods-master/finished-goods-direct-labor${querySuffix}`, status: laborStatus },
-        { key: "overhead", label: "Overhead", href: `/mm/inventory-warehousing/finished-goods-master/finished-goods-overhead${querySuffix}`, status: overheadStatus }
-    ];
 
     const currentLabel = activeDraft
         ? activeDraft.version_name
@@ -194,55 +129,52 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
 
     return (
         <div className="rounded-xl border bg-card p-3.5 sm:p-4 shadow-2xs space-y-3">
-            {/* Top Row: Finished Good Combobox + Version Selector Combobox + Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
-                    {/* Finished Good Selector */}
-                    <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs font-semibold text-muted-foreground shrink-0">Product:</span>
-                        <Popover open={productOpen} onOpenChange={setProductOpen}>
-                            <PopoverTrigger asChild>
+            {/* Row 1: Finished Good Title + Version Actions */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                        Finished Good
+                    </span>
+                    <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground break-words leading-snug">
+                        {selectedProduct ? (selectedProduct.identityKey || selectedProduct.title || "-") : "-"}
+                    </h2>
+                </div>
+
+                {/* Right CTA Buttons */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0 empty:hidden">
+                    {!loadingSpec && selectedProduct && (
+                        <>
+                            {hasAnySelectedSpec && (
                                 <button
                                     type="button"
-                                    className="inline-flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted/50 transition min-w-[200px] max-w-[300px] cursor-pointer"
+                                    onClick={onOpenDuplicate}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted transition cursor-pointer"
+                                    title="Clone this version into a new editable draft"
                                 >
-                                    <span className="truncate">
-                                        {selectedProduct ? (selectedProduct.identityKey || "-") : "Select finished good..."}
-                                    </span>
-                                    <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                    <Copy className="h-3.5 w-3.5" />
+                                    Duplicate
                                 </button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-[340px] p-0" align="start">
-                                <Command>
-                                    <CommandInput placeholder="Search product description..." />
-                                    <CommandList className="max-h-72 overflow-y-auto">
-                                        <CommandEmpty>No finished goods found.</CommandEmpty>
-                                        {products.map((prod) => {
-                                            const isSelected = selectedProduct?.id === prod.id;
-                                            const descLabel = prod.identityKey || "-";
-                                            return (
-                                                <CommandItem
-                                                    key={prod.id}
-                                                    value={`${descLabel} ${prod.sku} ${prod.title}`}
-                                                    onSelect={() => {
-                                                        onSelectProduct(prod.id);
-                                                        setProductOpen(false);
-                                                    }}
-                                                    className="flex items-center justify-between gap-2 text-xs cursor-pointer"
-                                                >
-                                                    <span className="font-medium truncate">{descLabel}</span>
-                                                    {isSelected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                                                </CommandItem>
-                                            );
-                                        })}
-                                    </CommandList>
-                                </Command>
-                            </PopoverContent>
-                        </Popover>
-                    </div>
+                            )}
+                            <button
+                                type="button"
+                                onClick={onOpenNewVersion}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 transition cursor-pointer"
+                                title="Create a new version from scratch"
+                            >
+                                <Plus className="h-3.5 w-3.5" />
+                                New Version
+                            </button>
+                        </>
+                    )}
 
-                    {/* Version / Draft Selector Combobox */}
-                    {selectedProduct && (
+                    {rightExtraActions}
+                </div>
+            </div>
+
+            {/* Row 2: Version Selector & Status + Batch Readout & Lock Notice */}
+            {selectedProduct && (
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 pt-2.5 border-t">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                             <span className="text-xs font-semibold text-muted-foreground shrink-0">Version:</span>
                             {loadingSpec ? (
@@ -254,7 +186,7 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
                                     <PopoverTrigger asChild>
                                         <button
                                             type="button"
-                                            className="inline-flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted/50 transition min-w-[210px] max-w-[300px] cursor-pointer"
+                                            className="inline-flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted/50 transition min-w-0 sm:min-w-[210px] sm:max-w-[300px] cursor-pointer"
                                         >
                                             <span className="truncate flex items-center gap-1.5">
                                                 {selectedVersion?.is_primary && !activeDraft && (
@@ -265,7 +197,7 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
                                             <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                                         </button>
                                     </PopoverTrigger>
-                                    <PopoverContent className="w-[360px] p-0" align="start">
+                                    <PopoverContent className="w-[360px] max-w-[calc(100vw-2rem)] p-0" align="start">
                                         <Command>
                                             <CommandInput placeholder="Search versions or drafts..." />
                                             <CommandList className="max-h-80 overflow-y-auto">
@@ -421,81 +353,36 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
                                 </Popover>
                             )}
                         </div>
-                    )}
 
-                    {/* Compact Status Pill & Parent Lineage */}
-                    {!loadingSpec && activeDraft && (
-                        <>
-                            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                                activeDraft.status === "Pending Approval"
-                                    ? "border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300"
-                                    : activeDraft.status === "Rejected"
-                                        ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                                        : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                            }`}>
-                                {activeDraft.status === "Pending Approval" ? <Clock className="h-3 w-3" /> : activeDraft.status === "Rejected" ? <XCircle className="h-3 w-3" /> : <GitFork className="h-3 w-3" />}
-                                {activeDraft.status}
-                            </span>
-                            {activeDraftParentName && (
-                                <span className="text-[11px] text-muted-foreground">
-                                    Based on <strong className="text-foreground">{activeDraftParentName}</strong>
+                        {/* Compact Status Pill & Parent Lineage */}
+                        {!loadingSpec && activeDraft && (
+                            <>
+                                <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    activeDraft.status === "Pending Approval"
+                                        ? "border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                                        : activeDraft.status === "Rejected"
+                                            ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                                            : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                }`}>
+                                    {activeDraft.status === "Pending Approval" ? <Clock className="h-3 w-3" /> : activeDraft.status === "Rejected" ? <XCircle className="h-3 w-3" /> : <GitFork className="h-3 w-3" />}
+                                    {activeDraft.status}
                                 </span>
-                            )}
-                        </>
-                    )}
-                    {!loadingSpec && !activeDraft && selectedVersion && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                            {selectedVersion.is_primary ? <Star className="h-3 w-3 fill-emerald-500" /> : <Lock className="h-3 w-3" />}
-                            {selectedVersion.is_primary ? "Active • Primary" : selectedVersion.status}
-                        </span>
-                    )}
-                </div>
+                                {activeDraftParentName && (
+                                    <span className="text-[11px] wrap-anywhere text-muted-foreground">
+                                        Based on <strong className="text-foreground">{activeDraftParentName}</strong>
+                                    </span>
+                                )}
+                            </>
+                        )}
+                        {!loadingSpec && !activeDraft && selectedVersion && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                {selectedVersion.is_primary ? <Star className="h-3 w-3 fill-emerald-500" /> : <Lock className="h-3 w-3" />}
+                                {selectedVersion.is_primary ? "Active • Primary" : selectedVersion.status}
+                            </span>
+                        )}
+                    </div>
 
-                {/* Right CTA Buttons */}
-                <div className="flex flex-wrap items-center gap-2">
-                    {!loadingSpec && selectedProduct && (
-                        <>
-                            {hasAnySelectedSpec && (
-                                <button
-                                    type="button"
-                                    onClick={onOpenDuplicate}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted transition cursor-pointer"
-                                    title="Clone this version into a new editable draft"
-                                >
-                                    <Copy className="h-3.5 w-3.5" />
-                                    Duplicate
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={onOpenNewVersion}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 transition cursor-pointer"
-                                title="Create a new version from scratch"
-                            >
-                                <Plus className="h-3.5 w-3.5" />
-                                New Version
-                            </button>
-                        </>
-                    )}
-
-                    {rightExtraActions}
-
-                    {currentSection !== "summary" && selectedProduct && (
-                        <Link
-                            href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-summary${querySuffix}`}
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted transition"
-                        >
-                            Review &amp; Submit
-                            <ArrowRight className="h-3.5 w-3.5" />
-                        </Link>
-                    )}
-                </div>
-            </div>
-
-            {/* Bottom Row: Batch Readout + Readiness Navigation Pills / Immutable Lock Notice */}
-            {selectedProduct && (
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t text-xs">
-                    <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
                         <div>
                             <span className="text-muted-foreground">Base Batch Qty:</span>{" "}
                             <span className="font-semibold tabular-nums">
@@ -508,41 +395,22 @@ export const DraftContextHeader: React.FC<DraftContextHeaderProps> = ({
                                 {workingYield !== null ? `${workingYield}%` : "-"}
                             </span>
                         </div>
-                    </div>
 
-                    {activeDraft && (activeDraft.status === "Draft" || activeDraft.status === "Pending Approval") ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                            {sectionLinks.map((sec) => {
-                                const { cls, icon: Icon } = getPillStyle(sec.status);
-                                const isCurrent = currentSection === sec.key;
-                                return (
-                                    <Link
-                                        key={sec.key}
-                                        href={sec.href}
-                                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-85 ${cls} ${
-                                            isCurrent ? "ring-2 ring-primary/30" : ""
-                                        }`}
-                                    >
-                                        <Icon className="h-3 w-3 shrink-0" />
-                                        <span>{sec.label}: {sec.status}</span>
-                                    </Link>
-                                );
-                            })}
-                        </div>
-                    ) : isImmutableReadOnly ? (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <Lock className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                                {activeDraft?.status === "Rejected"
-                                    ? "Rejected draft is read-only. Use Duplicate above to branch a new editable version."
-                                    : "Approved versions are locked and read-only. Use Duplicate above to branch a new version."}
+                        {isImmutableReadOnly ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                                <Lock className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                    {activeDraft?.status === "Rejected"
+                                        ? "Rejected draft is read-only. Use Duplicate above to branch a new editable version."
+                                        : "Approved versions are locked and read-only. Use Duplicate above to branch a new version."}
+                                </span>
                             </span>
-                        </div>
-                    ) : (
-                        <span className="text-[11px] text-muted-foreground">
-                            Click <strong>New Version</strong> above to create the first specification for this product.
-                        </span>
-                    )}
+                        ) : !activeDraft && !selectedVersion ? (
+                            <span className="text-[11px] text-muted-foreground">
+                                Click <strong>New Version</strong> above to create the first specification.
+                            </span>
+                        ) : null}
+                    </div>
                 </div>
             )}
         </div>

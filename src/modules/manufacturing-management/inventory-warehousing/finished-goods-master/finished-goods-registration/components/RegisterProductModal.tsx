@@ -18,7 +18,12 @@ import { CreatableSelect } from "./CreatableSelect";
 import { uploadProductImage } from "../services/product-image";
 import { extractId } from "../services/registration-api";
 import { Product, Supplier } from "../types";
-import { type RegisterFormField, type RegisterFormErrors, type RegisterFormState } from "../services/registration-api";
+import {
+    INITIAL_REGISTER_FORM,
+    type RegisterFormField,
+    type RegisterFormErrors,
+    type RegisterFormState
+} from "../services/registration-api";
 import { getAssetUrl } from "@/lib/assets";
 
 export interface RegisterProductModalProps {
@@ -30,6 +35,7 @@ export interface RegisterProductModalProps {
     setRegisterForm: React.Dispatch<React.SetStateAction<RegisterFormState>>;
     registerFormErrors: RegisterFormErrors;
     clearRegisterFormError: (field: RegisterFormField) => void;
+    clearAllRegisterFormErrors: () => void;
     handleRegisterProduct: (e: React.FormEvent, registrationType: "parent" | "child") => Promise<void>;
     savingBOM: boolean;
     products: Product[];
@@ -107,6 +113,7 @@ export function RegisterProductModal({
     setRegisterForm,
     registerFormErrors,
     clearRegisterFormError,
+    clearAllRegisterFormErrors,
     handleRegisterProduct,
     savingBOM,
     products,
@@ -191,6 +198,15 @@ export function RegisterProductModal({
     }, [registerImagePreview]);
 
 
+    const handleModeSwitch = (nextType: "parent" | "child") => {
+        if (nextType === registrationType) return;
+        setRegistrationType(nextType);
+        setRegisterForm({ ...INITIAL_REGISTER_FORM, supplierIds: [] });
+        clearAllRegisterFormErrors();
+        setRegisterImagePreview(null);
+        setRegisterImageError(null);
+    };
+
     const updateRegisterField = (field: RegisterFormField, value: string) => {
         setRegisterForm(prev => ({ ...prev, [field]: value }));
         clearRegisterFormError(field);
@@ -261,10 +277,7 @@ export function RegisterProductModal({
                     <div className="flex items-center gap-2 p-1.5 bg-muted/40 rounded-xl border border-border/60">
                         <button
                             type="button"
-                            onClick={() => {
-                                setRegistrationType("parent");
-                                setRegisterForm(prev => ({ ...prev, parentId: "", uomCount: "1" }));
-                            }}
+                            onClick={() => handleModeSwitch("parent")}
                             className={`flex-1 py-2 px-4 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
                                 registrationType === "parent"
                                     ? "bg-primary text-primary-foreground shadow-xs"
@@ -275,19 +288,7 @@ export function RegisterProductModal({
                         </button>
                         <button
                             type="button"
-                            onClick={() => {
-                                setRegistrationType("child");
-                                setRegisterForm(prev => ({
-                                    ...prev,
-                                    parentId: "",
-                                    title: "",
-                                    sku: "",
-                                    baseUom: "",
-                                    targetSellingPrice: "",
-                                    costPerUnit: "",
-                                    uomCount: ""
-                                }));
-                            }}
+                            onClick={() => handleModeSwitch("child")}
                             className={`flex-1 py-2 px-4 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
                                 registrationType === "child"
                                     ? "bg-primary text-primary-foreground shadow-xs"
@@ -461,7 +462,6 @@ export function RegisterProductModal({
                                                         title: dynamicTitle,
                                                         sku: dynamicSku,
                                                         baseUom: userUom,
-                                                        targetSellingPrice: parentProd.targetSellingPrice && userCount > 0 ? String(parentProd.targetSellingPrice * userCount) : prev.targetSellingPrice,
                                                         costPerUnit: parentProd.cost_per_unit && userCount > 0 ? String(parentProd.cost_per_unit * userCount) : prev.costPerUnit,
                                                         uomCount: prev.uomCount || "",
                                                         expectedYield: "100",
@@ -559,13 +559,11 @@ export function RegisterProductModal({
                                                 const newTitle = chosenUom
                                                     ? formatChildVariantTitle(parent.title, chosenUom, count, uomOptions)
                                                     : parent.title;
-                                                const targetSellingPrice = parent.targetSellingPrice && count > 0 ? String(parent.targetSellingPrice * count) : prev.targetSellingPrice;
                                                 const costPerUnit = parent.cost_per_unit && count > 0 ? String(parent.cost_per_unit * count) : prev.costPerUnit;
                                                 return {
                                                     ...prev,
                                                     uomCount: val,
                                                     title: newTitle,
-                                                    targetSellingPrice,
                                                     costPerUnit
                                                 };
                                             }

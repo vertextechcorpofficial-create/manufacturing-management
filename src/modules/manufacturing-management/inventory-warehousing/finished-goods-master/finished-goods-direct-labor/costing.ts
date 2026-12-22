@@ -259,8 +259,14 @@ export function calculateRoutesRollup(input: {
 // ---------------------------------------------------------------------------
 
 const HOURS_PER_DAY = 8;
-const OT_MULTIPLIER = 1.25; // ordinary working day; rest days / holidays differ
+export const DEFAULT_OT_MULTIPLIER = 1.25; // ordinary working day (PH Labor Code Art. 87); flat/exempt roles may use 1.0
 const WORKING_DAYS_PER_MONTH = 26;
+
+export function resolveOtMultiplier(value: unknown): number {
+    if (value === null || value === undefined || value === "") return DEFAULT_OT_MULTIPLIER;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : DEFAULT_OT_MULTIPLIER;
+}
 
 /**
  * Employer-share statutory rates (Philippines). VERIFY against the official
@@ -293,6 +299,7 @@ function estimateEmployerContributionsPerDay(dailyRate: number): { sss: number; 
 export interface PositionCostBreakdown {
     regularWage: number;
     otWage: number;
+    otMultiplier: number;
     /** Employer statutory contributions for the whole headcount. */
     sss: number;
     phic: number;
@@ -317,7 +324,8 @@ export function calculatePositionCostBreakdown(pos: VersionPosition): PositionCo
     // If hours_required is set, pay for those hours; otherwise one full day.
     // (Decide whether hours_required should already exclude ot_hours to avoid double counting.)
     const regularWage = (hoursRequired > 0 ? effectiveHourlyRate * hoursRequired : dailyRate) * headcount;
-    const otWage = otHours * effectiveHourlyRate * OT_MULTIPLIER * headcount;
+    const otMultiplier = resolveOtMultiplier(pos.ot_multiplier);
+    const otWage = otHours * effectiveHourlyRate * otMultiplier * headcount;
 
     let sss = 0;
     let phic = 0;
@@ -334,7 +342,7 @@ export function calculatePositionCostBreakdown(pos: VersionPosition): PositionCo
     }
     const benefits = sss + phic + hdmf;
 
-    return { regularWage, otWage, sss, phic, hdmf, benefits, total: regularWage + otWage + benefits };
+    return { regularWage, otWage, otMultiplier, sss, phic, hdmf, benefits, total: regularWage + otWage + benefits };
 }
 
 export function calculatePositionBatchCost(pos: VersionPosition): number {

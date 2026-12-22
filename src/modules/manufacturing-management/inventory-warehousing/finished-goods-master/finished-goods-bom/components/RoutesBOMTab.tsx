@@ -2,13 +2,13 @@
 "use client";
 
 import React from "react";
-import { Plus, Trash2, Shield, Settings, Clock, Layers, Sliders, ChevronDown, ChevronUp, Calculator, AlertCircle } from "lucide-react";
+import { Plus, Trash2, Shield, Settings, Clock, Layers, Sliders, Calculator, AlertCircle, Info } from "lucide-react";
 import { RouteStep, RouteBOMItem, OperationType, ProductionLineOption, WorkCenter, QATemplate, Unit, VersionLaborPosition, BFFCatalogProduct } from "../types";
 import { BOMMaterialSelect } from "./BOMMaterialSelect";
 import { MaterialTypeSelect } from "./MaterialTypeSelect";
 import { CreatableSelect } from "./CreatableSelect";
 import { Button } from "@/components/ui/button";
-import { calculateMaterialCost, calculateBottleneckBaseQuantity, BottleneckCalculationResult, calculatePositionBatchCost } from "../costing";
+import { calculateMaterialCost, calculateBottleneckBaseQuantity, calculateRoutesRollup, BottleneckCalculationResult, calculatePositionBatchCost } from "../costing";
 import { getProductFamilyUOMOptions, extractProductUomShortcut } from "../utils/uom-rules";
 
 import {
@@ -269,7 +269,7 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
             sequence_order: nextSeq,
             setup_time_hours: 0,
             run_time_hours: 0,
-            step_batch_size: 1,
+            step_batch_size: 0,
             qa_template_id: null,
             bom_items: []
         };
@@ -289,14 +289,26 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
             const updated: any = { ...r, [field]: value };
             if (field === "step_batch_size") updated.batch_capacity = value;
 
-            if ((field === "setup_time_hours" || field === "run_time_hours") && (!updated.step_batch_size || Number(updated.step_batch_size) <= 0)) {
+            if (field === "run_time_hours") {
                 const wc = workCenters.find(w => w.work_center_id === updated.work_center_id);
-                const cap = Number(wc?.capacity_per_hour);
-                // Capacity applies to RUN time only: setup produces nothing.
-                const hours = Number(updated.run_time_hours) || 0;
-                if (cap > 0 && hours > 0) {
-                    updated.step_batch_size = parseFloat((cap * hours).toFixed(4));
-                    updated.batch_capacity = updated.step_batch_size;
+                const cap = Number(wc?.capacity_per_hour) || 0;
+                const prevRunHours = Number(r.run_time_hours) || 0;
+                const newRunHours = Number(updated.run_time_hours) || 0;
+                const prevAutoBatch = cap > 0 && prevRunHours > 0 ? parseFloat((cap * prevRunHours).toFixed(4)) : 0;
+                const shouldAutoSync =
+                    !r.step_batch_size ||
+                    Number(r.step_batch_size) <= 0 ||
+                    (prevAutoBatch > 0 && Math.abs(Number(r.step_batch_size) - prevAutoBatch) < 0.001);
+
+                if (shouldAutoSync) {
+                    // Capacity applies to RUN time only: setup produces nothing.
+                    if (cap > 0 && newRunHours > 0) {
+                        updated.step_batch_size = parseFloat((cap * newRunHours).toFixed(4));
+                        updated.batch_capacity = updated.step_batch_size;
+                    } else if (newRunHours <= 0) {
+                        updated.step_batch_size = 0;
+                        updated.batch_capacity = 0;
+                    }
                 }
             }
             return updated;
@@ -420,11 +432,6 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
     const [isAutoBaseQty, setIsAutoBaseQty] = React.useState<boolean>(
         Boolean(editedVersionDetails?.is_auto_base_qty)
     );
-    const [showRuntimeSettings, setShowRuntimeSettings] = React.useState<boolean>(false);
-    const [shiftHours, setShiftHours] = React.useState<number>(8);
-    const [shiftMinutes, setShiftMinutes] = React.useState<number>(0);
-    const [downtimeMinutes, setDowntimeMinutes] = React.useState<number>(0);
-    const [downtimeSeconds, setDowntimeSeconds] = React.useState<number>(0);
 
     const [rawBaseQty, setRawBaseQty] = React.useState<string>(
         String(editedVersionDetails?.base_quantity !== undefined ? editedVersionDetails.base_quantity : 1)
@@ -448,19 +455,29 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
         }
     }, [editedVersionDetails?.base_quantity]);
 
-    // Compute dynamic bottleneck and base quantity
+    // Compute dynamic bottleneck and line output rate (uncapped)
     const bottleneckCalc: BottleneckCalculationResult = React.useMemo(() => {
         return calculateBottleneckBaseQuantity({
             routes: editedRoutes,
             workCenters,
             operationTypes,
-            shiftHours,
-            shiftMinutes,
-            downtimeMinutes,
-            downtimeSeconds,
             expectedYieldPercentage: editedVersionDetails?.expected_yield_percentage ?? 100
         });
-    }, [editedRoutes, workCenters, operationTypes, shiftHours, shiftMinutes, downtimeMinutes, downtimeSeconds, editedVersionDetails?.expected_yield_percentage]);
+    }, [editedRoutes, workCenters, operationTypes, editedVersionDetails?.expected_yield_percentage]);
+
+    const routesRollup = React.useMemo(() => {
+        return calculateRoutesRollup({
+            routes: editedRoutes,
+            workCenters,
+            baseQuantity
+        });
+    }, [editedRoutes, workCenters, baseQuantity]);
+
+    const batchElapsedHours = routesRollup.lineElapsedHours;
+    const expectedYield = editedVersionDetails?.expected_yield_percentage !== undefined
+        ? Number(editedVersionDetails.expected_yield_percentage)
+        : 100;
+    const expectedGoodOutput = baseQuantity * (expectedYield / 100);
 
     // Log step-by-step calculation to console for verification
     React.useEffect(() => {
@@ -468,65 +485,46 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
         const yieldPct = editedVersionDetails?.expected_yield_percentage ?? 100;
         const currentBase = Number(editedVersionDetails?.base_quantity) > 0
             ? Number(editedVersionDetails.base_quantity)
-            : (bottleneckCalc.computedBaseQuantity > 0 ? bottleneckCalc.computedBaseQuantity : 1);
+            : (bottleneckCalc.limitingStepBatchSize > 0 ? bottleneckCalc.limitingStepBatchSize : 1);
         const laborPerUnit = totalLaborBatchCost / currentBase;
 
-        console.group(`%c[Bottleneck Runtime Model] Step-by-Step Calculation: ${editedVersionDetails?.version_name || "Current Version"}`, "color: #2563eb; font-weight: bold; font-size: 12px;");
+        console.group(`%c[Production Line Rate & Batch Model] ${editedVersionDetails?.version_name || "Current Version"}`, "color: #2563eb; font-weight: bold; font-size: 12px;");
         console.log("%c==================================================", "color: #94a3b8;");
-        console.log("%cActive Model: Option 3 (Hybrid Recipe Rate capped by Workstation Machine Ceiling)", "font-weight: bold; color: #7c3aed;");
-        console.log("%cStep 1: Calculate Net Operational Run Time (T_run)", "font-weight: bold; color: #0284c7;");
-        console.log(`  • Target Shift Duration : ${shiftHours} hrs ${shiftMinutes} mins (${(shiftHours + shiftMinutes / 60).toFixed(6)} Decimal Hours)`);
-        console.log(`  • Planned Downtime       : ${downtimeMinutes} mins ${downtimeSeconds} secs (${((downtimeMinutes / 60) + (downtimeSeconds / 3600)).toFixed(6)} Decimal Hours)`);
-        console.log(`  • T_run Equation         : Shift Hours - Downtime Hours`);
-        console.log(`  • T_run Result           : ${(shiftHours + shiftMinutes / 60).toFixed(6)} - ${((downtimeMinutes / 60) + (downtimeSeconds / 3600)).toFixed(6)} = %c${bottleneckCalc.netProductionHours.toFixed(6)} Decimal Hours%c (Display: ${bottleneckCalc.netProductionHours.toFixed(4)} hrs)`, "color: #059669; font-weight: bold;", "color: inherit;");
-
-        console.log("%cStep 2: Calculate Step Throughput Rates & Find Bottleneck (CAP_bottleneck)", "font-weight: bold; color: #0284c7;");
         console.table(bottleneckCalc.stepCapacities.map(s => ({
             Step: `Step #${s.stepNum}`,
             Operation: s.operationName,
             "Work Center": s.workCenterName,
             "Step Batch Size": s.stepBatchSize,
             "Total Time (hrs)": Number(s.totalHours.toFixed(4)),
-            "Recipe Rate": Number(s.calculatedRate.toFixed(4)),
-            "Workstation Ceiling": s.workCenterCapacity ? `${s.workCenterCapacity.toFixed(2)}/hr` : "No Cap",
-            "Effective Rate": Number(s.hourlyRate.toFixed(4)),
-            "Capped by WC?": s.isCapped ? "YES (Capped)" : "No",
-            Bottleneck: s.stepIndex === bottleneckCalc.bottleneckStepIndex ? ">>> BOTTLENECK <<<" : "OK"
+            "Line Rate": Number(s.hourlyRate.toFixed(4)),
+            "Rated Capacity": s.workCenterCapacity ? `${s.workCenterCapacity.toFixed(2)}/hr` : "No Cap",
+            "Above Rated Cap?": s.isCapped ? "YES (Warning)" : "No",
+            "Limiting Step": s.stepIndex === bottleneckCalc.bottleneckStepIndex ? ">>> LIMITING STEP <<<" : "OK"
         })));
 
         if (bottleneckCalc.cappedSteps.length > 0) {
-            console.log("%c[Capped Capacity Alert (Option 3)]:", "color: #d97706; font-weight: bold;");
+            console.log("%c[Over Rated Capacity Notice]:", "color: #d97706; font-weight: bold;");
             bottleneckCalc.cappedSteps.forEach(cs => {
-                console.log(`  • Step #${cs.stepNum} (${cs.operationName} at ${cs.workCenterName}): Recipe rate ${cs.calculatedRate.toFixed(4)} exceeded machine cap ${cs.workCenterCapacity?.toFixed(4)}. Capped to ${cs.hourlyRate.toFixed(4)}.`);
+                console.log(`  • Step #${cs.stepNum} (${cs.operationName} at ${cs.workCenterName}): Entered rate ${cs.calculatedRate.toFixed(4)} exceeds rated capacity ${cs.workCenterCapacity?.toFixed(4)}/hr. Using entered batch size.`);
             });
         }
 
-        console.log(`  • Bottleneck Station     : Step #${bottleneckCalc.bottleneckStepIndex + 1} (${bottleneckCalc.stepCapacities[bottleneckCalc.bottleneckStepIndex]?.operationName || "N/A"})`);
-        console.log(`  • Line Bottleneck Rate   : %c${bottleneckCalc.bottleneckRate.toFixed(4)} ${unitShortcut}/hr`, "color: #d97706; font-weight: bold;");
-
-        console.log("%cStep 3: Compute Gross Output (Base Quantity)", "font-weight: bold; color: #0284c7;");
-        console.log("  • Equation               : Line Bottleneck Capacity * Net Production Hours");
-        console.log(`  • Gross Output (Base Qty): ${bottleneckCalc.bottleneckRate.toFixed(4)} * ${bottleneckCalc.netProductionHours.toFixed(6)} = %c${bottleneckCalc.grossOutput.toFixed(4)} ${unitShortcut}`, "color: #059669; font-weight: bold;");
-
-        console.log("%cStep 4: Compute Net Output (Post-Yield)", "font-weight: bold; color: #0284c7;");
-        console.log(`  • Expected Yield %       : ${yieldPct}%`);
-        console.log("  • Equation               : Gross Output * (Expected Yield % / 100)");
-        console.log(`  • Net Output             : ${bottleneckCalc.grossOutput.toFixed(4)} * (${yieldPct} / 100) = %c${bottleneckCalc.netBaseQuantity.toFixed(4)} ${unitShortcut}%c (Display: ${bottleneckCalc.netBaseQuantity.toFixed(4)} ${unitShortcut})`, "color: #2563eb; font-weight: bold;", "color: inherit;");
-
-        console.log("%cStep 5: Compute Downstream Direct Labor Cost per Unit", "font-weight: bold; color: #0284c7;");
-        console.log(`  • Total Batch Labor Cost : ₱${totalLaborBatchCost.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-        console.log(`  • Applied Base Quantity  : ${currentBase.toFixed(4)} ${unitShortcut}`);
-        console.log(`  • Equation               : Total Batch Labor Cost / Base Quantity`);
-        console.log(`  • Direct Labor / Unit    : ₱${totalLaborBatchCost.toFixed(2)} / ${currentBase.toFixed(4)} = %c₱${laborPerUnit.toFixed(4)} / ${unitShortcut}`, "color: #059669; font-weight: bold;");
+        console.log(`  • Limiting Step         : Step #${bottleneckCalc.bottleneckStepIndex + 1} (${bottleneckCalc.stepCapacities[bottleneckCalc.bottleneckStepIndex]?.operationName || "N/A"})`);
+        console.log(`  • Line Output Rate      : %c${bottleneckCalc.bottleneckRate.toFixed(4)} ${unitShortcut}/hr`, "color: #d97706; font-weight: bold;");
+        console.log(`  • Est. Batch Time       : %c${batchElapsedHours.toFixed(4)} hrs`, "color: #059669; font-weight: bold;");
+        console.log(`  • Gross Batch Qty       : ${currentBase.toFixed(4)} ${unitShortcut}`);
+        console.log(`  • Expected Yield %      : ${yieldPct}%`);
+        console.log(`  • Expected Good Output  : %c${(currentBase * (yieldPct / 100)).toFixed(4)} ${unitShortcut}`, "color: #2563eb; font-weight: bold;");
+        console.log(`  • Direct Labor / Unit   : %c₱${laborPerUnit.toFixed(4)} / ${unitShortcut}`, "color: #059669; font-weight: bold;");
         console.log("%c==================================================", "color: #94a3b8;");
         console.groupEnd();
-    }, [bottleneckCalc, editedRoutes, shiftHours, shiftMinutes, downtimeMinutes, downtimeSeconds, editedVersionDetails?.expected_yield_percentage, editedVersionDetails?.base_quantity, editedVersionDetails?.version_name, totalLaborBatchCost, unitShortcut]);
+    }, [bottleneckCalc, batchElapsedHours, editedRoutes, editedVersionDetails?.expected_yield_percentage, editedVersionDetails?.base_quantity, editedVersionDetails?.version_name, totalLaborBatchCost, unitShortcut]);
 
-    // When in Auto mode, sync calculated base quantity dynamically to gross output
+    // When in Auto mode, sync calculated base quantity dynamically to the limiting step's batch size
     React.useEffect(() => {
         if (!isAutoBaseQty || isVersionLocked) return;
-        if (bottleneckCalc.grossOutput > 0) {
-            const computed = parseFloat(bottleneckCalc.grossOutput.toFixed(4));
+        if (bottleneckCalc.limitingStepBatchSize > 0) {
+            const computed = parseFloat(bottleneckCalc.limitingStepBatchSize.toFixed(4));
             if (Math.abs(Number(editedVersionDetails?.base_quantity || 0) - computed) > 0.0001) {
                 setRawBaseQty(String(computed));
                 setEditedVersionDetails((prev: any) => ({
@@ -537,11 +535,11 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                 setHasUnsavedChanges(true);
             }
         }
-    }, [isAutoBaseQty, bottleneckCalc.grossOutput, isVersionLocked, editedVersionDetails?.base_quantity, setEditedVersionDetails, setHasUnsavedChanges]);
+    }, [isAutoBaseQty, bottleneckCalc.limitingStepBatchSize, isVersionLocked, editedVersionDetails?.base_quantity, setEditedVersionDetails, setHasUnsavedChanges]);
 
     const handleApplyBottleneckQty = () => {
-        if (isVersionLocked || bottleneckCalc.grossOutput <= 0) return;
-        const computed = parseFloat(bottleneckCalc.grossOutput.toFixed(4));
+        if (isVersionLocked || bottleneckCalc.limitingStepBatchSize <= 0) return;
+        const computed = parseFloat(bottleneckCalc.limitingStepBatchSize.toFixed(4));
         setRawBaseQty(String(computed));
         setEditedVersionDetails((prev: any) => ({
             ...prev,
@@ -570,23 +568,7 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
 
 
     return (
-        <div className="space-y-6">
-            <div className="flex justify-between items-center">
-                <div>
-                    <h3 className="text-lg font-medium text-foreground">Production Line &amp; BOM Ingredients</h3>
-                    <p className="text-xs text-muted-foreground">Configure the sequence of operations, setup times, work centers, and assign raw materials directly under each production line step.</p>
-                </div>
-                <Button
-                    id="add-route-step-top-btn"
-                    aria-label="Add Production Line Step"
-                    onClick={handleAddRoute}
-                    disabled={isVersionLocked}
-                    className="inline-flex items-center gap-1.5 h-9 text-xs rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                    <Plus className="h-3.5 w-3.5" /> Add Production Line Step
-                </Button>
-            </div>
-
+        <div className="space-y-5">
             {editedVersionDetails && setEditedVersionDetails && (
                 <div className="space-y-4">
                     {/* BOM Version Specifications Card */}
@@ -650,8 +632,8 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                                 const nextMode = !isAutoBaseQty;
                                                 setIsAutoBaseQty(nextMode);
                                                 if (nextMode) {
-                                                    if (bottleneckCalc.grossOutput > 0) {
-                                                        const computed = parseFloat(bottleneckCalc.grossOutput.toFixed(4));
+                                                    if (bottleneckCalc.limitingStepBatchSize > 0) {
+                                                        const computed = parseFloat(bottleneckCalc.limitingStepBatchSize.toFixed(4));
                                                         setRawBaseQty(String(computed));
                                                         setEditedVersionDetails((prev: any) => ({
                                                             ...prev,
@@ -676,11 +658,11 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                                 ? "bg-primary/10 text-primary border-primary/30 hover:bg-primary/20"
                                                 : "bg-muted text-muted-foreground border-border hover:bg-muted/80"
                                                 }`}
-                                            title={isAutoBaseQty ? "Auto-synced with Expected Production Hours" : "Click to enable Automatic Expected Production Hours Synchronization"}
+                                            title={isAutoBaseQty ? "Auto-synced with the limiting step's batch size" : "Click to auto-sync Base Quantity with the limiting step's batch size"}
                                         >
                                             {isAutoBaseQty ? (
                                                 <>
-                                                    Auto (Expected Production Hours)
+                                                    Auto (Limiting Step)
                                                 </>
                                             ) : (
                                                 <>
@@ -766,140 +748,121 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                             </div>
                         </div>
 
-                        {/* Bottleneck Runtime Model & Verification Matrix */}
+                        {/* Production Line Rate & Batch Summary */}
                         {editedRoutes.length > 0 && (
                             <div className="pt-3 border-t border-border/60 space-y-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2">
                                         <Calculator className="h-4 w-4 text-primary" />
-                                        <span className="font-semibold text-foreground">Expected Production Hours &amp; Capacity</span>
+                                        <span className="font-semibold text-foreground">Production Line Rate &amp; Batch Summary</span>
                                         {bottleneckCalc.bottleneckStepIndex >= 0 && (
                                             <span className="text-[11px] text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 font-medium">
-                                                Expected Production Hours: Step #{bottleneckCalc.bottleneckStepIndex + 1} ({bottleneckCalc.stepCapacities[bottleneckCalc.bottleneckStepIndex]?.operationName})
+                                                Limiting Step: Step #{bottleneckCalc.bottleneckStepIndex + 1} ({bottleneckCalc.stepCapacities[bottleneckCalc.bottleneckStepIndex]?.operationName})
                                             </span>
                                         )}
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowRuntimeSettings(prev => !prev)}
-                                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground flex items-center gap-1 cursor-pointer transition-colors"
-                                    >
-                                        <Clock className="h-3 w-3 text-primary/70" />
-                                        <span>Shift &amp; Downtime Parameters</span>
-                                        {showRuntimeSettings ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                                    </button>
                                 </div>
 
-                                {/* Expandable Shift & Downtime Configuration Panel */}
-                                {showRuntimeSettings && (
-                                    <div className="p-3 bg-muted/20 rounded-lg border border-border/70 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                                        <div className="space-y-1">
-                                            <label htmlFor="shift-hours-input" className="text-[10px] font-bold text-muted-foreground uppercase">Target Shift Hours</label>
-                                            <input
-                                                id="shift-hours-input"
-                                                type="number"
-                                                min="1"
-                                                max="48"
-                                                disabled={isVersionLocked}
-                                                value={shiftHours}
-                                                onFocus={(e) => e.target.select()}
-                                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                                                onChange={(e) => setShiftHours(Math.max(0, parseInt(e.target.value) || 0))}
-                                                className="w-full h-8 px-2.5 rounded-md border border-muted bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
-                                            />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <label htmlFor="shift-mins-input" className="text-[10px] font-bold text-muted-foreground uppercase">Target Shift Minutes</label>
-                                            <input
-                                                id="shift-mins-input"
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                disabled={isVersionLocked}
-                                                value={shiftMinutes}
-                                                onFocus={(e) => e.target.select()}
-                                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                                                onChange={(e) => setShiftMinutes(Math.min(59, Math.max(0, parseInt(e.target.value) || 0)))}
-                                                className="w-full h-8 px-2.5 rounded-md border border-muted bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
-                                            />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <label htmlFor="downtime-mins-input" className="text-[10px] font-bold text-muted-foreground uppercase">Planned Downtime Mins</label>
-                                            <input
-                                                id="downtime-mins-input"
-                                                type="number"
-                                                min="0"
-                                                max="360"
-                                                disabled={isVersionLocked}
-                                                value={downtimeMinutes}
-                                                onFocus={(e) => e.target.select()}
-                                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                                                onChange={(e) => setDowntimeMinutes(Math.max(0, parseInt(e.target.value) || 0))}
-                                                className="w-full h-8 px-2.5 rounded-md border border-muted bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
-                                            />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <label htmlFor="downtime-secs-input" className="text-[10px] font-bold text-muted-foreground uppercase">Planned Downtime Secs</label>
-                                            <input
-                                                id="downtime-secs-input"
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                disabled={isVersionLocked}
-                                                value={downtimeSeconds}
-                                                onFocus={(e) => e.target.select()}
-                                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                                                onChange={(e) => setDowntimeSeconds(Math.min(59, Math.max(0, parseInt(e.target.value) || 0)))}
-                                                className="w-full h-8 px-2.5 rounded-md border border-muted bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Calculation Verification Matrix Cards */}
+                                {/* Calculation Summary Cards with Hover Tooltips */}
                                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1 text-xs">
-                                    <div className="p-2.5 rounded-lg border bg-muted/10 border-border/60">
-                                        <span className="text-[10px] text-muted-foreground uppercase font-bold block">1. Expected Production Rate</span>
-                                        <span className="font-mono text-xs font-semibold text-primary block mt-0.5">
-                                            {bottleneckCalc.bottleneckRate.toFixed(4)} {unitShortcut}/hr
-                                        </span>
-                                    </div>
-                                    <div className="p-2.5 rounded-lg border bg-muted/10 border-border/60">
-                                        <span className="text-[10px] text-muted-foreground uppercase font-bold block">2. Net Run Time (T_run)</span>
-                                        <span className="font-mono text-xs font-semibold text-foreground block mt-0.5">
-                                            {bottleneckCalc.netProductionHours.toFixed(4)} hrs
-                                        </span>
-                                    </div>
-                                    <div className="p-2.5 rounded-lg border bg-muted/10 border-border/60">
-                                        <span className="text-[10px] text-muted-foreground uppercase font-bold block">3. Gross Output (Base Qty)</span>
-                                        <span className="font-mono text-xs font-semibold text-foreground block mt-0.5">
-                                            {bottleneckCalc.grossOutput.toFixed(4)} {unitShortcut}
-                                        </span>
-                                    </div>
-                                    <div className="p-2.5 rounded-lg border bg-muted/10 border-border/60">
-                                        <span className="text-[10px] text-muted-foreground uppercase font-bold block">4. Expected Yield</span>
-                                        <span className="font-mono text-xs font-semibold text-foreground block mt-0.5">
-                                            {editedVersionDetails.expected_yield_percentage !== undefined ? editedVersionDetails.expected_yield_percentage : 100}%
-                                        </span>
-                                    </div>
-                                    <div className="p-2.5 rounded-lg border bg-primary/5 border-primary/20">
-                                        <span className="text-[10px] text-primary uppercase font-bold block">5. Net Output</span>
-                                        <span className="font-mono text-xs font-bold text-primary block mt-0.5">
-                                            {bottleneckCalc.netBaseQuantity.toFixed(4)} {unitShortcut}
-                                        </span>
-                                    </div>
-                                    <div className="p-2.5 rounded-lg border bg-emerald-500/5 border-emerald-500/20">
-                                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 uppercase font-bold block">6. Unit Labor Cost</span>
-                                        <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
-                                            ₱{laborCostPerUnit.toFixed(4)} / {unitShortcut}
-                                        </span>
-                                    </div>
+                                    {[
+                                        {
+                                            label: "1. Line Output Rate",
+                                            value: `${bottleneckCalc.bottleneckRate.toFixed(4)} ${unitShortcut}/hr`,
+                                            tooltip: "Throughput of the slowest configured step (Step Batch Size divided by Setup + Run time).",
+                                            cardClass: "bg-muted/10 border-border/60",
+                                            labelClass: "text-muted-foreground",
+                                            valueClass: "font-semibold text-primary",
+                                            alignClass: "left-0"
+                                        },
+                                        {
+                                            label: "2. Est. Batch Time",
+                                            value: `${batchElapsedHours.toFixed(4)} hrs`,
+                                            tooltip: "Estimated time to complete one Base Quantity batch, based on the longest step assuming overlapping line flow.",
+                                            cardClass: "bg-muted/10 border-border/60",
+                                            labelClass: "text-muted-foreground",
+                                            valueClass: "font-semibold text-foreground",
+                                            alignClass: "left-1/2 -translate-x-1/2"
+                                        },
+                                        {
+                                            label: "3. Gross Batch Qty",
+                                            value: `${baseQuantity.toFixed(4)} ${unitShortcut}`,
+                                            tooltip: "Total input batch size before yield loss (matches Base Quantity above).",
+                                            cardClass: "bg-muted/10 border-border/60",
+                                            labelClass: "text-muted-foreground",
+                                            valueClass: "font-semibold text-foreground",
+                                            alignClass: "left-1/2 -translate-x-1/2"
+                                        },
+                                        {
+                                            label: "4. Expected Yield",
+                                            value: `${expectedYield}%`,
+                                            tooltip: "Expected percentage of good sellable output from each gross batch.",
+                                            cardClass: "bg-muted/10 border-border/60",
+                                            labelClass: "text-muted-foreground",
+                                            valueClass: "font-semibold text-foreground",
+                                            alignClass: "left-1/2 -translate-x-1/2"
+                                        },
+                                        {
+                                            label: "5. Expected Good Output",
+                                            value: `${expectedGoodOutput.toFixed(4)} ${unitShortcut}`,
+                                            tooltip: "Estimated good units produced per batch after yield loss (Gross Batch Qty × Expected Yield %).",
+                                            cardClass: "bg-primary/5 border-primary/20",
+                                            labelClass: "text-primary",
+                                            valueClass: "font-bold text-primary",
+                                            alignClass: "left-1/2 -translate-x-1/2"
+                                        },
+                                        {
+                                            label: "6. Unit Labor Cost",
+                                            value: `₱${laborCostPerUnit.toFixed(4)} / ${unitShortcut}`,
+                                            tooltip: "Direct labor batch cost divided by Gross Batch Qty (configured in the Direct Labor tab).",
+                                            cardClass: "bg-emerald-500/5 border-emerald-500/20",
+                                            labelClass: "text-emerald-600 dark:text-emerald-400",
+                                            valueClass: "font-bold text-emerald-600 dark:text-emerald-400",
+                                            alignClass: "right-0"
+                                        }
+                                    ].map((card) => (
+                                        <div
+                                            key={card.label}
+                                            className={`relative group cursor-help p-2.5 rounded-lg border ${card.cardClass}`}
+                                        >
+                                            <span className={`text-[10px] uppercase font-bold flex items-center justify-between gap-1 ${card.labelClass}`}>
+                                                <span className="truncate">{card.label}</span>
+                                                <Info className="h-3 w-3 opacity-60 shrink-0" />
+                                            </span>
+                                            <span className={`font-mono text-xs block mt-0.5 ${card.valueClass}`}>
+                                                {card.value}
+                                            </span>
+                                            <div
+                                                role="tooltip"
+                                                className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full mb-2 ${card.alignClass} z-20 w-56 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11px] font-normal leading-snug text-popover-foreground shadow-md`}
+                                            >
+                                                {card.tooltip}
+                                            </div>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
                         )}
                     </div>
                 </div>
             )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Layers className="h-3.5 w-3.5 text-primary" />
+                    Production Line Steps ({editedRoutes.length})
+                </h3>
+                {!isVersionLocked && (
+                    <Button
+                        id="add-route-step-top-btn"
+                        aria-label="Add Production Line Step"
+                        onClick={handleAddRoute}
+                        className="inline-flex items-center gap-1.5 h-8 text-xs rounded-lg cursor-pointer"
+                    >
+                        <Plus className="h-3.5 w-3.5" /> Add Production Line Step
+                    </Button>
+                )}
+            </div>
 
             {editedRoutes.length === 0 ? (
                 <div className="flex flex-col items-center justify-center p-12 rounded-xl border border-dashed bg-muted/5 border-muted text-center space-y-2">
@@ -937,14 +900,14 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                         {(() => {
                                             const stepCap = bottleneckCalc.stepCapacities.find(s => s.stepIndex === index);
                                             if (stepCap?.isCapped) {
-                                                const batchCapDisplay = stepCap.maxStepBatchCapacity ? `${stepCap.maxStepBatchCapacity.toFixed(2)} ${unitShortcut} total • ` : "";
+                                                const ratedDisplay = stepCap.maxStepBatchCapacity ? `Rated: ${stepCap.maxStepBatchCapacity.toFixed(2)} ${unitShortcut}` : "";
                                                 return (
                                                     <span
                                                         className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full"
-                                                        title={`Recipe throughput (${stepCap.calculatedRate.toFixed(2)} ${unitShortcut}/hr) exceeds workstation capacity (${stepCap.workCenterCapacity?.toFixed(2)} ${unitShortcut}/hr). Max batch for ${stepCap.runHours.toFixed(2)} hrs run time: ${stepCap.maxStepBatchCapacity?.toFixed(2)} ${unitShortcut}. Capped at ${stepCap.hourlyRate.toFixed(2)} ${unitShortcut}/hr.`}
+                                                        title={`Entered batch (${stepCap.stepBatchSize} ${unitShortcut}) exceeds workstation rated capacity (${stepCap.workCenterCapacity?.toFixed(2)} ${unitShortcut}/hr × ${stepCap.runHours.toFixed(2)} hrs = ${stepCap.maxStepBatchCapacity?.toFixed(2)} ${unitShortcut}). Calculations use your entered batch size.`}
                                                     >
                                                         <AlertCircle className="h-3 w-3" />
-                                                        Capped at Workstation Capacity ({batchCapDisplay}{stepCap.hourlyRate.toFixed(2)} {unitShortcut}/hr)
+                                                        Above Rated Capacity{ratedDisplay ? ` (${ratedDisplay})` : ""}
                                                     </span>
                                                 );
                                             }
@@ -1022,22 +985,31 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                             disabled={isVersionLocked}
                                             onValueChange={(val) => {
                                                 const parsedWcId = val ? parseInt(val, 10) : null;
-                                                handleUpdateRoute(r.route_id, "work_center_id", parsedWcId);
-                                                const selectedWorkCenter = workCenters.find(wc => wc.work_center_id === parsedWcId);
-                                                if (selectedWorkCenter) {
-                                                    if (!stepLineId && selectedWorkCenter.production_line_id) {
-                                                        handleUpdateRoute(r.route_id, "production_line_id", selectedWorkCenter.production_line_id);
-                                                        if (selectedWorkCenter.production_line_name) {
-                                                            handleUpdateRoute(r.route_id, "production_line_name", selectedWorkCenter.production_line_name);
-                                                        }
-                                                    }
-                                                    if (selectedWorkCenter.capacity_per_hour) {
-                                                        // Capacity applies to RUN time only: setup produces nothing.
-                                                        const runDuration = Number(r.run_time_hours) > 0 ? Number(r.run_time_hours) : 1;
-                                                        const dynamicBatchCap = parseFloat((Number(selectedWorkCenter.capacity_per_hour) * runDuration).toFixed(4));
-                                                        handleUpdateRoute(r.route_id, "step_batch_size", dynamicBatchCap);
-                                                    }
-                                                }
+                                                const selectedWorkCenter = parsedWcId
+                                                    ? workCenters.find(wc => wc.work_center_id === parsedWcId)
+                                                    : null;
+                                                const runHours = Number(r.run_time_hours) || 0;
+                                                const cap = Number(selectedWorkCenter?.capacity_per_hour) || 0;
+                                                const nextBatchSize = cap > 0 && runHours > 0
+                                                    ? parseFloat((cap * runHours).toFixed(4))
+                                                    : 0;
+
+                                                setEditedRoutes(prev => prev.map(item => {
+                                                    if (item.route_id !== r.route_id) return item;
+                                                    return {
+                                                        ...item,
+                                                        work_center_id: parsedWcId,
+                                                        production_line_id: !stepLineId && selectedWorkCenter?.production_line_id
+                                                            ? selectedWorkCenter.production_line_id
+                                                            : item.production_line_id,
+                                                        production_line_name: !stepLineId && selectedWorkCenter?.production_line_id && selectedWorkCenter.production_line_name
+                                                            ? selectedWorkCenter.production_line_name
+                                                            : item.production_line_name,
+                                                        step_batch_size: nextBatchSize,
+                                                        batch_capacity: nextBatchSize
+                                                    };
+                                                }));
+                                                setHasUnsavedChanges(true);
                                             }}
                                             placeholder={stepLineId ? "Select machine on line..." : "Select Work Center..."}
                                             className={`h-9 text-xs ${!r.work_center_id ? "border-red-500 focus:ring-red-500" : ""}`}
@@ -1061,134 +1033,160 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                     {/* Setup Time */}
                                     <div className="space-y-1.5">
                                         <label htmlFor={`setup-time-h-${r.route_id}`} className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide flex items-center gap-1">
-                                            <Clock className="h-3 w-3" /> Setup Time (hh&quot;mm&quot;ss)
+                                            <Clock className="h-3 w-3" /> Setup Time (hh:mm:ss)
                                         </label>
-                                        <div className="flex items-center gap-1 bg-slate-950/20 px-2 h-9 rounded-lg border border-muted focus-within:ring-1 focus-within:ring-primary focus-within:bg-background w-full">
+                                        <div className={`grid grid-cols-3 divide-x divide-border h-9 w-full rounded-lg border border-border bg-background overflow-hidden focus-within:ring-1 focus-within:ring-primary transition-all ${isVersionLocked ? "opacity-50 bg-muted/30" : ""}`}>
                                             {/* Hours */}
-                                            <input
-                                                id={`setup-time-h-${r.route_id}`}
-                                                aria-label={`Setup time hours for step ${stepNum}`}
-                                                type="number"
-                                                min="0"
-                                                disabled={isVersionLocked}
-                                                value={Math.floor(Math.round((r.setup_time_hours || 0) * 3600) / 3600) || ""}
-                                                onChange={(e) => {
-                                                    const h = parseInt(e.target.value) || 0;
-                                                    const totalS = Math.round((r.setup_time_hours || 0) * 3600);
-                                                    const currentMins = Math.floor((totalS % 3600) / 60);
-                                                    const currentSecs = totalS % 60;
-                                                    handleUpdateRoute(r.route_id, "setup_time_hours", h + (currentMins / 60) + (currentSecs / 3600));
-                                                }}
-                                                className="w-10 bg-transparent border-0 outline-hidden p-0 text-xs text-right text-foreground focus:ring-0 placeholder:text-muted-foreground/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                                                placeholder="0"
-                                            />
-                                            <span className="text-muted-foreground/30 font-bold select-none">&quot;</span>
+                                            <label htmlFor={`setup-time-h-${r.route_id}`} className="flex items-center px-2 gap-1 cursor-text">
+                                                <input
+                                                    id={`setup-time-h-${r.route_id}`}
+                                                    aria-label={`Setup time hours for step ${stepNum}`}
+                                                    type="number"
+                                                    min="0"
+                                                    disabled={isVersionLocked}
+                                                    value={Math.floor(Math.round((r.setup_time_hours || 0) * 3600) / 3600) || ""}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                                    onChange={(e) => {
+                                                        const h = parseInt(e.target.value) || 0;
+                                                        const totalS = Math.round((r.setup_time_hours || 0) * 3600);
+                                                        const currentMins = Math.floor((totalS % 3600) / 60);
+                                                        const currentSecs = totalS % 60;
+                                                        handleUpdateRoute(r.route_id, "setup_time_hours", h + (currentMins / 60) + (currentSecs / 3600));
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent border-0 outline-hidden p-0 text-xs text-right tabular-nums text-foreground focus:ring-0 placeholder:text-muted-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
+                                                    placeholder="0"
+                                                />
+                                                <span className="text-[10px] font-medium text-muted-foreground select-none shrink-0">h</span>
+                                            </label>
                                             {/* Minutes */}
-                                            <input
-                                                id={`setup-time-m-${r.route_id}`}
-                                                aria-label={`Setup time minutes for step ${stepNum}`}
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                disabled={isVersionLocked}
-                                                value={Math.floor((Math.round((r.setup_time_hours || 0) * 3600) % 3600) / 60) || ""}
-                                                onChange={(e) => {
-                                                    const m = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
-                                                    const totalS = Math.round((r.setup_time_hours || 0) * 3600);
-                                                    const currentHrs = Math.floor(totalS / 3600);
-                                                    const currentSecs = totalS % 60;
-                                                    handleUpdateRoute(r.route_id, "setup_time_hours", currentHrs + (m / 60) + (currentSecs / 3600));
-                                                }}
-                                                className="w-6 bg-transparent border-0 outline-hidden p-0 text-xs text-center text-foreground focus:ring-0 placeholder:text-muted-foreground/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                                                placeholder="00"
-                                            />
-                                            <span className="text-muted-foreground/30 font-bold select-none">&quot;</span>
+                                            <label htmlFor={`setup-time-m-${r.route_id}`} className="flex items-center px-2 gap-1 cursor-text">
+                                                <input
+                                                    id={`setup-time-m-${r.route_id}`}
+                                                    aria-label={`Setup time minutes for step ${stepNum}`}
+                                                    type="number"
+                                                    min="0"
+                                                    max="59"
+                                                    disabled={isVersionLocked}
+                                                    value={Math.floor((Math.round((r.setup_time_hours || 0) * 3600) % 3600) / 60) || ""}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                                    onChange={(e) => {
+                                                        const m = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
+                                                        const totalS = Math.round((r.setup_time_hours || 0) * 3600);
+                                                        const currentHrs = Math.floor(totalS / 3600);
+                                                        const currentSecs = totalS % 60;
+                                                        handleUpdateRoute(r.route_id, "setup_time_hours", currentHrs + (m / 60) + (currentSecs / 3600));
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent border-0 outline-hidden p-0 text-xs text-right tabular-nums text-foreground focus:ring-0 placeholder:text-muted-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
+                                                    placeholder="00"
+                                                />
+                                                <span className="text-[10px] font-medium text-muted-foreground select-none shrink-0">m</span>
+                                            </label>
                                             {/* Seconds */}
-                                            <input
-                                                id={`setup-time-s-${r.route_id}`}
-                                                aria-label={`Setup time seconds for step ${stepNum}`}
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                disabled={isVersionLocked}
-                                                value={Math.round((r.setup_time_hours || 0) * 3600) % 60 || ""}
-                                                onChange={(e) => {
-                                                    const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
-                                                    const totalS = Math.round((r.setup_time_hours || 0) * 3600);
-                                                    const currentHrs = Math.floor(totalS / 3600);
-                                                    const currentMins = Math.floor((totalS % 3600) / 60);
-                                                    handleUpdateRoute(r.route_id, "setup_time_hours", currentHrs + (currentMins / 60) + (s / 3600));
-                                                }}
-                                                className="w-6 bg-transparent border-0 outline-hidden p-0 text-xs text-left text-foreground focus:ring-0 placeholder:text-muted-foreground/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                                                placeholder="00"
-                                            />
+                                            <label htmlFor={`setup-time-s-${r.route_id}`} className="flex items-center px-2 gap-1 cursor-text">
+                                                <input
+                                                    id={`setup-time-s-${r.route_id}`}
+                                                    aria-label={`Setup time seconds for step ${stepNum}`}
+                                                    type="number"
+                                                    min="0"
+                                                    max="59"
+                                                    disabled={isVersionLocked}
+                                                    value={Math.round((r.setup_time_hours || 0) * 3600) % 60 || ""}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                                    onChange={(e) => {
+                                                        const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
+                                                        const totalS = Math.round((r.setup_time_hours || 0) * 3600);
+                                                        const currentHrs = Math.floor(totalS / 3600);
+                                                        const currentMins = Math.floor((totalS % 3600) / 60);
+                                                        handleUpdateRoute(r.route_id, "setup_time_hours", currentHrs + (currentMins / 60) + (s / 3600));
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent border-0 outline-hidden p-0 text-xs text-right tabular-nums text-foreground focus:ring-0 placeholder:text-muted-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
+                                                    placeholder="00"
+                                                />
+                                                <span className="text-[10px] font-medium text-muted-foreground select-none shrink-0">s</span>
+                                            </label>
                                         </div>
                                     </div>
 
                                     {/* Run Time */}
                                     <div className="space-y-1.5">
                                         <label htmlFor={`run-time-h-${r.route_id}`} className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide flex items-center gap-1">
-                                            <Clock className="h-3 w-3" /> Run Time (hh&quot;mm&quot;ss)
+                                            <Clock className="h-3 w-3" /> Run Time (hh:mm:ss)
                                         </label>
-                                        <div className="flex items-center gap-1 bg-slate-950/20 px-2 h-9 rounded-lg border border-muted focus-within:ring-1 focus-within:ring-primary focus-within:bg-background w-full">
+                                        <div className={`grid grid-cols-3 divide-x divide-border h-9 w-full rounded-lg border border-border bg-background overflow-hidden focus-within:ring-1 focus-within:ring-primary transition-all ${isVersionLocked ? "opacity-50 bg-muted/30" : ""}`}>
                                             {/* Hours */}
-                                            <input
-                                                id={`run-time-h-${r.route_id}`}
-                                                aria-label={`Run time hours for step ${stepNum}`}
-                                                type="number"
-                                                min="0"
-                                                disabled={isVersionLocked}
-                                                value={Math.floor(Math.round((r.run_time_hours || 0) * 3600) / 3600) || ""}
-                                                onChange={(e) => {
-                                                    const h = parseInt(e.target.value) || 0;
-                                                    const totalS = Math.round((r.run_time_hours || 0) * 3600);
-                                                    const currentMins = Math.floor((totalS % 3600) / 60);
-                                                    const currentSecs = totalS % 60;
-                                                    handleUpdateRoute(r.route_id, "run_time_hours", h + (currentMins / 60) + (currentSecs / 3600));
-                                                }}
-                                                className="w-10 bg-transparent border-0 outline-hidden p-0 text-xs text-right text-foreground focus:ring-0 placeholder:text-muted-foreground/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                                                placeholder="0"
-                                            />
-                                            <span className="text-muted-foreground/30 font-bold select-none">&quot;</span>
+                                            <label htmlFor={`run-time-h-${r.route_id}`} className="flex items-center px-2 gap-1 cursor-text">
+                                                <input
+                                                    id={`run-time-h-${r.route_id}`}
+                                                    aria-label={`Run time hours for step ${stepNum}`}
+                                                    type="number"
+                                                    min="0"
+                                                    disabled={isVersionLocked}
+                                                    value={Math.floor(Math.round((r.run_time_hours || 0) * 3600) / 3600) || ""}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                                    onChange={(e) => {
+                                                        const h = parseInt(e.target.value) || 0;
+                                                        const totalS = Math.round((r.run_time_hours || 0) * 3600);
+                                                        const currentMins = Math.floor((totalS % 3600) / 60);
+                                                        const currentSecs = totalS % 60;
+                                                        handleUpdateRoute(r.route_id, "run_time_hours", h + (currentMins / 60) + (currentSecs / 3600));
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent border-0 outline-hidden p-0 text-xs text-right tabular-nums text-foreground focus:ring-0 placeholder:text-muted-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
+                                                    placeholder="0"
+                                                />
+                                                <span className="text-[10px] font-medium text-muted-foreground select-none shrink-0">h</span>
+                                            </label>
                                             {/* Minutes */}
-                                            <input
-                                                id={`run-time-m-${r.route_id}`}
-                                                aria-label={`Run time minutes for step ${stepNum}`}
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                disabled={isVersionLocked}
-                                                value={Math.floor((Math.round((r.run_time_hours || 0) * 3600) % 3600) / 60) || ""}
-                                                onChange={(e) => {
-                                                    const m = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
-                                                    const totalS = Math.round((r.run_time_hours || 0) * 3600);
-                                                    const currentHrs = Math.floor(totalS / 3600);
-                                                    const currentSecs = totalS % 60;
-                                                    handleUpdateRoute(r.route_id, "run_time_hours", currentHrs + (m / 60) + (currentSecs / 3600));
-                                                }}
-                                                className="w-6 bg-transparent border-0 outline-hidden p-0 text-xs text-center text-foreground focus:ring-0 placeholder:text-muted-foreground/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                                                placeholder="00"
-                                            />
-                                            <span className="text-muted-foreground/30 font-bold select-none">&quot;</span>
+                                            <label htmlFor={`run-time-m-${r.route_id}`} className="flex items-center px-2 gap-1 cursor-text">
+                                                <input
+                                                    id={`run-time-m-${r.route_id}`}
+                                                    aria-label={`Run time minutes for step ${stepNum}`}
+                                                    type="number"
+                                                    min="0"
+                                                    max="59"
+                                                    disabled={isVersionLocked}
+                                                    value={Math.floor((Math.round((r.run_time_hours || 0) * 3600) % 3600) / 60) || ""}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                                    onChange={(e) => {
+                                                        const m = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
+                                                        const totalS = Math.round((r.run_time_hours || 0) * 3600);
+                                                        const currentHrs = Math.floor(totalS / 3600);
+                                                        const currentSecs = totalS % 60;
+                                                        handleUpdateRoute(r.route_id, "run_time_hours", currentHrs + (m / 60) + (currentSecs / 3600));
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent border-0 outline-hidden p-0 text-xs text-right tabular-nums text-foreground focus:ring-0 placeholder:text-muted-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
+                                                    placeholder="00"
+                                                />
+                                                <span className="text-[10px] font-medium text-muted-foreground select-none shrink-0">m</span>
+                                            </label>
                                             {/* Seconds */}
-                                            <input
-                                                id={`run-time-s-${r.route_id}`}
-                                                aria-label={`Run time seconds for step ${stepNum}`}
-                                                type="number"
-                                                min="0"
-                                                max="59"
-                                                disabled={isVersionLocked}
-                                                value={Math.round((r.run_time_hours || 0) * 3600) % 60 || ""}
-                                                onChange={(e) => {
-                                                    const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
-                                                    const totalS = Math.round((r.run_time_hours || 0) * 3600);
-                                                    const currentHrs = Math.floor(totalS / 3600);
-                                                    const currentMins = Math.floor((totalS % 3600) / 60);
-                                                    handleUpdateRoute(r.route_id, "run_time_hours", currentHrs + (currentMins / 60) + (s / 3600));
-                                                }}
-                                                className="w-6 bg-transparent border-0 outline-hidden p-0 text-xs text-left text-foreground focus:ring-0 placeholder:text-muted-foreground/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                                                placeholder="00"
-                                            />
+                                            <label htmlFor={`run-time-s-${r.route_id}`} className="flex items-center px-2 gap-1 cursor-text">
+                                                <input
+                                                    id={`run-time-s-${r.route_id}`}
+                                                    aria-label={`Run time seconds for step ${stepNum}`}
+                                                    type="number"
+                                                    min="0"
+                                                    max="59"
+                                                    disabled={isVersionLocked}
+                                                    value={Math.round((r.run_time_hours || 0) * 3600) % 60 || ""}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                                    onChange={(e) => {
+                                                        const s = Math.min(59, Math.max(0, parseInt(e.target.value) || 0));
+                                                        const totalS = Math.round((r.run_time_hours || 0) * 3600);
+                                                        const currentHrs = Math.floor(totalS / 3600);
+                                                        const currentMins = Math.floor((totalS % 3600) / 60);
+                                                        handleUpdateRoute(r.route_id, "run_time_hours", currentHrs + (currentMins / 60) + (s / 3600));
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent border-0 outline-hidden p-0 text-xs text-right tabular-nums text-foreground focus:ring-0 placeholder:text-muted-foreground/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
+                                                    placeholder="00"
+                                                />
+                                                <span className="text-[10px] font-medium text-muted-foreground select-none shrink-0">s</span>
+                                            </label>
                                         </div>
                                     </div>
 
@@ -1208,9 +1206,9 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                                             disabled={isVersionLocked}
                                                             onClick={() => handleUpdateRoute(r.route_id, "step_batch_size", stepCap.maxStepBatchCapacity)}
                                                             className={`text-[9px] normal-case hover:underline cursor-pointer disabled:cursor-not-allowed ${stepCap.isCapped ? "text-amber-600 dark:text-amber-400 font-bold" : "text-muted-foreground font-semibold"}`}
-                                                            title={`Workstation rate (${stepCap.workCenterCapacity}/hr) × Run time (${stepCap.runHours.toFixed(2)}h, setup excluded) = ${stepCap.maxStepBatchCapacity.toFixed(2)} ${unitShortcut}. Click to apply cap.`}
+                                                            title={`Workstation rated output (${stepCap.workCenterCapacity}/hr × ${stepCap.runHours.toFixed(2)} hrs run time, setup excluded). Click to apply rated value.`}
                                                         >
-                                                            Cap: {stepCap.maxStepBatchCapacity.toFixed(2)} {unitShortcut}
+                                                            Rated: {stepCap.maxStepBatchCapacity.toFixed(2)} {unitShortcut}
                                                         </button>
                                                     );
                                                 }
@@ -1221,8 +1219,9 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                             id={`step-batch-size-${r.route_id}`}
                                             aria-label={`Step batch size for step ${stepNum}`}
                                             type="number"
+                                            placeholder="0"
                                             disabled={isVersionLocked}
-                                            value={r.step_batch_size === undefined || r.step_batch_size === null || isNaN(r.step_batch_size as number) ? "" : r.step_batch_size}
+                                            value={r.step_batch_size === undefined || r.step_batch_size === null || isNaN(r.step_batch_size as number) || Number(r.step_batch_size) <= 0 ? "" : r.step_batch_size}
                                             onFocus={(e) => e.target.select()}
                                             onClick={(e) => (e.target as HTMLInputElement).select()}
                                             onChange={(e) => {
@@ -1232,7 +1231,7 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                             onBlur={(e) => {
                                                 const num = parseFloat(e.target.value);
                                                 if (isNaN(num) || num <= 0) {
-                                                    handleUpdateRoute(r.route_id, "step_batch_size", 1);
+                                                    handleUpdateRoute(r.route_id, "step_batch_size", 0);
                                                 }
                                             }}
                                             className="w-full h-9 px-2.5 rounded-lg border border-muted bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:bg-muted/30"
@@ -1240,8 +1239,8 @@ export const RoutesBOMTab: React.FC<RoutesBOMTabProps> = ({
                                         {(() => {
                                             const sc = bottleneckCalc.stepCapacities.find(s => s.stepIndex === index);
                                             return sc?.maxStepBatchCapacity && Number(r.step_batch_size) > sc.maxStepBatchCapacity + 0.01 ? (
-                                                <span className="text-[10px] font-semibold text-red-600 block leading-tight">
-                                                    Exceeds workstation capacity. Machine time is based on {sc.maxStepBatchCapacity.toFixed(2)} {unitShortcut}.
+                                                <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 block leading-tight">
+                                                    Exceeds rated workstation capacity ({sc.maxStepBatchCapacity.toFixed(2)} {unitShortcut}). Using your entered batch size.
                                                 </span>
                                             ) : null;
                                         })()}

@@ -10,10 +10,6 @@ import {
     Package,
     Save,
     Loader2,
-    GitFork,
-    Briefcase,
-    Calculator,
-    ClipboardCheck,
     ChevronLeft,
     ChevronRight,
     ChevronDown,
@@ -21,7 +17,7 @@ import {
     AlertCircle,
     RotateCcw,
     Pencil,
-    X,
+    ArrowLeft,
     ChevronsUpDown,
     Check,
     Star
@@ -117,10 +113,12 @@ export default function FinishedGoodsRegistrationModule() {
     const [currentPage, setCurrentPage] = useState(1);
     const [collapsedFamilies, setCollapsedFamilies] = useState<Record<string, boolean>>({});
 
-    // Edit Modal states
+    // Product Details page states
     const [editingProductId, setEditingProductId] = useState<string | null>(null);
     const [editedDetails, setEditedDetails] = useState<Partial<Product>>({});
     const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+    const [isEditingDetails, setIsEditingDetails] = useState(false);
+    const closingDetailRef = React.useRef(false);
 
     // Register Modal states
     const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
@@ -163,36 +161,57 @@ export default function FinishedGoodsRegistrationModule() {
         loadAllData();
     }, [loadAllData]);
 
-    const openEditModal = useCallback((prod: Product) => {
+    const openProductDetails = useCallback((prod: Product) => {
+        closingDetailRef.current = false;
         setEditingProductId(prod.id);
         setEditedDetails({ ...prod });
         setEditFieldErrors({});
-    }, []);
+        setIsEditingDetails(false);
+        if (requestedProductId !== prod.id) {
+            router.replace(`/mm/inventory-warehousing/finished-goods-master/finished-goods-registration?productId=${encodeURIComponent(prod.id)}`);
+        }
+    }, [requestedProductId, router]);
 
-    const closeEditModal = useCallback(() => {
+    const closeProductDetails = useCallback(() => {
+        closingDetailRef.current = true;
         setEditingProductId(null);
         setEditedDetails({});
         setEditFieldErrors({});
+        setIsEditingDetails(false);
         if (requestedProductId) {
             router.replace("/mm/inventory-warehousing/finished-goods-master/finished-goods-registration");
         }
     }, [requestedProductId, router]);
 
-    // Auto-open product modal when navigated directly with ?productId=
+    // Auto-open product details page when navigated directly with ?productId=
     useEffect(() => {
-        if (!requestedProductId || products.length === 0) return;
+        if (!requestedProductId) {
+            closingDetailRef.current = false;
+            return;
+        }
+        if (closingDetailRef.current || products.length === 0) return;
         const found = products.find(p => p.id === requestedProductId || p.sku === requestedProductId);
-        if (found) {
+        if (found && editingProductId !== found.id) {
             queueMicrotask(() => {
-                openEditModal(found);
+                setEditingProductId(found.id);
+                setEditedDetails({ ...found });
+                setEditFieldErrors({});
+                setIsEditingDetails(false);
             });
         }
-    }, [requestedProductId, products, openEditModal]);
+    }, [requestedProductId, products, editingProductId]);
 
     const selectedProduct = useMemo(
         () => (editingProductId ? products.find(p => p.id === editingProductId) || null : null),
         [products, editingProductId]
     );
+
+    const cancelEditMode = useCallback(() => {
+        if (!selectedProduct) return;
+        setEditedDetails({ ...selectedProduct });
+        setEditFieldErrors({});
+        setIsEditingDetails(false);
+    }, [selectedProduct]);
 
     const brandMap = useMemo(() => new Map(brands.map(b => [b.brand_id, b.brand_name])), [brands]);
     const categoryMap = useMemo(() => new Map(categories.map(c => [c.category_id, c.category_name])), [categories]);
@@ -369,7 +388,10 @@ export default function FinishedGoodsRegistrationModule() {
             toast.success("Product details saved successfully.");
             const refreshed = await fetchFinishedGoodsProducts();
             setProducts(refreshed);
-            closeEditModal();
+            const updated = refreshed.find(p => p.id === selectedProduct.id);
+            setEditedDetails(updated ? { ...updated } : { ...selectedProduct, ...editedDetails });
+            setEditFieldErrors({});
+            setIsEditingDetails(false);
         } catch (err) {
             const typed = err as Error & { fields?: Record<string, string> };
             if (typed.fields) setEditFieldErrors(typed.fields);
@@ -542,6 +564,149 @@ export default function FinishedGoodsRegistrationModule() {
 
     return (
         <div className="space-y-4">
+            <AnimatePresence mode="wait">
+                {selectedProduct ? (
+                    <motion.div
+                        key={`detail-${selectedProduct.id}`}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-4"
+                    >
+                        {/* Full-Page Product Details Header */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
+                            <div className="min-w-0 space-y-1.5">
+                                <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={closeProductDetails}
+                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition cursor-pointer disabled:opacity-50"
+                                >
+                                    <ArrowLeft className="h-3.5 w-3.5" />
+                                    Back to Finished Goods Registration
+                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <h1 className="text-lg font-bold tracking-tight truncate">
+                                        {selectedProduct.sku} — {selectedProduct.title}
+                                    </h1>
+                                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                        isEditingDetails
+                                            ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                            : "border-primary/25 bg-primary/10 text-primary"
+                                    }`}>
+                                        {isEditingDetails ? "Editing" : "View Mode"}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                {!isEditingDetails ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsEditingDetails(true)}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 transition cursor-pointer"
+                                    >
+                                        <Pencil className="h-3.5 w-3.5" />
+                                        Edit Product
+                                    </button>
+                                ) : (
+                                    <>
+                                        {hasChanges && (
+                                            <span className="text-xs font-medium text-amber-600 dark:text-amber-400 mr-1">
+                                                Unsaved changes
+                                            </span>
+                                        )}
+                                        <button
+                                            type="button"
+                                            disabled={saving}
+                                            onClick={cancelEditMode}
+                                            className="rounded-lg border bg-background px-3.5 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={saving || !hasChanges}
+                                            onClick={handleSaveProductDetails}
+                                            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                                        >
+                                            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                            Save Changes
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Full-Page Product Details Content */}
+                        <div className="rounded-xl border bg-card p-5 shadow-2xs">
+                            <ProductDetailsTab
+                                editedDetails={editedDetails}
+                                editFieldErrors={editFieldErrors}
+                                handleDetailChange={handleDetailChange}
+                                customOverhead={0}
+                                handleCustomOverheadChange={() => {}}
+                                selectedProduct={selectedProduct}
+                                units={units}
+                                brands={brands}
+                                categories={categories}
+                                classes={classes}
+                                segments={segments}
+                                sections={sections}
+                                handleCreateBrand={handleCreateBrand}
+                                handleCreateCategory={handleCreateCategory}
+                                handleCreateClass={handleCreateClass}
+                                handleCreateSegment={handleCreateSegment}
+                                handleCreateSection={handleCreateSection}
+                                products={products}
+                                derivedCostPerUnit={selectedProduct.cost_per_unit}
+                                readOnly={!isEditingDetails}
+                                onSelectProduct={openProductDetails}
+                            />
+                        </div>
+
+                        {/* Bottom Edit Action Bar */}
+                        {isEditingDetails && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-5 py-3.5 shadow-2xs">
+                                <div>
+                                    {hasChanges && (
+                                        <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                                            Unsaved changes
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={cancelEditMode}
+                                        className="rounded-lg border bg-background px-3.5 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={saving || !hasChanges}
+                                        onClick={handleSaveProductDetails}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                                    >
+                                        {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                                        Save Changes
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </motion.div>
+                ) : (
+                    <motion.div
+                        key="list-view"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-4"
+                    >
             {/* Page Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-2xs">
                 <div className="space-y-0.5">
@@ -550,7 +715,7 @@ export default function FinishedGoodsRegistrationModule() {
                         Finished Goods Registration
                     </h1>
                     <p className="text-xs text-muted-foreground">
-                        Register and maintain Finished Good master records. Click any product row to edit details or jump to its BOM, Direct Labor, Overhead, and Summary.
+                        Select a product row to view its details, then choose Edit Product to make changes.
                     </p>
                 </div>
                 <button
@@ -769,7 +934,6 @@ export default function FinishedGoodsRegistrationModule() {
                                     <th className="px-4 py-3 text-right">Target Price</th>
                                     <th className="px-4 py-3">Status</th>
                                     <th className="px-4 py-3">Primary Version</th>
-                                    <th className="px-4 py-3 text-right">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y">
@@ -784,7 +948,7 @@ export default function FinishedGoodsRegistrationModule() {
                                                 initial={{ opacity: 0, y: -5 }}
                                                 animate={{ opacity: 1, y: 0 }}
                                                 transition={{ delay: Math.min(fIdx * 0.025, 0.2) }}
-                                                onClick={() => openEditModal(parent)}
+                                                onClick={() => openProductDetails(parent)}
                                                 className="hover:bg-muted/30 transition cursor-pointer"
                                             >
                                                 <td className="px-4 py-3 font-semibold font-mono whitespace-nowrap">
@@ -813,7 +977,12 @@ export default function FinishedGoodsRegistrationModule() {
                                                 </td>
                                                 <td className="px-4 py-3">
                                                     <div className="flex flex-wrap items-center gap-1.5">
-                                                        <span className="font-semibold text-foreground">{parent.title}</span>
+                                                        <button
+                                                            type="button"
+                                                            className="cursor-pointer rounded text-left font-semibold text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-primary"
+                                                        >
+                                                            {parent.title}
+                                                        </button>
                                                         {children.length > 0 && (
                                                             <span className="rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                                                                 {children.length} variant{children.length === 1 ? "" : "s"}
@@ -845,9 +1014,10 @@ export default function FinishedGoodsRegistrationModule() {
                                                         {parent.status}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                                <td className="px-4 py-3 whitespace-nowrap">
                                                     {primaryVersionsMap[parent.id] ? (
                                                         <Link
+                                                            onClick={(e) => e.stopPropagation()}
                                                             href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-summary?productId=${encodeURIComponent(parent.id)}&versionId=${primaryVersionsMap[parent.id].version_id}`}
                                                             className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
                                                             title="Open Primary Version in Summary"
@@ -859,18 +1029,6 @@ export default function FinishedGoodsRegistrationModule() {
                                                         <span className="text-muted-foreground">-</span>
                                                     )}
                                                 </td>
-                                                <td className="px-4 py-3 text-right">
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            openEditModal(parent);
-                                                        }}
-                                                        className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted transition cursor-pointer"
-                                                    >
-                                                        <Pencil className="h-3 w-3" /> Edit
-                                                    </button>
-                                                </td>
                                             </motion.tr>
 
                                             {!isCollapsed && children.map((child) => {
@@ -879,7 +1037,7 @@ export default function FinishedGoodsRegistrationModule() {
                                                 return (
                                                     <tr
                                                         key={child.id}
-                                                        onClick={() => openEditModal(child)}
+                                                        onClick={() => openProductDetails(child)}
                                                         className="bg-muted/20 hover:bg-muted/40 transition cursor-pointer"
                                                     >
                                                         <td className="px-4 py-2.5 font-mono whitespace-nowrap">
@@ -890,7 +1048,12 @@ export default function FinishedGoodsRegistrationModule() {
                                                         </td>
                                                         <td className="px-4 py-2.5">
                                                             <div className="flex flex-wrap items-center gap-1.5">
-                                                                <span className="font-medium text-foreground">{child.title}</span>
+                                                                <button
+                                                                    type="button"
+                                                                    className="cursor-pointer rounded text-left font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-primary"
+                                                                >
+                                                                    {child.title}
+                                                                </button>
                                                                 <span className="rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                                                                     Variant
                                                                 </span>
@@ -920,9 +1083,10 @@ export default function FinishedGoodsRegistrationModule() {
                                                                 {child.status}
                                                             </span>
                                                         </td>
-                                                        <td className="px-4 py-2.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                                        <td className="px-4 py-2.5 whitespace-nowrap">
                                                             {primaryVersionsMap[child.id] ? (
                                                                 <Link
+                                                                    onClick={(e) => e.stopPropagation()}
                                                                     href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-summary?productId=${encodeURIComponent(child.id)}&versionId=${primaryVersionsMap[child.id].version_id}`}
                                                                     className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
                                                                     title="Open Primary Version in Summary"
@@ -933,18 +1097,6 @@ export default function FinishedGoodsRegistrationModule() {
                                                             ) : (
                                                                 <span className="text-muted-foreground">-</span>
                                                             )}
-                                                        </td>
-                                                        <td className="px-4 py-2.5 text-right">
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    openEditModal(child);
-                                                                }}
-                                                                className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted transition cursor-pointer"
-                                                            >
-                                                                <Pencil className="h-3 w-3" /> Edit
-                                                            </button>
                                                         </td>
                                                     </tr>
                                                 );
@@ -984,120 +1136,6 @@ export default function FinishedGoodsRegistrationModule() {
                     </div>
                 )}
             </div>
-
-            {/* Edit Product Details Modal */}
-            <AnimatePresence>
-                {selectedProduct && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-                    >
-                        <motion.div
-                            initial={{ opacity: 0, scale: 0.97, y: 10 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.97, y: 10 }}
-                            className="w-[96vw] max-w-7xl rounded-xl border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
-                        >
-                            {/* Modal Header */}
-                            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b shrink-0">
-                                <div className="min-w-0">
-                                    <h2 className="text-base font-bold truncate">
-                                        {selectedProduct.sku} — {selectedProduct.title}
-                                    </h2>
-                                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
-                                        <span className="text-muted-foreground">Jump to Spec:</span>
-                                        <Link
-                                            href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-bom?productId=${encodeURIComponent(selectedProduct.id)}`}
-                                            className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 font-medium hover:bg-muted"
-                                        >
-                                            <GitFork className="h-3 w-3" /> BOM
-                                        </Link>
-                                        <Link
-                                            href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-direct-labor?productId=${encodeURIComponent(selectedProduct.id)}`}
-                                            className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 font-medium hover:bg-muted"
-                                        >
-                                            <Briefcase className="h-3 w-3" /> Direct Labor
-                                        </Link>
-                                        <Link
-                                            href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-overhead?productId=${encodeURIComponent(selectedProduct.id)}`}
-                                            className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 font-medium hover:bg-muted"
-                                        >
-                                            <Calculator className="h-3 w-3" /> Overhead
-                                        </Link>
-                                        <Link
-                                            href={`/mm/inventory-warehousing/finished-goods-master/finished-goods-summary?productId=${encodeURIComponent(selectedProduct.id)}`}
-                                            className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 font-medium hover:bg-muted"
-                                        >
-                                            <ClipboardCheck className="h-3 w-3" /> Summary
-                                        </Link>
-                                    </div>
-                                </div>
-
-                                <button
-                                    type="button"
-                                    onClick={closeEditModal}
-                                    className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted transition cursor-pointer"
-                                    aria-label="Close modal"
-                                >
-                                    <X className="h-4 w-4" />
-                                </button>
-                            </div>
-
-                            {/* Modal Body */}
-                            <div className="flex-1 overflow-y-auto p-5">
-                                <ProductDetailsTab
-                                    editedDetails={editedDetails}
-                                    editFieldErrors={editFieldErrors}
-                                    handleDetailChange={handleDetailChange}
-                                    customOverhead={0}
-                                    handleCustomOverheadChange={() => {}}
-                                    selectedProduct={selectedProduct}
-                                    units={units}
-                                    brands={brands}
-                                    categories={categories}
-                                    classes={classes}
-                                    segments={segments}
-                                    sections={sections}
-                                    handleCreateBrand={handleCreateBrand}
-                                    handleCreateCategory={handleCreateCategory}
-                                    handleCreateClass={handleCreateClass}
-                                    handleCreateSegment={handleCreateSegment}
-                                    handleCreateSection={handleCreateSection}
-                                    products={products}
-                                    derivedCostPerUnit={selectedProduct.cost_per_unit}
-                                />
-                            </div>
-
-                            {/* Modal Footer */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t bg-muted/20 shrink-0">
-                                <div>
-                                    {hasChanges && (
-                                        <span className="text-xs font-medium text-amber-600 dark:text-amber-400">Unsaved changes</span>
-                                    )}
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={saving}
-                                        onClick={closeEditModal}
-                                        className="rounded-lg border bg-background px-3.5 py-1.5 text-xs font-medium hover:bg-muted transition cursor-pointer"
-                                    >
-                                        Close
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={saving || !hasChanges}
-                                        onClick={handleSaveProductDetails}
-                                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground shadow-2xs hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
-                                    >
-                                        {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                                        Save Product Details
-                                    </button>
-                                </div>
-                            </div>
-                        </motion.div>
                     </motion.div>
                 )}
             </AnimatePresence>
@@ -1112,6 +1150,7 @@ export default function FinishedGoodsRegistrationModule() {
                 setRegisterForm={setRegisterForm}
                 registerFormErrors={registerFormErrors}
                 clearRegisterFormError={clearRegisterFormError}
+                clearAllRegisterFormErrors={() => setRegisterFormErrors({})}
                 handleRegisterProduct={handleRegisterProduct}
                 savingBOM={saving}
                 products={products}

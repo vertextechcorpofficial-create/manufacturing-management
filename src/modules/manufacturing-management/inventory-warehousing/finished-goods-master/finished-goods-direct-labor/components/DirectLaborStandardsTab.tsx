@@ -2,11 +2,15 @@
 "use client";
 
 import React from "react";
-import { Plus, Trash2, Users, Briefcase} from "lucide-react";
+import { Plus, Trash2, Users } from "lucide-react";
 import { VersionLaborPosition } from "../types";
 import { CreatableSelect } from "./CreatableSelect";
 import { Button } from "@/components/ui/button";
-import { calculatePositionBatchCost, calculatePositionCostBreakdown } from "../costing";
+import {
+    calculatePositionBatchCost,
+    calculatePositionCostBreakdown,
+    DEFAULT_OT_MULTIPLIER
+} from "../costing";
 
 interface DirectLaborStandardsTabProps {
     editedVersionDetails: any;
@@ -49,7 +53,7 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
         return Math.max(0.0001, Number(editedVersionDetails?.base_quantity) || 1);
     }, [editedVersionDetails?.base_quantity]);
 
-    // Derived Summary Metrics matching Sheet MPB454G
+    // Derived Summary Metrics
     const totalLaborBatchCost = React.useMemo(() => {
         return versionLaborPositions.reduce((sum, pos) => sum + calculatePositionBatchCost(pos), 0);
     }, [versionLaborPositions]);
@@ -88,6 +92,7 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
             daily_rate: daily,
             hours_required: 8,
             ot_hours: 0,
+            ot_multiplier: DEFAULT_OT_MULTIPLIER,
             include_mandates: true
         };
         const currentList = editedVersionDetails?.labor_positions || [];
@@ -145,31 +150,6 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
 
     return (
         <div className="bg-card border border-border/70 rounded-xl p-5 shadow-xs space-y-5 backdrop-blur-md bg-card/95">
-            {/* Header Title Section */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-border/50 pb-4">
-                <div className="space-y-0.5">
-                    <h3 className="text-base font-bold text-foreground flex items-center gap-2">
-                        <Briefcase className="h-4 w-4 text-primary" /> Direct Labor Standards &amp; Benefits (MPB454G Model)
-                    </h3>
-                    <p className="text-xs text-muted-foreground">
-                        Configure version-level headcount, daily wages, overtime, and employer statutory contributions (SSS, PhilHealth, Pag-IBIG) for batch output ({baseQuantity.toLocaleString()} units).
-                    </p>
-                </div>
-                {!isVersionLocked && (
-                    <Button
-                        id="add-version-labor-pos-btn"
-                        aria-label="Add Direct Labor Standard Position"
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={handleAddVersionLaborPosition}
-                        className="h-8 text-xs border-primary/30 text-primary hover:bg-primary/10 shadow-2xs font-semibold cursor-pointer shrink-0"
-                    >
-                        <Plus className="h-3.5 w-3.5 mr-1" /> Add Position
-                    </Button>
-                )}
-            </div>
-
             {/* KPI Cards Banner */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3 p-3.5 rounded-xl bg-muted/20 border border-border/50 text-xs">
                 <div className="space-y-1">
@@ -192,6 +172,31 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
                     <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Labor Cost / Unit ({baseQuantity.toLocaleString("en-US", { maximumFractionDigits: 4 })} base)</span>
                     <span className="text-sm font-extrabold font-mono text-emerald-600 dark:text-emerald-400">₱{laborCostPerUnit.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}</span>
                 </div>
+            </div>
+
+            {/* Table Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        Manpower Positions ({versionLaborPositions.length})
+                    </h3>
+                    <span className="text-[11px] text-muted-foreground">
+                        Base Batch: {baseQuantity.toLocaleString()} units
+                    </span>
+                </div>
+                {!isVersionLocked && (
+                    <Button
+                        id="add-version-labor-pos-btn"
+                        aria-label="Add Direct Labor Standard Position"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleAddVersionLaborPosition}
+                        className="h-8 text-xs border-primary/30 text-primary hover:bg-primary/10 shadow-2xs font-semibold cursor-pointer shrink-0"
+                    >
+                        <Plus className="h-3.5 w-3.5 mr-1" /> Add Position
+                    </Button>
+                )}
             </div>
 
             {/* Labor Positions Table */}
@@ -231,9 +236,11 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
                                 <th className="py-2.5 px-2 text-center w-28">Category</th>
                                 <th className="py-2.5 px-2 text-center w-16">Headcount</th>
                                 <th className="py-2.5 px-3 text-right w-28">Daily Wage (₱)</th>
-                                <th className="py-2.5 px-2 text-center w-20" title="Overtime hours (paid at 1.25x / 125% regular hourly rate)">
-                                    <div>OT (Hrs)</div>
-                                    <div className="text-[8px] font-normal text-muted-foreground lowercase tracking-normal">@ 1.25x</div>
+                                <th className="py-2.5 px-2 text-center w-20" title="Overtime hours per worker">
+                                    OT (Hrs)
+                                </th>
+                                <th className="py-2.5 px-2 text-center w-28" title="Toggle between normal hourly wage (1.0x) and standard overtime rate (1.25x, Labor Code Art. 87)">
+                                    OT Rate
                                 </th>
                                 <th className="py-2.5 px-3 text-center w-36">Gov Benefits</th>
                                 <th className="py-2.5 px-3 text-right w-32">Position Cost</th>
@@ -251,6 +258,9 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
                                 const mandateTotalPerWorker = perWorker(breakdown.benefits);
 
                                 const batchPositionCost = breakdown.total;
+                                const otMultiplier = breakdown.otMultiplier;
+                                const otRateLabel = otMultiplier === 1 ? "1.0x" : `${otMultiplier}x`;
+                                const isStandardOrFlat = otMultiplier === 1.25 || otMultiplier === 1;
 
                                 return (
                                     <tr key={pos.id || pIdx} className="hover:bg-muted/15 transition-colors">
@@ -337,8 +347,8 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
                                         <td className="py-2 px-2 text-center">
                                             <input
                                                 id={`version-labor-ot-${pIdx}`}
-                                                aria-label={`Overtime hours for position ${pIdx + 1} (paid at 1.25x hourly rate)`}
-                                                title="Overtime hours (paid at 1.25x / 125% regular hourly rate)"
+                                                aria-label={`Overtime hours for position ${pIdx + 1} (paid at ${otRateLabel} hourly rate)`}
+                                                title={`Overtime hours (paid at ${otRateLabel} hourly rate)`}
                                                 type="number"
                                                 step="0.5"
                                                 min="0"
@@ -347,6 +357,56 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
                                                 onChange={(e) => handleUpdateVersionLaborPosition(pIdx, "ot_hours", e.target.value)}
                                                 className="w-12 h-7 text-center font-mono rounded border border-input bg-background px-1 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 disabled:bg-muted/30"
                                             />
+                                        </td>
+
+                                        {/* OT Rate Multiplier Toggle */}
+                                        <td className="py-2 px-2 text-center">
+                                            <div className="inline-flex items-center gap-1">
+                                                <div
+                                                    role="group"
+                                                    aria-label={`Overtime rate for position ${pIdx + 1}`}
+                                                    className={`inline-flex rounded-md border border-border bg-muted/40 p-0.5 ${isVersionLocked ? "opacity-50" : ""}`}
+                                                >
+                                                    <button
+                                                        id={`version-labor-ot-rate-1x-${pIdx}`}
+                                                        type="button"
+                                                        disabled={isVersionLocked}
+                                                        aria-pressed={otMultiplier === 1}
+                                                        title="Normal hourly wage (1.0x)"
+                                                        onClick={() => handleUpdateVersionLaborPosition(pIdx, "ot_multiplier", 1)}
+                                                        className={`rounded px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer disabled:cursor-not-allowed ${
+                                                            otMultiplier === 1
+                                                                ? "bg-primary text-primary-foreground shadow-2xs"
+                                                                : "text-muted-foreground hover:text-foreground"
+                                                        }`}
+                                                    >
+                                                        1.0x
+                                                    </button>
+                                                    <button
+                                                        id={`version-labor-ot-rate-125x-${pIdx}`}
+                                                        type="button"
+                                                        disabled={isVersionLocked}
+                                                        aria-pressed={otMultiplier === 1.25}
+                                                        title="Standard overtime rate (1.25x)"
+                                                        onClick={() => handleUpdateVersionLaborPosition(pIdx, "ot_multiplier", 1.25)}
+                                                        className={`rounded px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer disabled:cursor-not-allowed ${
+                                                            otMultiplier === 1.25
+                                                                ? "bg-primary text-primary-foreground shadow-2xs"
+                                                                : "text-muted-foreground hover:text-foreground"
+                                                        }`}
+                                                    >
+                                                        1.25x
+                                                    </button>
+                                                </div>
+                                                {!isStandardOrFlat && (
+                                                    <span
+                                                        className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                                                        title="Custom overtime multiplier from existing record"
+                                                    >
+                                                        {otRateLabel}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
 
                                         {/* Statutory Benefits Checkbox & Badge */}
@@ -377,7 +437,7 @@ export const DirectLaborStandardsTab: React.FC<DirectLaborStandardsTabProps> = (
                                         {/* Position Cost Display */}
                                         <td
                                             className="py-2 px-3 text-right font-mono font-bold text-foreground cursor-default"
-                                            title={`Base Wage: ₱${breakdown.regularWage.toFixed(2)} | OT (1.25x): ₱${breakdown.otWage.toFixed(2)}${breakdown.benefits > 0 ? ` | Mandates: ₱${breakdown.benefits.toFixed(2)}` : ""}`}
+                                            title={`Base Wage: ₱${breakdown.regularWage.toFixed(2)} | OT (${otRateLabel}): ₱${breakdown.otWage.toFixed(2)}${breakdown.benefits > 0 ? ` | Mandates: ₱${breakdown.benefits.toFixed(2)}` : ""}`}
                                         >
                                             ₱{batchPositionCost.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </td>

@@ -1,6 +1,6 @@
 import { DIRECTUS_URL, headers } from "@/app/api/manufacturing/directus-api";
 import { nowUtcSql } from "@/lib/datetime";
-import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema } from "../versions-helper";
+import { getBOMDetailsForVersion, ensureIsAutoBaseQtyFieldSchema, ensureOtMultiplierFieldSchema, parseOtMultiplier } from "../versions-helper";
 import { syncRoutesAndBOM, syncVersionOverheadItems } from "../../bom-details/bom-details-helper";
 import { materialTypeFromProduct, isMaterialTypeCompatible, type MaterialType } from "@/modules/manufacturing-management/inventory-warehousing/finished-goods-master/finished-goods-bom/material-types";
 
@@ -338,6 +338,7 @@ export async function getDraftById(
             hours_required: Number(p.hours_required || 0),
             daily_rate: Number(p.daily_rate || 0),
             ot_hours: Number(p.ot_hours || 0),
+            ot_multiplier: parseOtMultiplier(p.ot_multiplier),
             include_mandates: Boolean(p.include_mandates ?? 1),
             sss_amount: Number(p.sss_amount || 0),
             phic_amount: Number(p.phic_amount || 0),
@@ -866,6 +867,7 @@ export async function createDraft(options: {
         }
 
         // Clone labor positions
+        if (laborPositions.length > 0) await ensureOtMultiplierFieldSchema();
         for (const p of laborPositions) {
             const posPayload = {
                 draft_id: draftId,
@@ -877,6 +879,7 @@ export async function createDraft(options: {
                 hours_required: Number(p.hours_required || 0),
                 daily_rate: Number(p.daily_rate || 0),
                 ot_hours: Number(p.ot_hours || 0),
+                ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                 include_mandates: p.include_mandates !== undefined ? (p.include_mandates ? 1 : 0) : 1,
                 sss_amount: Number(p.sss_amount || 0),
                 phic_amount: Number(p.phic_amount || 0),
@@ -931,6 +934,16 @@ export async function createDraft(options: {
     };
 }
 
+function normalizeConcurrencyTimestamp(val: unknown): string | null {
+    if (val === null || val === undefined || val === "") return null;
+    const str = String(val).trim();
+    if (!str) return null;
+    const normalized = str.includes("T") ? str : str.replace(" ", "T");
+    const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(normalized);
+    const parsed = Date.parse(hasTz ? normalized : `${normalized}Z`);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : str;
+}
+
 /**
  * Save in-progress draft changes.
  * Rejects if draft is in 'Pending Approval' or terminal status (Applied, Rejected, Cancelled).
@@ -951,9 +964,13 @@ export async function saveDraftDetails(
             overhead_status?: DraftSectionStatus;
             overhead_na_reason?: string | null;
         };
+        expectedBomState?: {
+            bom_status?: DraftSectionStatus | null;
+            bom_updated_at?: string | null;
+        };
     },
     userId?: number | null
-): Promise<{ success: boolean; error?: string; draft?: VersionDraftFull | null; recheckTriggered?: string[] }> {
+): Promise<{ success: boolean; error?: string; conflict?: boolean; draft?: VersionDraftFull | null; recheckTriggered?: string[] }> {
     await ensureDraftSectionReadinessSchema();
     const draftRes = await fetch(`${DIRECTUS_URL}/items/product_manufacturing_version_draft/${draftId}`, { headers, cache: "no-store" });
     if (!draftRes.ok) return { success: false, error: "Draft not found" };
@@ -962,8 +979,29 @@ export async function saveDraftDetails(
     if (draft.status !== "Draft") {
         return {
             success: false,
-            error: `Cannot modify draft: current status is '${draft.status}'. Only 'Draft' status is editable.`
+            conflict: Boolean(data.expectedBomState),
+            error: `Cannot modify draft: current status is '${draft.status}'. Only 'Draft' status is editable.`,
+            draft: data.expectedBomState ? await getDraftById(draftId, { includeDeleted: false }) : undefined
         };
+    }
+
+    if (data.expectedBomState) {
+        const currentBomStatus = draft.bom_status || "Pending";
+        const expectedBomStatus = data.expectedBomState.bom_status || "Pending";
+        const currentBomUpdatedAt = normalizeConcurrencyTimestamp(draft.bom_updated_at);
+        const expectedBomUpdatedAt = normalizeConcurrencyTimestamp(data.expectedBomState.bom_updated_at);
+
+        if (currentBomStatus !== expectedBomStatus || currentBomUpdatedAt !== expectedBomUpdatedAt) {
+            const error = currentBomStatus === "Ready" && expectedBomStatus !== "Ready"
+                ? "Another user already marked this BOM Ready while you were editing. Reload the latest BOM before making further changes."
+                : "Another user updated this BOM while you were editing. Reload the latest BOM to avoid overwriting their changes.";
+            return {
+                success: false,
+                conflict: true,
+                error,
+                draft: await getDraftById(draftId, { includeDeleted: false })
+            };
+        }
     }
 
     const nowIso = nowUtcSql();
@@ -989,6 +1027,16 @@ export async function saveDraftDetails(
     // 1. Update draft header metadata & section readiness
     const headerUpdate: Record<string, unknown> = {};
     let hasHeaderPatch = false;
+    const isBomEdit = Boolean(data.details || data.routes);
+
+    if (isBomEdit) {
+        hasHeaderPatch = true;
+        headerUpdate.bom_updated_by = userId || null;
+        headerUpdate.bom_updated_at = nowIso;
+        if (!data.sectionReadiness?.bom_status && draft.bom_status === "Ready") {
+            headerUpdate.bom_status = "Pending";
+        }
+    }
 
     if (data.details) {
         await ensureIsAutoBaseQtyFieldSchema();
@@ -1370,6 +1418,7 @@ export async function saveDraftDetails(
             }
         }
 
+        if (posPlan.length > 0) await ensureOtMultiplierFieldSchema();
         for (const { incoming: p, targetDraftPosId, isNew } of posPlan) {
             const basePosPayload = {
                 draft_id: draftId,
@@ -1381,6 +1430,7 @@ export async function saveDraftDetails(
                 hours_required: Number(p.hours_required || 0),
                 daily_rate: Number(p.daily_rate || 0),
                 ot_hours: Number(p.ot_hours || 0),
+                ot_multiplier: parseOtMultiplier(p.ot_multiplier),
                 include_mandates: p.include_mandates !== undefined ? (p.include_mandates ? 1 : 0) : 1,
                 sss_amount: Number(p.sss_amount || 0),
                 phic_amount: Number(p.phic_amount || 0),
