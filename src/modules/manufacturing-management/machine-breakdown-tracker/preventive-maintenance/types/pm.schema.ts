@@ -20,11 +20,14 @@ export const createPmRegistrationSchema = z
     .object({
         assetId: z.number().int().positive(),
         title: z.string().trim().min(2, "Maintenance task title is required").max(255),
-        mode: z.enum(["count", "interval", "usage"]),
+        mode: z.enum(["count", "interval", "usage", "specific_days"]),
         timesPerPeriod: z.number().int().positive().nullable().optional(),
         periodUnit: z.enum(["week", "month", "year"]).nullable().optional(),
         everyN: z.number().int().positive().nullable().optional(),
         intervalUnit: z.enum(["days", "weeks", "months", "years"]).nullable().optional(),
+        specificDays: z.array(z.number().int().min(1).max(31)).nullable().optional(),
+        maxDaysPerCycle: z.number().int().min(1).max(31).nullable().optional(),
+        clampToMonthEnd: z.boolean().default(true),
         usageEvery: z.number().int().positive().nullable().optional(),
         meterUnit: z.string().trim().max(32).nullable().optional(),
         meterBaseline: z.number().int().nonnegative().nullable().optional(),
@@ -60,6 +63,24 @@ export const createPmRegistrationSchema = z
                 message: "Specify counter interval and unit.",
                 path: ["usageEvery"],
             });
+        }
+        if (data.mode === "specific_days") {
+            const days = data.specificDays ?? [];
+            if (days.length === 0) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: "Select at least one calendar day for Specific days mode.",
+                    path: ["specificDays"],
+                });
+            }
+            const maxDays = data.maxDaysPerCycle ?? 2;
+            if (days.length > maxDays) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: `Selected days (${days.length}) exceed max days per cycle (${maxDays}).`,
+                    path: ["specificDays"],
+                });
+            }
         }
         if (data.checklists.length > 1) {
             const seen = new Set<string>();
@@ -103,11 +124,14 @@ export const createPmRegistrationSchema = z
 export const revisePmRegistrationSchema = z.object({
     action: z.literal("revise"),
     title: z.string().trim().min(2).max(255),
-    mode: z.enum(["count", "interval", "usage"]),
+    mode: z.enum(["count", "interval", "usage", "specific_days"]),
     timesPerPeriod: z.number().int().positive().nullable().optional(),
     periodUnit: z.enum(["week", "month", "year"]).nullable().optional(),
     everyN: z.number().int().positive().nullable().optional(),
     intervalUnit: z.enum(["days", "weeks", "months", "years"]).nullable().optional(),
+    specificDays: z.array(z.number().int().min(1).max(31)).nullable().optional(),
+    maxDaysPerCycle: z.number().int().min(1).max(31).nullable().optional(),
+    clampToMonthEnd: z.boolean().default(true),
     usageEvery: z.number().int().positive().nullable().optional(),
     meterUnit: z.string().trim().max(32).nullable().optional(),
     meterBaseline: z.number().int().nonnegative().nullable().optional(),

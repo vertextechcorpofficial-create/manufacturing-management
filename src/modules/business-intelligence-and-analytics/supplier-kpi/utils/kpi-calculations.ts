@@ -42,6 +42,23 @@ export function formatDisplayDate(value: string | null | undefined, fallback = "
     return `${mm}-${dd}-${yyyy}`;
 }
 
+export function formatPhtTime(iso: string | null | undefined): string {
+    if (!iso) return "—";
+    try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return "—";
+        const timeStr = new Intl.DateTimeFormat("en-US", {
+            timeZone: "Asia/Manila",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: true
+        }).format(d);
+        return `${timeStr} PHT (UTC+8)`;
+    } catch {
+        return "—";
+    }
+}
+
 export function diffDays(start: Date, end: Date, mode: LeadTimeMode): number {
     const startUtc = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
     const endUtc = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
@@ -157,6 +174,11 @@ export function computeWeightedKpiScore(
     qualityPct: number | null,
     policy: SupplierKpiPolicyConfig
 ): number | null {
+    // Require at least 2 of the 3 core delivery KPIs (Lead Time, Fulfillment, OTD)
+    // so suppliers missing delivery/PO data do not receive a 100.0 score from Quality alone.
+    const coreDeliveryPresent = [leadTimeScore, fulfillmentPct, otdPct].filter((v) => v !== null).length;
+    if (coreDeliveryPresent < 2) return null;
+
     const components: { value: number; weight: number }[] = [];
     if (leadTimeScore !== null) components.push({ value: leadTimeScore, weight: policy.weights.leadTime });
     if (fulfillmentPct !== null) components.push({ value: Math.min(100, fulfillmentPct), weight: policy.weights.fulfillment });
@@ -517,6 +539,7 @@ export function computeSupplierKpiEngine(params: {
         const uniquePoIds = new Set<number>();
         const openPoIds = new Set<number>();
         const overduePoIds = new Set<number>();
+        const pendingDueDatePoIds = new Set<number>();
         const missingPromisedPoIds = new Set<number>();
         const missingApprovalPoIds = new Set<number>();
 
@@ -528,7 +551,9 @@ export function computeSupplierKpiEngine(params: {
             if (line.inventoryStatus !== 6) {
                 openPoIds.add(line.poId);
                 const reqDate = parseDateSafe(line.requiredDeliveryDate);
-                if (reqDate && reqDate.getTime() < todayUtc) {
+                if (!reqDate) {
+                    pendingDueDatePoIds.add(line.poId);
+                } else if (reqDate.getTime() < todayUtc) {
                     overduePoIds.add(line.poId);
                 }
             }
@@ -542,7 +567,7 @@ export function computeSupplierKpiEngine(params: {
                     poNo: line.poNo,
                     category: "Missing Promised Date",
                     severity: "warning",
-                    message: `${line.poNo} has no required delivery date (lead_time_receiving).`
+                    message: `${line.poNo} is missing a required delivery date.`
                 });
             }
 
@@ -555,7 +580,7 @@ export function computeSupplierKpiEngine(params: {
                     poNo: line.poNo,
                     category: "Missing Approval Date",
                     severity: "warning",
-                    message: `${line.poNo} is missing date_approved; fallback start date used.`
+                    message: `${line.poNo} is missing a PO approval date; encoded date used as fallback.`
                 });
             }
         }
@@ -571,7 +596,7 @@ export function computeSupplierKpiEngine(params: {
                     poNo: r.poNo,
                     category: "Missing Receipt Date",
                     severity: "warning",
-                    message: `Receipt #${r.receiptNo || r.receiptId} on ${r.poNo} is missing receipt_date.`
+                    message: `Receipt #${r.receiptNo || r.receiptId} on ${r.poNo} is missing a receipt date.`
                 });
                 continue;
             }
@@ -584,7 +609,7 @@ export function computeSupplierKpiEngine(params: {
                     poNo: r.poNo,
                     category: "Receipt Before Approval",
                     severity: "critical",
-                    message: `Receipt #${r.receiptNo || r.receiptId} (${formatDisplayDate(r.receiptDate)}) is earlier than PO approval (${formatDisplayDate(poMeta?.dateApproved || poMeta?.dateEncoded)}).`
+                    message: `Receipt #${r.receiptNo || r.receiptId} (${formatDisplayDate(r.receiptDate)}) is earlier than PO approval date (${formatDisplayDate(poMeta?.dateApproved || poMeta?.dateEncoded)}).`
                 });
             }
         }
@@ -680,14 +705,55 @@ export function computeSupplierKpiEngine(params: {
         const hasCriticalException =
             supplierExceptions.some((e) => e.severity === "critical") || overduePoIds.size >= 2;
 
+        const missingKpiMetrics: string[] = [];
+        if (currentSnap.avgLeadTimeDays === null) missingKpiMetrics.push("Lead Time");
+        if (currentSnap.fulfillmentPct === null) missingKpiMetrics.push("Fulfillment");
+        if (currentSnap.otdPct === null) missingKpiMetrics.push("OTD");
+        if (currentSnap.qualityPct === null) missingKpiMetrics.push("Quality");
+
+        const effectiveScore = uniquePoIds.size > 0 ? currentSnap.score : null;
+        const hasIncompleteData = missingKpiMetrics.length > 0;
+
         const status = classifySupplierStatus({
-            score: currentSnap.score,
+            score: effectiveScore,
             tendency,
             hasCriticalException,
             openQuarantineCount,
             exceptionCount: supplierExceptions.length,
             policy
         });
+
+        // Build clear human-readable status reason for UI tooltips
+        let statusReason = "Meets preferred threshold with no open exceptions.";
+        if (status === "Unrated") {
+            statusReason =
+                uniquePoIds.size === 0
+                    ? "Insufficient PO data in the selected period."
+                    : `Insufficient core delivery data (missing ${missingKpiMetrics.join(", ")}).`;
+        } else if (status === "At Risk") {
+            const reasons: string[] = [];
+            if (effectiveScore !== null && effectiveScore < policy.thresholds.watchlistMin) {
+                reasons.push(`KPI score below ${policy.thresholds.watchlistMin}`);
+            }
+            if (overduePoIds.size >= 2) {
+                reasons.push(`${overduePoIds.size} overdue open POs`);
+            }
+            if (supplierExceptions.some((e) => e.severity === "critical")) {
+                reasons.push("critical data exception");
+            }
+            statusReason = `At Risk: ${reasons.join("; ") || "critical breach"}.`;
+        } else if (status === "Watchlist") {
+            const reasons: string[] = [];
+            if (effectiveScore !== null && effectiveScore < policy.thresholds.preferredMin) {
+                reasons.push(`KPI score between ${policy.thresholds.watchlistMin} and ${policy.thresholds.preferredMin - 0.1}`);
+            }
+            if (tendency === "Declining") reasons.push("declining tendency");
+            if (openQuarantineCount > 0) reasons.push(`${openQuarantineCount} open quarantine disposition(s)`);
+            if (supplierExceptions.length > 0) {
+                reasons.push(`${supplierExceptions.length} data quality exception${supplierExceptions.length === 1 ? "" : "s"}`);
+            }
+            statusReason = `Watchlist: ${reasons.join("; ")}.`;
+        }
 
         // Apply post-calculation filters (status & tendency)
         if (filters.status !== "all" && status !== filters.status) continue;
@@ -725,7 +791,7 @@ export function computeSupplierKpiEngine(params: {
             fulfillmentPct: currentSnap.fulfillmentPct,
             otdPct: currentSnap.otdPct,
             qualityPct: currentSnap.qualityPct,
-            kpiScore: currentSnap.score,
+            kpiScore: effectiveScore,
             priorScore: rollingPrior !== null ? Math.round(rollingPrior * 10) / 10 : null,
             scoreDelta:
                 rollingRecent !== null && rollingPrior !== null
@@ -733,9 +799,13 @@ export function computeSupplierKpiEngine(params: {
                     : null,
             tendency,
             status,
+            statusReason,
+            hasIncompleteData,
+            missingKpiMetrics,
             eligiblePoCount: uniquePoIds.size,
             openPoCount: openPoIds.size,
             overduePoCount: overduePoIds.size,
+            pendingDueDatePoCount: pendingDueDatePoIds.size,
             receiptCount: sReceipts.length,
             orderedQty,
             receivedQty,
@@ -802,18 +872,6 @@ export function computeSupplierKpiEngine(params: {
                 metricValue: `${row.overduePoCount} overdue PO${row.overduePoCount > 1 ? "s" : ""}`,
                 description: "Open purchase orders have passed their required delivery date.",
                 recipient: "Procurement, Planning & Production"
-            });
-        }
-        if (supplierExceptions.length > 0) {
-            alerts.push({
-                id: `al-dq-${supplier.id}`,
-                type: "Data Quality Exception",
-                severity: supplierExceptions.some((e) => e.severity === "critical") ? "critical" : "warning",
-                supplierId: supplier.id,
-                supplierName: supplier.name,
-                metricValue: `${supplierExceptions.length} exception${supplierExceptions.length > 1 ? "s" : ""}`,
-                description: supplierExceptions[0].message,
-                recipient: "Data Owner & KPI Administrator"
             });
         }
     }

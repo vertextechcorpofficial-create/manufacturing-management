@@ -147,6 +147,7 @@ function mapRegistration(r: DirectusRecord): PmRegistration {
     const status = str(r.status) as PmRegistrationStatus;
     const rawChecklists = parseJsonField<PmChecklistGroup[]>(r.checklists_json, []);
     const rawParts = parseJsonField<PmPlannedPart[]>(r.planned_parts_json, []);
+    const rawSpecificDays = parseJsonField<number[]>(r.specific_days_json, []);
     return {
         id: num(r.id),
         regCode: str(r.reg_code) || padCode("REG", num(r.id), 4),
@@ -154,11 +155,17 @@ function mapRegistration(r: DirectusRecord): PmRegistration {
         revNo: Math.max(1, num(r.rev_no, 1)),
         assetId: nullableInt(r.asset_id) ?? 0,
         title: str(r.title),
-        mode: ["count", "interval", "usage"].includes(mode) ? mode : "interval",
+        mode: ["count", "interval", "usage", "specific_days"].includes(mode) ? mode : "interval",
         timesPerPeriod: nullableNum(r.times_per_period),
         periodUnit: (str(r.period_unit) || null) as PmPeriodUnit | null,
         everyN: nullableNum(r.every_n),
         intervalUnit: (str(r.interval_unit) || null) as PmIntervalUnit | null,
+        specificDays:
+            mode === "specific_days" && Array.isArray(rawSpecificDays)
+                ? rawSpecificDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 31)
+                : null,
+        maxDaysPerCycle: nullableNum(r.max_days_per_cycle),
+        clampToMonthEnd: r.clamp_to_month_end !== 0 && r.clamp_to_month_end !== false,
         usageEvery: nullableNum(r.usage_every),
         meterUnit: str(r.meter_unit) || null,
         meterBaseline: nullableNum(r.meter_baseline),

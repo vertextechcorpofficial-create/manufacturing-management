@@ -63,6 +63,7 @@ export default function SupplierKpiModule({
             <KpiHeader
                 periodLabel={periodLabel}
                 dataCutoffAt={workspace?.dataCutoffAt ?? null}
+                lastRefreshedAt={workspace?.lastRefreshedAt ?? null}
                 leadTimeMode={filters.leadTimeMode}
                 onLeadTimeModeChange={(mode) => setFilter("leadTimeMode", mode)}
                 onRefresh={refresh}
