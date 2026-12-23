@@ -7,7 +7,8 @@ import {
     ArrowUpDown,
     ChevronLeft,
     ChevronRight,
-    Eye
+    Eye,
+    Info
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type {
@@ -269,15 +270,29 @@ export function SupplierRegistryTable({
                                             {trend.symbol} {row.tendency}
                                         </td>
                                         <td className="px-3 py-2.5 text-right font-bold tabular-nums text-foreground">
-                                            {row.kpiScore !== null ? row.kpiScore.toFixed(1) : "—"}
+                                            <div className="inline-flex flex-col items-end">
+                                                <span>{row.kpiScore !== null ? row.kpiScore.toFixed(1) : "—"}</span>
+                                                {row.kpiScore !== null && row.hasIncompleteData && (
+                                                    <span
+                                                        className="text-[9px] font-medium text-amber-600 dark:text-amber-400"
+                                                        title={`Normalized across available KPIs. Missing: ${row.missingKpiMetrics.join(", ")}`}
+                                                    >
+                                                        Incomplete
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="px-3 py-2.5">
                                             <span
-                                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass(
+                                                title={row.statusReason}
+                                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass(
                                                     row.status
                                                 )}`}
                                             >
-                                                {row.status}
+                                                <span>{row.status}</span>
+                                                {row.status !== "Preferred" && (
+                                                    <Info className="h-3 w-3 opacity-75 shrink-0" />
+                                                )}
                                             </span>
                                         </td>
                                         <td className="px-3 py-2.5 text-right">

@@ -254,9 +254,13 @@ export interface SupplierKpiRow {
     scoreDelta: number | null;
     tendency: SupplierTendency;
     status: SupplierKpiStatus;
+    statusReason: string;
+    hasIncompleteData: boolean;
+    missingKpiMetrics: string[];
     eligiblePoCount: number;
     openPoCount: number;
     overduePoCount: number;
+    pendingDueDatePoCount: number;
     receiptCount: number;
     orderedQty: number;
     receivedQty: number;

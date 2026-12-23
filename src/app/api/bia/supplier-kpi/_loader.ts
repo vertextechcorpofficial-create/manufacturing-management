@@ -360,6 +360,10 @@ async function loadWorkspacePayload(): Promise<SupplierKpiWorkspacePayload> {
             .filter((s) => s.isActive !== 0 && s.isActive !== false)
             .map((s) => {
                 const { country, isVerified } = normalizeOriginCountry(s.country);
+                // Validate Domestic vs. Imported against home country (Philippines = Domestic; non-Philippines = Imported)
+                const isForeign = isVerified
+                    ? country.toLowerCase() !== "philippines"
+                    : Boolean(s.is_foreign);
                 return {
                     id: Number(s.id),
                     name: String(s.supplier_name || `Supplier #${s.id}`).trim(),
@@ -367,8 +371,8 @@ async function loadWorkspacePayload(): Promise<SupplierKpiWorkspacePayload> {
                     country,
                     isOriginVerified: isVerified,
                     supplierType: String(s.supplier_type || "General").trim() || "General",
-                    isForeign: Boolean(s.is_foreign),
-                    currency: String(s.currency || (s.is_foreign ? "USD" : "PHP")).trim(),
+                    isForeign,
+                    currency: String(s.currency || (isForeign ? "USD" : "PHP")).trim(),
                     paymentTerms: s.payment_terms ? String(s.payment_terms).trim() : null,
                     deliveryTerms: s.delivery_terms ? String(s.delivery_terms).trim() : null,
                     contactPerson: s.contact_person ? String(s.contact_person).trim() : null,

@@ -152,21 +152,13 @@ export function useSupplierKpi(apiEndpoint = "/api/bia/supplier-kpi") {
         [triggerFilterSkeleton]
     );
 
-    const setTrendMetric = useCallback(
-        (metric: TrendMetric) => {
-            setTrendMetricState(metric);
-            triggerFilterSkeleton();
-        },
-        [triggerFilterSkeleton]
-    );
+    const setTrendMetric = useCallback((metric: TrendMetric) => {
+        setTrendMetricState(metric);
+    }, []);
 
-    const setOriginMetric = useCallback(
-        (metric: OriginMetric) => {
-            setOriginMetricState(metric);
-            triggerFilterSkeleton();
-        },
-        [triggerFilterSkeleton]
-    );
+    const setOriginMetric = useCallback((metric: OriginMetric) => {
+        setOriginMetricState(metric);
+    }, []);
 
     const effectiveFilters = useMemo<SupplierKpiFilters>(
         () => ({ ...filters, search: debouncedSearch }),
