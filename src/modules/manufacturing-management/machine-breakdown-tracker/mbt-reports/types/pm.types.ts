@@ -1,7 +1,7 @@
 import type { MediaAttachmentInput } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/breakdown.types";
 import type { TicketPartUsage } from "@/modules/manufacturing-management/machine-breakdown-tracker/mbt-reports/types/spare-parts.types";
 
-export type PmFrequencyMode = "count" | "interval" | "usage";
+export type PmFrequencyMode = "count" | "interval" | "usage" | "specific_days";
 export type PmPeriodUnit = "week" | "month" | "year";
 export type PmIntervalUnit = "days" | "weeks" | "months" | "years";
 export type PmLateBasis = "fixed" | "shift";
@@ -54,6 +54,9 @@ export interface PmRegistration {
     periodUnit: PmPeriodUnit | null;
     everyN: number | null;
     intervalUnit: PmIntervalUnit | null;
+    specificDays: number[] | null;
+    maxDaysPerCycle: number | null;
+    clampToMonthEnd: boolean;
     usageEvery: number | null;
     meterUnit: string | null;
     meterBaseline: number | null;

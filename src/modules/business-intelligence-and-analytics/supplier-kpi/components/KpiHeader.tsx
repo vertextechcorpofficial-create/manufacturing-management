@@ -18,11 +18,12 @@ import {
     DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import type { LeadTimeMode } from "@/modules/business-intelligence-and-analytics/supplier-kpi/types";
-import { formatDisplayDate } from "@/modules/business-intelligence-and-analytics/supplier-kpi/utils/kpi-calculations";
+import { formatDisplayDate, formatPhtTime } from "@/modules/business-intelligence-and-analytics/supplier-kpi/utils/kpi-calculations";
 
 interface KpiHeaderProps {
     periodLabel: string;
     dataCutoffAt: string | null;
+    lastRefreshedAt: string | null;
     leadTimeMode: LeadTimeMode;
     onLeadTimeModeChange: (mode: LeadTimeMode) => void;
     onRefresh: () => void;
@@ -36,6 +37,7 @@ interface KpiHeaderProps {
 export function KpiHeader({
     periodLabel,
     dataCutoffAt,
+    lastRefreshedAt,
     leadTimeMode,
     onLeadTimeModeChange,
     onRefresh,
@@ -68,8 +70,9 @@ export function KpiHeader({
                                     {periodLabel}
                                 </span>
                                 {dataCutoffAt && (
-                                    <span className="hidden sm:inline-flex items-center rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
+                                    <span className="hidden sm:inline-flex items-center rounded-full border bg-muted/40 px-2.5 py-0.5 text-[11px] text-muted-foreground">
                                         Cutoff: {formatDisplayDate(dataCutoffAt)}
+                                        {lastRefreshedAt ? ` • Synced ${formatPhtTime(lastRefreshedAt)}` : " PHT (UTC+8)"}
                                     </span>
                                 )}
                             </>

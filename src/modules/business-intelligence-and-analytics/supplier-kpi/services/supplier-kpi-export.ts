@@ -134,7 +134,7 @@ export async function exportSupplierKpiExcel(
 
     sheet.addRow(["MEN2 Manufacturing System - Supplier KPI Dashboard"]);
     sheet.addRow([
-        `Reporting Period: ${periodLabel} | Data Cutoff: ${formatDisplayDate(dataCutoffAt, "-")} | Exported: ${formatTodayMmDdYyyy()}`
+        `Reporting Period: ${periodLabel} | Data Cutoff: ${formatDisplayDate(dataCutoffAt, "-")} PHT (UTC+8) | Exported: ${formatTodayMmDdYyyy()} PHT (UTC+8)`
     ]);
     sheet.addRow([]);
 
@@ -234,8 +234,8 @@ export function exportSupplierScorecardPdf(params: {
 
     doc.setFontSize(8.5);
     doc.text(`Period: ${periodLabel}`, pageWidth - margin, 26, { align: "right" });
-    doc.text(`Data Cutoff: ${cutoffFormatted}`, pageWidth - margin, 39, { align: "right" });
-    doc.text(`Generated: ${generatedFormatted}`, pageWidth - margin, 52, { align: "right" });
+    doc.text(`Data Cutoff: ${cutoffFormatted} PHT (UTC+8)`, pageWidth - margin, 39, { align: "right" });
+    doc.text(`Generated: ${generatedFormatted} PHT (UTC+8)`, pageWidth - margin, 52, { align: "right" });
 
     // 2. Supplier Profile Card
     const profileTop = 84;
@@ -437,7 +437,7 @@ export function exportSupplierKpiRegistryPdf(params: {
     doc.setFont("helvetica", "normal");
     doc.setTextColor(203, 213, 225);
     doc.text(
-        `MEN2 Manufacturing System (BIA)  |  Period: ${periodLabel}  |  Data Cutoff: ${formatDisplayDate(dataCutoffAt, "-")}  |  Generated: ${formatTodayMmDdYyyy()}  |  Active Suppliers: ${rows.length}`,
+        `MEN2 Manufacturing System (BIA)  |  Period: ${periodLabel}  |  Data Cutoff: ${formatDisplayDate(dataCutoffAt, "-")} PHT (UTC+8)  |  Generated: ${formatTodayMmDdYyyy()} PHT (UTC+8)  |  Active Suppliers: ${rows.length}`,
         margin,
         44
     );

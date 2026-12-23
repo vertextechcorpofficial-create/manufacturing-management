@@ -7,6 +7,7 @@ import {
     CheckCircle2,
     Clock,
     FileText,
+    Info,
     PackageCheck,
     Printer,
     ShieldAlert,
@@ -79,7 +80,8 @@ export function SupplierDetailDrawer({
                                 {supplier.supplierName}
                             </h2>
                             <span
-                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                title={supplier.statusReason}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                     supplier.status === "Preferred"
                                         ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                                         : supplier.status === "At Risk"
@@ -89,9 +91,15 @@ export function SupplierDetailDrawer({
                                         : "bg-muted text-muted-foreground"
                                 }`}
                             >
-                                {supplier.status}
+                                <span>{supplier.status}</span>
+                                {supplier.status !== "Preferred" && <Info className="h-3 w-3 opacity-75" />}
                             </span>
                         </div>
+                        {supplier.status !== "Preferred" && (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                                {supplier.statusReason}
+                            </p>
+                        )}
                         <p className="text-xs text-muted-foreground mt-0.5">
                             Origin: {supplier.origin} ({supplier.isForeign ? "Imported" : "Domestic"}) • Type:{" "}
                             {supplier.supplierType}
@@ -240,7 +248,10 @@ export function SupplierDetailDrawer({
                                 {supplier.otdPct !== null ? `${supplier.otdPct.toFixed(1)}%` : "No Data"}
                             </div>
                             <div className="text-[10px] text-muted-foreground mt-0.5">
-                                {supplier.overduePoCount} overdue PO(s)
+                                {supplier.overduePoCount} overdue
+                                {supplier.pendingDueDatePoCount > 0
+                                    ? ` • ${supplier.pendingDueDatePoCount} pending date`
+                                    : " PO(s)"}
                             </div>
                         </div>
 
@@ -381,6 +392,9 @@ export function SupplierDetailDrawer({
                             </h3>
                             <span className="text-[11px] text-muted-foreground">
                                 {supplier.overduePoCount} overdue PO(s)
+                                {supplier.pendingDueDatePoCount > 0
+                                    ? ` • ${supplier.pendingDueDatePoCount} pending due date`
+                                    : ""}
                             </span>
                         </div>
                         {openPoLines.length === 0 ? (
@@ -412,7 +426,7 @@ export function SupplierDetailDrawer({
                                                     {l.orderedQuantity.toLocaleString()} {l.uomLabel}
                                                 </td>
                                                 <td className="px-3.5 py-2 text-muted-foreground tabular-nums whitespace-nowrap">
-                                                    {formatDisplayDate(l.requiredDeliveryDate, "Missing")}
+                                                    {formatDisplayDate(l.requiredDeliveryDate, "Pending Due Date")}
                                                 </td>
                                                 <td className="px-3.5 py-2 text-muted-foreground whitespace-nowrap">
                                                     {l.inventoryStatusLabel}

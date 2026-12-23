@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Loader2, Plus, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { PM_METER_UNITS } from "@/modules/manufacturing-management/machine-breakdown-tracker/preventive-maintenance/types/pm.constants";
 import type {
@@ -78,6 +78,20 @@ export function PmRegisterModal({
     const [intervalUnit, setIntervalUnit] = useState<PmIntervalUnit>(
         revisingReg?.intervalUnit ?? "months"
     );
+    const [specificDays, setSpecificDays] = useState<number[]>(
+        revisingReg?.specificDays ?? []
+    );
+    const [maxDaysPerCycle, setMaxDaysPerCycle] = useState(
+        String(revisingReg?.maxDaysPerCycle ?? 2)
+    );
+    const [clampToMonthEnd, setClampToMonthEnd] = useState<boolean>(
+        revisingReg?.clampToMonthEnd ?? true
+    );
+    const [calMonthAnchor, setCalMonthAnchor] = useState<Date>(() => {
+        const d = new Date();
+        return new Date(d.getFullYear(), d.getMonth(), 1);
+    });
+    const [previewExpanded, setPreviewExpanded] = useState(false);
     const [usageEvery, setUsageEvery] = useState(String(revisingReg?.usageEvery ?? 250000));
     const [meterUnit, setMeterUnit] = useState(revisingReg?.meterUnit ?? "shots");
     const [meterBaseline, setMeterBaseline] = useState(
@@ -113,6 +127,16 @@ export function PmRegisterModal({
     const [reason, setReason] = useState(isRevise ? "" : "Initial registration");
     const [saving, setSaving] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+    const clearFieldError = (key: string) => {
+        setFieldErrors((prev) => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+    };
 
     const machineOptions = useMemo<ComboboxOption[]>(
         () =>
@@ -162,9 +186,11 @@ export function PmRegisterModal({
         }));
     }, [parts, assetId]);
 
+    const effectiveStartYmd = mode === "specific_days" ? todayYmd() : effFrom;
+
     const previewDates = useMemo(() => {
-        if (!effFrom) return [];
-        const until = addDaysYmdLocal(effFrom, 366);
+        if (!effectiveStartYmd) return [];
+        const until = addDaysYmdLocal(effectiveStartYmd, 366);
         return generateScheduleDates(
             {
                 mode,
@@ -172,22 +198,92 @@ export function PmRegisterModal({
                 periodUnit,
                 everyN: Number(everyN) || 1,
                 intervalUnit,
+                specificDays,
+                clampToMonthEnd,
                 usageEvery: Number(usageEvery) || 1000,
                 meterPerDay: Number(meterPerDay) || null,
             },
-            effFrom,
+            effectiveStartYmd,
             until
         );
-    }, [mode, timesPerPeriod, periodUnit, everyN, intervalUnit, usageEvery, meterPerDay, effFrom]);
+    }, [
+        mode,
+        timesPerPeriod,
+        periodUnit,
+        everyN,
+        intervalUnit,
+        specificDays,
+        clampToMonthEnd,
+        usageEvery,
+        meterPerDay,
+        effectiveStartYmd,
+    ]);
+
+    const maxCycleLimit = Math.min(31, Math.max(1, Number(maxDaysPerCycle) || 1));
+    const limitReached = specificDays.length >= maxCycleLimit;
+
+    const handleMaxDaysChange = (val: string) => {
+        setMaxDaysPerCycle(val);
+        const parsed = Math.min(31, Math.max(1, Number(val) || 1));
+        if (specificDays.length > parsed) {
+            setSpecificDays((prev) => prev.slice(0, parsed));
+        }
+    };
+
+    const toggleSpecificDay = (day: number) => {
+        setSpecificDays((prev) => {
+            if (prev.includes(day)) return prev.filter((d) => d !== day);
+            if (prev.length >= maxCycleLimit) return prev;
+            return [...prev, day].sort((a, b) => a - b);
+        });
+        setErrorMsg(null);
+        clearFieldError("specificDays");
+    };
+
+    const calYear = calMonthAnchor.getFullYear();
+    const calMonth = calMonthAnchor.getMonth();
+    const startMonthDate = new Date();
+    const monthOffset =
+        (calYear - startMonthDate.getFullYear()) * 12 + (calMonth - startMonthDate.getMonth());
+    const cycleMonths = Math.max(1, Number(everyN) || 1);
+    const isCycleActiveMonth = monthOffset >= 0 && monthOffset % cycleMonths === 0;
+    const firstOfCalMonth = new Date(calYear, calMonth, 1);
+    const calStartOffset = firstOfCalMonth.getDay(); // Sun = 0
+    const daysInCalMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const calTotalCells = Math.ceil((calStartOffset + daysInCalMonth) / 7) * 7;
+    const calMonthLabel = firstOfCalMonth.toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+    });
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setErrorMsg(null);
 
+        const nextErrors: Record<string, string> = {};
+        const missingLabels: string[] = [];
+
         const aid = Number(assetId);
         if (!aid) {
-            setErrorMsg("Select a machine.");
-            return;
+            nextErrors.assetId = "Select a machine.";
+            missingLabels.push("Machine");
+        }
+        if (title.trim().length < 2) {
+            nextErrors.title = "Enter a maintenance task title (at least 2 characters).";
+            missingLabels.push("Maintenance task");
+        }
+        if (mode === "specific_days" && specificDays.length === 0) {
+            nextErrors.specificDays = "Select at least one calendar day.";
+            missingLabels.push("Specific days");
+        }
+        if (mode !== "specific_days" && !effFrom) {
+            nextErrors.effFrom = "Select a date.";
+            missingLabels.push(isRevise ? "Effective date" : "First due date");
+        }
+        const parsedEst = Number(estMinutes);
+        if (!Number.isFinite(parsedEst) || parsedEst < 5) {
+            nextErrors.estMinutes = "Enter an estimated duration of at least 5 minutes.";
+            missingLabels.push("Est. duration (min)");
         }
         const cleanedChecklists = checklists
             .map((g) => ({
@@ -197,13 +293,20 @@ export function PmRegisterModal({
             .filter((g) => g.items.length > 0 || checklists.length > 1);
 
         if (cleanedChecklists.length === 0 || cleanedChecklists.every((g) => g.items.length === 0)) {
-            setErrorMsg("Add at least one checklist item.");
-            return;
+            nextErrors.checklists = "Add at least one checklist item.";
+            missingLabels.push("Checklist");
         }
         if (isRevise && reason.trim().length < 3) {
-            setErrorMsg("Enter a reason for this revision.");
+            nextErrors.reason = "Enter a reason for this revision (at least 3 characters).";
+            missingLabels.push("Reason for change");
+        }
+
+        if (Object.keys(nextErrors).length > 0) {
+            setFieldErrors(nextErrors);
+            setErrorMsg(`Please complete the required fields: ${missingLabels.join(", ")}.`);
             return;
         }
+        setFieldErrors({});
 
         const techObj = technicians.find((t) => t.name === techName);
         const shared = {
@@ -211,8 +314,17 @@ export function PmRegisterModal({
             mode,
             timesPerPeriod: mode === "count" ? Number(timesPerPeriod) || 1 : null,
             periodUnit: mode === "count" ? periodUnit : null,
-            everyN: mode === "interval" ? Number(everyN) || 1 : null,
-            intervalUnit: mode === "interval" ? intervalUnit : null,
+            everyN:
+                mode === "interval" || mode === "specific_days" ? Number(everyN) || 1 : null,
+            intervalUnit:
+                mode === "interval"
+                    ? intervalUnit
+                    : mode === "specific_days"
+                      ? ("months" as PmIntervalUnit)
+                      : null,
+            specificDays: mode === "specific_days" ? specificDays : null,
+            maxDaysPerCycle: mode === "specific_days" ? maxCycleLimit : null,
+            clampToMonthEnd: mode === "specific_days" ? clampToMonthEnd : true,
             usageEvery: mode === "usage" ? Number(usageEvery) || 1000 : null,
             meterUnit: mode === "usage" ? meterUnit : null,
             meterBaseline: mode === "usage" ? Number(meterBaseline) || 0 : null,
@@ -224,7 +336,7 @@ export function PmRegisterModal({
             checklists: cleanedChecklists,
             plannedParts,
             notes: notes.trim(),
-            effFrom,
+            effFrom: effectiveStartYmd,
             reason: reason.trim() || "Initial registration",
         };
 
@@ -259,6 +371,7 @@ export function PmRegisterModal({
             }}
         >
             <form
+                noValidate
                 onSubmit={(e) => void handleSubmit(e)}
                 className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-background shadow-2xl"
             >
@@ -296,26 +409,51 @@ export function PmRegisterModal({
                             <label className="mb-1 block text-xs font-semibold">
                                 Machine <span className="text-red-500">*</span>
                             </label>
-                            <SearchableCombobox
-                                options={machineOptions}
-                                value={assetId}
-                                onChange={setAssetId}
-                                disabled={isRevise}
-                                placeholder="Select machine..."
-                                searchPlaceholder="Search machine..."
-                            />
+                            <div
+                                className={
+                                    fieldErrors.assetId ? "rounded-md ring-1 ring-red-500" : ""
+                                }
+                            >
+                                <SearchableCombobox
+                                    options={machineOptions}
+                                    value={assetId}
+                                    onChange={(v) => {
+                                        setAssetId(v);
+                                        clearFieldError("assetId");
+                                    }}
+                                    disabled={isRevise}
+                                    placeholder="Select machine..."
+                                    searchPlaceholder="Search machine..."
+                                />
+                            </div>
+                            {fieldErrors.assetId && (
+                                <p className="mt-1 text-[11px] font-medium text-red-600">
+                                    {fieldErrors.assetId}
+                                </p>
+                            )}
                         </div>
                         <div>
                             <label className="mb-1 block text-xs font-semibold">
                                 Maintenance task <span className="text-red-500">*</span>
                             </label>
                             <input
-                                required
                                 value={title}
-                                onChange={(e) => setTitle(e.target.value)}
+                                onChange={(e) => {
+                                    setTitle(e.target.value);
+                                    clearFieldError("title");
+                                }}
                                 placeholder="e.g. Hydraulic oil & filter check"
-                                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                className={`w-full rounded-md border bg-background px-3 py-2 text-sm outline-none ${
+                                    fieldErrors.title
+                                        ? "border-red-500 ring-1 ring-red-200"
+                                        : "border-input"
+                                }`}
                             />
+                            {fieldErrors.title && (
+                                <p className="mt-1 text-[11px] font-medium text-red-600">
+                                    {fieldErrors.title}
+                                </p>
+                            )}
                         </div>
                     </div>
 
@@ -330,6 +468,7 @@ export function PmRegisterModal({
                                     ["interval", "Interval"],
                                     ["count", "Times per period"],
                                     ["usage", "Counter-based"],
+                                    ["specific_days", "Specific days"],
                                 ] as Array<[PmFrequencyMode, string]>
                             ).map(([m, label]) => (
                                 <button
@@ -460,19 +599,229 @@ export function PmRegisterModal({
                             </div>
                         )}
 
-                        <div className="grid gap-3 pt-1 sm:grid-cols-3">
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold">
-                                    {isRevise ? "Effective date" : "First due date"} *
-                                </label>
-                                <input
-                                    type="date"
-                                    required
-                                    value={effFrom}
-                                    onChange={(e) => setEffFrom(e.target.value)}
-                                    className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
-                                />
+                        {mode === "specific_days" && (
+                            <div
+                                className={`space-y-3 rounded-lg border bg-white p-3 ${
+                                    fieldErrors.specificDays
+                                        ? "border-red-500 ring-1 ring-red-200"
+                                        : "border-slate-200"
+                                }`}
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-slate-600">Every</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={everyN}
+                                            onChange={(e) => setEveryN(e.target.value)}
+                                            className="w-16 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs"
+                                        />
+                                        <span className="text-slate-600">month(s)</span>
+                                        <span className="mx-1 text-slate-300">|</span>
+                                        <span className="text-slate-600">Max days per cycle</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            max={31}
+                                            value={maxDaysPerCycle}
+                                            onChange={(e) => handleMaxDaysChange(e.target.value)}
+                                            className="w-16 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs"
+                                        />
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <span
+                                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                                specificDays.length === 0
+                                                    ? "bg-rose-100 text-rose-700"
+                                                    : limitReached
+                                                      ? "border border-slate-300 bg-slate-100 text-slate-800"
+                                                      : "bg-emerald-50 text-emerald-700"
+                                            }`}
+                                        >
+                                            {specificDays.length} of {maxCycleLimit} days selected
+                                        </span>
+                                        {specificDays.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSpecificDays([])}
+                                                className="text-[11px] font-medium text-slate-500 underline hover:text-slate-800"
+                                            >
+                                                Clear
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="text-[11px] text-slate-500">
+                                    {limitReached
+                                        ? "Limit reached — deselect a day to swap"
+                                        : `Select ${maxCycleLimit - specificDays.length} more day(s) or leave as is`}
+                                </div>
+                                {fieldErrors.specificDays && (
+                                    <p className="text-[11px] font-medium text-red-600">
+                                        {fieldErrors.specificDays}
+                                    </p>
+                                )}
+
+                                {/* Calendar header */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-sm font-semibold text-slate-900">
+                                            {calMonthLabel}
+                                        </span>
+                                        <span
+                                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                isCycleActiveMonth
+                                                    ? "bg-emerald-100 text-emerald-800"
+                                                    : "bg-slate-100 text-slate-500"
+                                            }`}
+                                        >
+                                            {isCycleActiveMonth
+                                                ? "Active cycle month"
+                                                : "Skipped month"}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setCalMonthAnchor(
+                                                    new Date(calYear, calMonth - 1, 1)
+                                                )
+                                            }
+                                            className="rounded border border-slate-200 p-1 hover:bg-slate-50"
+                                            aria-label="Previous month"
+                                        >
+                                            <ChevronLeft className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const now = new Date();
+                                                setCalMonthAnchor(
+                                                    new Date(now.getFullYear(), now.getMonth(), 1)
+                                                );
+                                            }}
+                                            className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium hover:bg-slate-50"
+                                        >
+                                            Start
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setCalMonthAnchor(
+                                                    new Date(calYear, calMonth + 1, 1)
+                                                )
+                                            }
+                                            className="rounded border border-slate-200 p-1 hover:bg-slate-50"
+                                            aria-label="Next month"
+                                        >
+                                            <ChevronRight className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Sun–Sat Calendar Grid */}
+                                <div className="grid grid-cols-7 gap-1 text-center text-[11px]">
+                                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+                                        (d) => (
+                                            <div
+                                                key={d}
+                                                className="py-1 font-medium text-slate-400"
+                                            >
+                                                {d}
+                                            </div>
+                                        )
+                                    )}
+                                    {Array.from({ length: calTotalCells }).map((_, idx) => {
+                                        const cellDate = new Date(
+                                            calYear,
+                                            calMonth,
+                                            1 - calStartOffset + idx
+                                        );
+                                        const inMonth = cellDate.getMonth() === calMonth;
+                                        const dayNum = cellDate.getDate();
+                                        const selected = inMonth && specificDays.includes(dayNum);
+                                        const disabled = !inMonth || (limitReached && !selected);
+                                        return (
+                                            <button
+                                                key={idx}
+                                                type="button"
+                                                disabled={disabled}
+                                                onClick={() => inMonth && toggleSpecificDay(dayNum)}
+                                                className={`h-8 rounded-md font-mono text-xs transition ${
+                                                    !inMonth
+                                                        ? "cursor-default text-slate-300"
+                                                        : selected
+                                                          ? "bg-slate-900 font-semibold text-white"
+                                                          : limitReached
+                                                            ? "cursor-not-allowed bg-slate-50 text-slate-400 opacity-60"
+                                                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                                                }`}
+                                            >
+                                                {dayNum}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* Calendar Options */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs">
+                                    <button
+                                        type="button"
+                                        disabled={limitReached && !specificDays.includes(31)}
+                                        onClick={() => toggleSpecificDay(31)}
+                                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                                            specificDays.includes(31)
+                                                ? "border-slate-900 bg-slate-900 text-white"
+                                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        Last day of month
+                                    </button>
+                                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600">
+                                        <input
+                                            type="checkbox"
+                                            checked={clampToMonthEnd}
+                                            onChange={(e) => setClampToMonthEnd(e.target.checked)}
+                                        />
+                                        Clamp to last day of month (e.g. Feb 28/29)
+                                    </label>
+                                </div>
                             </div>
+                        )}
+
+                        <div
+                            className={`grid gap-3 pt-1 ${
+                                mode === "specific_days" ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                            }`}
+                        >
+                            {mode !== "specific_days" && (
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold">
+                                        {isRevise ? "Effective date" : "First due date"} *
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={effFrom}
+                                        onChange={(e) => {
+                                            setEffFrom(e.target.value);
+                                            clearFieldError("effFrom");
+                                        }}
+                                        className={`w-full rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none ${
+                                            fieldErrors.effFrom
+                                                ? "border-red-500 ring-1 ring-red-200"
+                                                : "border-input"
+                                        }`}
+                                    />
+                                    {fieldErrors.effFrom && (
+                                        <p className="mt-1 text-[11px] font-medium text-red-600">
+                                            {fieldErrors.effFrom}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
                             <div>
                                 <label className="mb-1 block text-xs font-semibold">
                                     Default technician
@@ -493,11 +842,22 @@ export function PmRegisterModal({
                                 <input
                                     type="number"
                                     min={5}
-                                    required
                                     value={estMinutes}
-                                    onChange={(e) => setEstMinutes(e.target.value)}
-                                    className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-sm"
+                                    onChange={(e) => {
+                                        setEstMinutes(e.target.value);
+                                        clearFieldError("estMinutes");
+                                    }}
+                                    className={`w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-sm outline-none ${
+                                        fieldErrors.estMinutes
+                                            ? "border-red-500 ring-1 ring-red-200"
+                                            : "border-input"
+                                    }`}
                                 />
+                                {fieldErrors.estMinutes && (
+                                    <p className="mt-1 text-[11px] font-medium text-red-600">
+                                        {fieldErrors.estMinutes}
+                                    </p>
+                                )}
                             </div>
                         </div>
 
@@ -531,7 +891,10 @@ export function PmRegisterModal({
                                     Preview ({previewDates.length} scheduled in next 12 months):
                                 </div>
                                 <div className="flex flex-wrap gap-1.5">
-                                    {previewDates.slice(0, 8).map((d) => {
+                                    {(previewExpanded
+                                        ? previewDates
+                                        : previewDates.slice(0, 8)
+                                    ).map((d) => {
                                         const hol = findHolidayOnDate(d, holidays);
                                         return (
                                             <span
@@ -548,9 +911,15 @@ export function PmRegisterModal({
                                         );
                                     })}
                                     {previewDates.length > 8 && (
-                                        <span className="text-muted-foreground">
-                                            +{previewDates.length - 8} more
-                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setPreviewExpanded((v) => !v)}
+                                            className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 underline hover:text-slate-900"
+                                        >
+                                            {previewExpanded
+                                                ? "Show less"
+                                                : `+${previewDates.length - 8} more`}
+                                        </button>
                                     )}
                                 </div>
                             </div>
@@ -784,16 +1153,27 @@ export function PmRegisterModal({
                             </label>
                             <textarea
                                 rows={2}
-                                required={isRevise}
                                 value={reason}
-                                onChange={(e) => setReason(e.target.value)}
+                                onChange={(e) => {
+                                    setReason(e.target.value);
+                                    clearFieldError("reason");
+                                }}
                                 placeholder={
                                     isRevise
                                         ? "Why is this PM plan being revised?"
                                         : "e.g. Per manufacturer maintenance manual"
                                 }
-                                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                                className={`w-full rounded-md border bg-background px-3 py-2 text-xs outline-none ${
+                                    fieldErrors.reason
+                                        ? "border-red-500 ring-1 ring-red-200"
+                                        : "border-input"
+                                }`}
                             />
+                            {fieldErrors.reason && (
+                                <p className="mt-1 text-[11px] font-medium text-red-600">
+                                    {fieldErrors.reason}
+                                </p>
+                            )}
                         </div>
                     </div>
                 </div>

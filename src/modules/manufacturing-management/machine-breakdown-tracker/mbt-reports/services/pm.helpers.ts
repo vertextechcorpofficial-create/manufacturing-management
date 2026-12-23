@@ -73,13 +73,26 @@ export function flattenChecklistItems(groups: PmChecklistGroup[]): Array<{ check
 
 export function formatPmFrequency(reg: Pick<
     PmRegistration,
-    "mode" | "timesPerPeriod" | "periodUnit" | "everyN" | "intervalUnit" | "usageEvery" | "meterUnit"
+    | "mode"
+    | "timesPerPeriod"
+    | "periodUnit"
+    | "everyN"
+    | "intervalUnit"
+    | "specificDays"
+    | "usageEvery"
+    | "meterUnit"
 >): string {
     if (reg.mode === "count") {
         return `${reg.timesPerPeriod ?? 1}× per ${reg.periodUnit ?? "year"}`;
     }
     if (reg.mode === "usage") {
         return `Every ${(reg.usageEvery ?? 0).toLocaleString()} ${reg.meterUnit ?? "units"}`;
+    }
+    if (reg.mode === "specific_days") {
+        const days = (reg.specificDays ?? []).slice().sort((a, b) => a - b);
+        const n = Math.max(1, reg.everyN ?? 1);
+        const cycle = n === 1 ? "Every month" : `Every ${n} months`;
+        return days.length > 0 ? `Days ${days.join(", ")} · ${cycle}` : cycle;
     }
     const n = reg.everyN ?? 1;
     const unit = reg.intervalUnit ?? "months";
