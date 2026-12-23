@@ -33,8 +33,9 @@ import type {
 } from "./types";
 import { ManufacturingFilterBar } from "./components/ManufacturingFilterBar";
 import {
+    ManufacturingHealthCharts,
     ManufacturingParetoCharts,
-    ManufacturingSummaryCharts,
+    ManufacturingTrendCharts,
 } from "./components/ManufacturingChartsPanel";
 
 const TABS: Array<{
@@ -317,11 +318,16 @@ export default function ManufacturingKpiDashboardModule() {
                                             className="relative h-full cursor-pointer overflow-hidden border-primary/20 bg-primary/5 shadow-xs transition-colors hover:border-primary/40"
                                         >
                                             <CardHeader className="pb-2">
-                                                <div className="flex items-center justify-between">
-                                                    <Badge variant="secondary" className="text-[10px] font-semibold">
-                                                        Manufacturing Mother KPI
-                                                    </Badge>
-                                                    <Trophy className="h-4 w-4 text-primary opacity-80" />
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                                            {payload.motherKpi.kpiCode}
+                                                        </span>
+                                                        <Badge variant="secondary" className="text-[10px] font-semibold">
+                                                            Manufacturing Mother KPI
+                                                        </Badge>
+                                                    </div>
+                                                    <Trophy className="h-4 w-4 text-primary opacity-80 shrink-0" />
                                                 </div>
                                                 <CardTitle className="text-lg font-bold pt-1">
                                                     {payload.motherKpi.displayName}
@@ -431,11 +437,9 @@ export default function ManufacturingKpiDashboardModule() {
                                     </div>
                                 </div>
 
-                                <ManufacturingSummaryCharts
+                                <ManufacturingHealthCharts
                                     healthSummary={payload.healthSummary}
                                     departmentScores={payload.departmentScores}
-                                    pppaTrend={payload.pppaTrend}
-                                    outputComparison={payload.outputComparison}
                                     dataKey={dataTransitionKey}
                                 />
 
@@ -521,9 +525,7 @@ export default function ManufacturingKpiDashboardModule() {
 
                         {activeTab === "trends" && (
                             <div className="space-y-4">
-                                <ManufacturingSummaryCharts
-                                    healthSummary={payload.healthSummary}
-                                    departmentScores={payload.departmentScores}
+                                <ManufacturingTrendCharts
                                     pppaTrend={payload.pppaTrend}
                                     outputComparison={payload.outputComparison}
                                     dataKey={`trends-${dataTransitionKey}`}
