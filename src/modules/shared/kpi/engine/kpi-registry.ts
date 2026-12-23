@@ -6,8 +6,8 @@ import type { KpiDashboardType, KpiRegistryEntry } from "../types";
  * sourceMappingLabel, isMotherKpi, applicableFilters) are owned here so unapproved
  * DB edits cannot alter calculation semantics or flip green/red status evaluation.
  *
- * Mother KPIs (PPPA, FPBR) intentionally keep full_name = NULL in the database
- * until the business approves their official full names in KPI Configuration.
+ * DB mm_kpi_definitions.full_name overrides defaultName when configured in KPI Configuration.
+ * FPBR intentionally keeps defaultName = "FPBR" until its official full name is approved.
  */
 export const KPI_REGISTRY: readonly KpiRegistryEntry[] = [
     // =========================================================================
@@ -16,7 +16,7 @@ export const KPI_REGISTRY: readonly KpiRegistryEntry[] = [
     {
         calculationKey: "mfg_pppa",
         defaultCode: "PPPA",
-        defaultName: "PPPA",
+        defaultName: "Production Plan Performance Attainment",
         dashboardType: "MANUFACTURING",
         departmentGroup: "Production",
         sectionKey: "production",

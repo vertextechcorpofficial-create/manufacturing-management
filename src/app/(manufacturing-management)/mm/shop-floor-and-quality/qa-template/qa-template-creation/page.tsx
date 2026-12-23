@@ -55,7 +55,7 @@ function buildHeaderUserFromToken(token: string | null | undefined) {
 export default async function QATemplateCreationPage({
     searchParams,
 }: {
-    searchParams: Promise<{ templateId?: string; mode?: string }>;
+    searchParams: Promise<{ templateId?: string; mode?: string; duplicateFrom?: string }>;
 }) {
     const [cookieStore, resolvedSearch] = await Promise.all([cookies(), searchParams]);
     const token = cookieStore.get(COOKIE_NAME)?.value ?? null;
@@ -63,6 +63,9 @@ export default async function QATemplateCreationPage({
 
     const parsedId = resolvedSearch?.templateId ? Number(resolvedSearch.templateId) : null;
     const initialTemplateId = parsedId !== null && Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : null;
+    const parsedDupId = !initialTemplateId && resolvedSearch?.duplicateFrom ? Number(resolvedSearch.duplicateFrom) : null;
+    const initialDuplicateFromId =
+        parsedDupId !== null && Number.isSafeInteger(parsedDupId) && parsedDupId > 0 ? parsedDupId : null;
     const initialEditMode = resolvedSearch?.mode === "edit";
 
     return (
@@ -103,7 +106,11 @@ export default async function QATemplateCreationPage({
             </header>
 
             <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 bg-background">
-                <QATemplateCreationModule initialTemplateId={initialTemplateId} initialEditMode={initialEditMode} />
+                <QATemplateCreationModule
+                    initialTemplateId={initialTemplateId}
+                    initialEditMode={initialEditMode}
+                    initialDuplicateFromId={initialDuplicateFromId}
+                />
             </main>
         </div>
     );

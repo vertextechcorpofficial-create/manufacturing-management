@@ -1,4 +1,5 @@
 import { formatInZone } from "@/lib/datetime";
+import { computeTemplateLifecycle } from "../../shared/template-helpers";
 import { QAInspectionTypeOption, QATemplateAggregate } from "../../shared/types";
 
 export interface RegisterExportRow {
@@ -37,7 +38,7 @@ export async function buildQATemplateRegisterExcel(options: RegisterExportOption
         { header: "Checks", key: "checks", width: 10 },
         { header: "Sampling Mode", key: "sampling", width: 20 },
         { header: "Coverage %", key: "coverage", width: 14 },
-        { header: "Status", key: "status", width: 12 },
+        { header: "Status", key: "status", width: 24 },
         { header: "Effective Date", key: "effectiveDate", width: 15 },
         { header: "Last Updated", key: "updatedAt", width: 22 },
     ];
@@ -86,7 +87,8 @@ export async function buildQATemplateRegisterExcel(options: RegisterExportOption
     for (const { tpl, coverage } of options.rows) {
         const typeMeta = options.typeLabelMap[tpl.inspection_type];
         const isReceiving = tpl.inspection_category === "receiving";
-        const effectiveStds = tpl.standards.length > 0 ? tpl.standards : ["9001"];
+        const filteredStds = tpl.standards.filter((s) => s !== "16949");
+        const effectiveStds = filteredStds.length > 0 ? filteredStds : ["9001"];
         const stdLabels = effectiveStds.map((code) => options.standardNameMap[code] || code).join(", ");
         const totalChecks = tpl.sections.reduce((acc, s) => acc + s.parameters.length, 0);
         const samplingLabel =
@@ -99,6 +101,16 @@ export async function buildQATemplateRegisterExcel(options: RegisterExportOption
               ? `All ${tpl.product_type_name.toLowerCase()} products`
               : "Unscoped";
 
+        const lifecycle = computeTemplateLifecycle(tpl, options.timeZone);
+        const statusLabel =
+            lifecycle.status === "archived"
+                ? "Archived"
+                : lifecycle.status === "scheduled"
+                  ? `Scheduled · from ${lifecycle.scheduledEffectiveDate || "-"}`
+                  : lifecycle.scheduledRevisionCode && lifecycle.scheduledEffectiveDate
+                    ? `Active (Rev ${lifecycle.scheduledRevisionCode} from ${lifecycle.scheduledEffectiveDate})`
+                    : "Active";
+
         const row = ws.addRow([
             tpl.document_no || "-",
             tpl.template_name || "Untitled template",
@@ -106,13 +118,13 @@ export async function buildQATemplateRegisterExcel(options: RegisterExportOption
             typeMeta?.type_name || tpl.inspection_type.toUpperCase(),
             tpl.product_type_name || "Unscoped",
             productScope,
-            `Rev ${tpl.revision || "1"}`,
+            `Rev ${lifecycle.activeRevisionCode || tpl.revision || "1"}`,
             stdLabels,
             tpl.sections.length,
             totalChecks,
             samplingLabel,
             `${coverage}%`,
-            tpl.is_active ? "Active" : "Archived",
+            statusLabel,
             tpl.effective_date || "-",
             formatInZone(tpl.updated_at || tpl.created_at, options.timeZone),
         ]);
@@ -154,12 +166,26 @@ export async function buildQATemplateRegisterExcel(options: RegisterExportOption
         statusCell.font = {
             bold: true,
             size: 10,
-            color: { argb: tpl.is_active ? "FF047857" : "FF52525B" },
+            color: {
+                argb:
+                    lifecycle.status === "scheduled"
+                        ? "FF1D4ED8"
+                        : lifecycle.status === "active"
+                          ? "FF047857"
+                          : "FF52525B",
+            },
         };
         statusCell.fill = {
             type: "pattern",
             pattern: "solid",
-            fgColor: { argb: tpl.is_active ? "FFECFDF5" : "FFF4F4F5" },
+            fgColor: {
+                argb:
+                    lifecycle.status === "scheduled"
+                        ? "FFEFF6FF"
+                        : lifecycle.status === "active"
+                          ? "FFECFDF5"
+                          : "FFF4F4F5",
+            },
         };
     }
 

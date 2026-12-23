@@ -9,7 +9,9 @@ import {
     normalizeProductTypes,
     normalizeStandards,
     QAApiError,
+    relationId,
 } from "../_shared/server-helpers";
+import { QARevisionScheduleSummary } from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/types";
 
 export async function GET() {
     try {
@@ -20,6 +22,7 @@ export async function GET() {
             templateStandardsRaw,
             sectionsRaw,
             parametersRaw,
+            revisionsRaw,
             productTypesRaw,
             productsRaw,
             timeZone,
@@ -30,6 +33,11 @@ export async function GET() {
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_template_standards?limit=-1", {}, "Fetch template standards"),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_sections?limit=-1", {}, "Fetch template sections"),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_parameters?limit=-1", {}, "Fetch template parameters"),
+            directusRequest<Record<string, unknown>[]>(
+                "/items/quality_inspection_template_revisions?fields=revision_id,template_id,revision_code,effective_date&sort=-revision_id&limit=-1",
+                {},
+                "Fetch template revision schedule"
+            ),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
             directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description,product_code,product_type,isActive&limit=-1", {}, "Fetch products"),
             fetchConfiguredTimeZone(),
@@ -46,9 +54,33 @@ export async function GET() {
         const secList = Array.isArray(sectionsRaw) ? sectionsRaw : [];
         const paramList = Array.isArray(parametersRaw) ? parametersRaw : [];
 
-        const templates = (Array.isArray(templatesRaw) ? templatesRaw : []).map((tpl) =>
-            assembleTemplateAggregate(tpl, tplStdList, secList, paramList, productTypeMap, productMap)
-        );
+        const revSummariesByTpl = new Map<number, QARevisionScheduleSummary[]>();
+        for (const r of Array.isArray(revisionsRaw) ? revisionsRaw : []) {
+            const tid = relationId(r.template_id, ["template_id", "id"]);
+            const rid = relationId(r.revision_id, ["revision_id", "id"]);
+            if (!tid || !rid) continue;
+            const list = revSummariesByTpl.get(tid) || [];
+            list.push({
+                revision_id: rid,
+                revision_code: String(r.revision_code || "1"),
+                effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
+            });
+            revSummariesByTpl.set(tid, list);
+        }
+
+        const templates = (Array.isArray(templatesRaw) ? templatesRaw : []).map((tpl) => {
+            const tid = Number(tpl.template_id);
+            return assembleTemplateAggregate(
+                tpl,
+                tplStdList,
+                secList,
+                paramList,
+                productTypeMap,
+                productMap,
+                undefined,
+                revSummariesByTpl.get(tid) || []
+            );
+        });
 
         return NextResponse.json({
             templates,

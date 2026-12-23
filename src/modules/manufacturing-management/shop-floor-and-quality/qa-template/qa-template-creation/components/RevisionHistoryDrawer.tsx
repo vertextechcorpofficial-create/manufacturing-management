@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 import { formatInZone } from "@/lib/datetime";
 import { evaluateCompliance } from "../../shared/compliance";
+import { computeRevisionStatuses } from "../../shared/template-helpers";
 import {
     ProductOption,
     ProductTypeOption,
@@ -62,6 +63,7 @@ function triggerFileDownload(blob: Blob, filename: string): void {
 
 interface RevisionHistoryDrawerProps {
     isOpen: boolean;
+    isActive: boolean;
     documentNo: string | null;
     revisions: QARevisionRecord[];
     timeZone: string | null;
@@ -80,6 +82,7 @@ type DrawerMode = "list" | "view" | "compare";
 
 export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
     isOpen,
+    isActive,
     documentNo,
     revisions,
     timeZone,
@@ -120,6 +123,11 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
 
     const currentRev = revisions[0] || null;
 
+    const revisionLifecycle = useMemo(
+        () => computeRevisionStatuses(revisions, isActive, timeZone),
+        [revisions, isActive, timeZone]
+    );
+
     const viewingRev = useMemo(
         () => revisions.find((r) => r.revision_id === viewingRevId) || null,
         [revisions, viewingRevId]
@@ -127,12 +135,23 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
 
     const revisionOptions = useMemo<ComboboxOption[]>(
         () =>
-            revisions.map((r, idx) => ({
-                value: String(r.revision_id),
-                label: `Rev ${r.revision_code}${idx === 0 ? " (Current)" : ""}`,
-                description: r.change_summary?.trim() || "No revision change summary",
-            })),
-        [revisions]
+            revisions.map((r) => {
+                const status = revisionLifecycle.byRevisionId.get(r.revision_id);
+                const statusTag =
+                    status === "active"
+                        ? " (Active)"
+                        : status === "scheduled"
+                          ? ` (Scheduled · ${r.effective_date || "future"})`
+                          : status === "obsolete"
+                            ? " (Obsolete)"
+                            : " (Archived)";
+                return {
+                    value: String(r.revision_id),
+                    label: `Rev ${r.revision_code}${statusTag}`,
+                    description: r.change_summary?.trim() || "No reason for change recorded",
+                };
+            }),
+        [revisions, revisionLifecycle]
     );
 
     const openSnapshotView = (rev: QARevisionRecord) => {
@@ -428,7 +447,8 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                         ) : (
                                             <ol className="space-y-3">
                                                 {revisions.map((rev, idx) => {
-                                                    const isCurrent = idx === 0;
+                                                    const isLatest = idx === 0;
+                                                    const revStatus = revisionLifecycle.byRevisionId.get(rev.revision_id) || "obsolete";
                                                     const hasSnapshot = Boolean(rev.snapshot_json);
                                                     return (
                                                         <motion.li
@@ -439,17 +459,32 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                             className="rounded-lg border bg-background p-3.5 text-xs space-y-2"
                                                         >
                                                             <div className="flex items-center justify-between gap-2">
-                                                                <div className="flex items-center gap-2">
+                                                                <div className="flex flex-wrap items-center gap-1.5">
                                                                     <span className="rounded-md bg-primary/10 border border-primary/30 px-2 py-0.5 font-bold text-primary tabular-nums">
                                                                         Rev {rev.revision_code}
                                                                     </span>
-                                                                    {isCurrent && (
+                                                                    {revStatus === "active" && (
                                                                         <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                                                            Current
+                                                                            Active
+                                                                        </span>
+                                                                    )}
+                                                                    {revStatus === "scheduled" && (
+                                                                        <span className="rounded-full bg-blue-500/10 border border-blue-500/30 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                                                                            Scheduled{rev.effective_date ? ` · from ${rev.effective_date}` : ""}
+                                                                        </span>
+                                                                    )}
+                                                                    {revStatus === "obsolete" && (
+                                                                        <span className="rounded-full bg-muted border border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                                                            Obsolete
+                                                                        </span>
+                                                                    )}
+                                                                    {revStatus === "archived" && (
+                                                                        <span className="rounded-full bg-muted border border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                                                            Archived
                                                                         </span>
                                                                     )}
                                                                 </div>
-                                                                <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">
+                                                                <span className="text-[11px] font-semibold tabular-nums text-muted-foreground shrink-0">
                                                                     Coverage {rev.compliance_score}%
                                                                 </span>
                                                             </div>
@@ -460,10 +495,15 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                                         : "text-muted-foreground italic"
                                                                 }
                                                             >
-                                                                {rev.change_summary?.trim() || "No revision change summary"}
+                                                                {rev.change_summary?.trim() || "No reason for change recorded"}
                                                             </p>
                                                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1.5 border-t">
                                                                 <span>
+                                                                    Effective:{" "}
+                                                                    <span className="font-medium text-foreground tabular-nums">
+                                                                        {rev.effective_date || "-"}
+                                                                    </span>
+                                                                    {" · "}
                                                                     By:{" "}
                                                                     {rev.saved_by_name ||
                                                                         (rev.saved_by ? `User #${rev.saved_by}` : "-")}
@@ -491,7 +531,7 @@ export const RevisionHistoryDrawer: React.FC<RevisionHistoryDrawerProps> = ({
                                                                             <GitCompareArrows className="h-3 w-3" /> Compare
                                                                         </button>
                                                                     )}
-                                                                    {canRestoreRevision && !isCurrent && (
+                                                                    {canRestoreRevision && !isLatest && (
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => {

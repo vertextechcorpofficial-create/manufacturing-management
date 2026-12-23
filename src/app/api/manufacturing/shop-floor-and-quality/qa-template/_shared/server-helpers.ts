@@ -2,6 +2,10 @@ import { cookies } from "next/headers";
 import { isValidTimeZone, nowUtcSql } from "@/lib/datetime";
 import { evaluateCompliance } from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/compliance";
 import {
+    computeRevisionStatuses,
+    getTodayYmdInZone,
+} from "@/modules/manufacturing-management/shop-floor-and-quality/qa-template/shared/template-helpers";
+import {
     CheckKind,
     ControlTag,
     DefectClass,
@@ -12,6 +16,7 @@ import {
     QAParameterRecord,
     QARecordFields,
     QARevisionRecord,
+    QARevisionScheduleSummary,
     QARevisionSnapshot,
     QASamplingConfig,
     QASectionRecord,
@@ -370,6 +375,12 @@ export async function duplicateTemplateRecord(sourceId: number): Promise<{
             productMap
         );
 
+        await assertUniqueActiveScope({
+            inspectionType: sourceAgg.inspection_type,
+            productTypeId: sourceAgg.product_type_id,
+            productId: sourceAgg.product_id,
+        });
+
         const matchedType = types.find((t) => t.type_code === sourceAgg.inspection_type);
         const docPrefix = matchedType?.doc_prefix || "QF";
 
@@ -618,7 +629,7 @@ export function normalizeStandards(rows: Record<string, unknown>[]): QAStandardO
             sort_order: Number(r.sort_order ?? 1),
             is_active: toBool(r.is_active, true),
         }))
-        .filter((r) => r.standard_code && r.is_active)
+        .filter((r) => r.standard_code && r.standard_code !== "16949" && r.is_active)
         .sort((a, b) => a.sort_order - b.sort_order);
 }
 
@@ -709,9 +720,252 @@ export function normalizeActiveScopes(rows: Record<string, unknown>[]): QAActive
                 inspection_type: inspectionType,
                 product_type_id: relationId(r.product_type_id, ["id"]),
                 product_id: relationId(r.product_id, ["product_id", "id"]),
+                effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
             };
         })
         .filter((r) => Number.isSafeInteger(r.template_id) && r.template_id > 0);
+}
+
+export async function assertUniqueActiveScope(params: {
+    inspectionType: string;
+    productTypeId: number | null;
+    productId: number | null;
+    excludeTemplateId?: number | null;
+}): Promise<void> {
+    if (params.productTypeId === null) return;
+    const activeRows = await directusRequest<Record<string, unknown>[]>(
+        "/items/quality_inspection_templates?filter[is_active][_eq]=1&fields=template_id,document_no,template_name,revision,inspection_type,product_type_id,product_id,effective_date,is_active&limit=-1",
+        {},
+        "Verify unique active template scope"
+    );
+    const scopes = normalizeActiveScopes(Array.isArray(activeRows) ? activeRows : []);
+    const conflict = scopes.find(
+        (s) =>
+            s.template_id !== (params.excludeTemplateId ?? null) &&
+            s.inspection_type === params.inspectionType &&
+            s.product_type_id === params.productTypeId &&
+            s.product_id === params.productId
+    );
+    if (conflict) {
+        const docLabel = conflict.document_no || `Template #${conflict.template_id}`;
+        const titleLabel = conflict.template_name ? ` (${conflict.template_name}, Rev ${conflict.revision})` : ` (Rev ${conflict.revision})`;
+        throw new QAApiError(
+            `An active template already covers this exact Inspection Type, Product Type, and Product scope: ${docLabel}${titleLabel}. Archive the existing template first or choose a different scope.`,
+            409,
+            "DUPLICATE_ACTIVE_SCOPE",
+            {
+                conflict_template_id: conflict.template_id,
+                conflict_document_no: conflict.document_no,
+                conflict_template_name: conflict.template_name,
+                conflict_revision: conflict.revision,
+            }
+        );
+    }
+}
+
+export function assertEffectiveDateValid(
+    effectiveDate: string,
+    previousEffectiveDate: string | null,
+    timeZone: string | null
+): void {
+    const trimmed = effectiveDate.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        throw new QAApiError("Effective date is required (YYYY-MM-DD).", 400, "VALIDATION_ERROR");
+    }
+    const todayYmd = getTodayYmdInZone(timeZone);
+    if (trimmed < todayYmd) {
+        throw new QAApiError(
+            `Effective date must be today (${todayYmd}) or later.`,
+            400,
+            "VALIDATION_ERROR"
+        );
+    }
+    const prev = (previousEffectiveDate || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(prev) && trimmed < prev) {
+        throw new QAApiError(
+            `Effective date cannot be earlier than the previous revision's effective date (${prev}).`,
+            400,
+            "VALIDATION_ERROR"
+        );
+    }
+}
+
+export interface ResolvedInspectionTemplateResult {
+    matched: boolean;
+    resolution_tier: "product_specific" | "product_type_default" | "none";
+    evaluated_date: string;
+    timeZone: string | null;
+    template: {
+        template_id: number;
+        document_no: string | null;
+        revision_id: number;
+        revision_code: string;
+        effective_date: string | null;
+        template_name: string;
+        inspection_category: string;
+        inspection_type: string;
+        product_type_id: number | null;
+        product_id: number | null;
+        snapshot_json: QARevisionSnapshot | null;
+    } | null;
+}
+
+export async function resolveEffectiveInspectionTemplate(params: {
+    inspectionType: string;
+    productId: number | null;
+    productTypeId: number | null;
+}): Promise<ResolvedInspectionTemplateResult> {
+    const [templatesRaw, revisionsRaw, productsRaw, timeZone] = await Promise.all([
+        directusRequest<Record<string, unknown>[]>(
+            `/items/quality_inspection_templates?filter[is_active][_eq]=1&filter[inspection_type][_eq]=${encodeURIComponent(params.inspectionType)}&limit=-1`,
+            {},
+            "Fetch active templates for lookup"
+        ),
+        directusRequest<Record<string, unknown>[]>(
+            "/items/quality_inspection_template_revisions?fields=revision_id,template_id,document_no,revision_code,effective_date,snapshot_json&sort=-revision_id&limit=-1",
+            {},
+            "Fetch template revisions for lookup"
+        ),
+        params.productId !== null && params.productTypeId === null
+            ? directusRequest<Record<string, unknown>[]>(
+                  "/items/products?fields=product_id,product_type,parent_id&limit=-1",
+                  {},
+                  "Resolve product type for lookup"
+              )
+            : Promise.resolve([] as Record<string, unknown>[]),
+        fetchConfiguredTimeZone(),
+    ]);
+
+    const todayYmd = getTodayYmdInZone(timeZone);
+    let resolvedProductTypeId = params.productTypeId;
+    if (resolvedProductTypeId === null && params.productId !== null) {
+        const effectiveMap = resolveEffectiveProductTypeMap(Array.isArray(productsRaw) ? productsRaw : []);
+        resolvedProductTypeId = effectiveMap.get(params.productId) ?? null;
+    }
+
+    const revsByTemplateId = new Map<
+        number,
+        Array<{
+            revision_id: number;
+            revision_code: string;
+            effective_date: string | null;
+            document_no: string | null;
+            snapshot_json: QARevisionSnapshot | null;
+        }>
+    >();
+
+    for (const r of Array.isArray(revisionsRaw) ? revisionsRaw : []) {
+        const tid = relationId(r.template_id, ["template_id", "id"]);
+        const rid = relationId(r.revision_id, ["revision_id", "id"]);
+        if (!tid || !rid) continue;
+        const list = revsByTemplateId.get(tid) || [];
+        list.push({
+            revision_id: rid,
+            revision_code: String(r.revision_code || "1"),
+            effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
+            document_no: r.document_no ? String(r.document_no) : null,
+            snapshot_json: parseSnapshotJson(r.snapshot_json),
+        });
+        revsByTemplateId.set(tid, list);
+    }
+
+    const activeTemplates = (Array.isArray(templatesRaw) ? templatesRaw : []).filter((t) => toBool(t.is_active, true));
+
+    const findEffectiveCandidate = (
+        predicate: (tplProductTypeId: number | null, tplProductId: number | null) => boolean
+    ): ResolvedInspectionTemplateResult["template"] => {
+        const matches: Array<{
+            tpl: Record<string, unknown>;
+            activeRev: {
+                revision_id: number;
+                revision_code: string;
+                effective_date: string | null;
+                document_no: string | null;
+                snapshot_json: QARevisionSnapshot | null;
+            };
+        }> = [];
+
+        for (const tpl of activeTemplates) {
+            const tplId = relationId(tpl.template_id, ["template_id", "id"]);
+            if (!tplId) continue;
+            const tplProductTypeId = relationId(tpl.product_type_id, ["id"]);
+            const tplProductId = relationId(tpl.product_id, ["product_id", "id"]);
+            if (!predicate(tplProductTypeId, tplProductId)) continue;
+
+            const tplRevs = revsByTemplateId.get(tplId) || [];
+            if (tplRevs.length === 0) continue;
+
+            const lifecycle = computeRevisionStatuses(tplRevs, true, timeZone);
+            // Strictly require an effective active revision (never Scheduled, never Obsolete)
+            if (!lifecycle.activeRevision) continue;
+
+            matches.push({ tpl, activeRev: lifecycle.activeRevision });
+        }
+
+        if (matches.length === 0) return null;
+
+        // Deterministic tie-breaker if legacy duplicates exist: newest effective date, then lowest template_id
+        matches.sort((a, b) => {
+            const effCmp = (b.activeRev.effective_date || "").localeCompare(a.activeRev.effective_date || "");
+            if (effCmp !== 0) return effCmp;
+            return Number(a.tpl.template_id) - Number(b.tpl.template_id);
+        });
+
+        const winner = matches[0];
+        const snap = winner.activeRev.snapshot_json;
+        const tplId = Number(winner.tpl.template_id);
+        return {
+            template_id: tplId,
+            document_no: winner.activeRev.document_no || (winner.tpl.document_no ? String(winner.tpl.document_no) : null),
+            revision_id: winner.activeRev.revision_id,
+            revision_code: winner.activeRev.revision_code,
+            effective_date: winner.activeRev.effective_date,
+            template_name: String(snap?.template_name || winner.tpl.template_name || ""),
+            inspection_category: String(snap?.inspection_category || winner.tpl.inspection_category || "production"),
+            inspection_type: String(snap?.inspection_type || params.inspectionType),
+            product_type_id: relationId(winner.tpl.product_type_id, ["id"]),
+            product_id: relationId(winner.tpl.product_id, ["product_id", "id"]),
+            snapshot_json: snap,
+        };
+    };
+
+    // Priority 1: Exact product-specific active template
+    if (params.productId !== null) {
+        const productMatch = findEffectiveCandidate((_, tplProdId) => tplProdId === params.productId);
+        if (productMatch) {
+            return {
+                matched: true,
+                resolution_tier: "product_specific",
+                evaluated_date: todayYmd,
+                timeZone,
+                template: productMatch,
+            };
+        }
+    }
+
+    // Priority 2: Type-wide active template fallback (product_id IS NULL)
+    if (resolvedProductTypeId !== null) {
+        const typeMatch = findEffectiveCandidate(
+            (tplPtId, tplProdId) => tplPtId === resolvedProductTypeId && tplProdId === null
+        );
+        if (typeMatch) {
+            return {
+                matched: true,
+                resolution_tier: "product_type_default",
+                evaluated_date: todayYmd,
+                timeZone,
+                template: typeMatch,
+            };
+        }
+    }
+
+    return {
+        matched: false,
+        resolution_tier: "none",
+        evaluated_date: todayYmd,
+        timeZone,
+        template: null,
+    };
 }
 
 export function computeAggregateComplianceScore(agg: QATemplateAggregate): number {
@@ -777,7 +1031,8 @@ export function assembleTemplateAggregate(
     parameters: Record<string, unknown>[],
     productTypeMap: Map<number, string>,
     productMap: Map<number, string>,
-    revisions?: QARevisionRecord[]
+    revisions?: QARevisionRecord[],
+    revisionSummaries?: QARevisionScheduleSummary[]
 ): QATemplateAggregate {
     const templateId = Number(tpl.template_id);
     const productTypeId = relationId(tpl.product_type_id, ["id"]);
@@ -791,7 +1046,7 @@ export function assembleTemplateAggregate(
             }
             return String(s.standard_code || "");
         })
-        .filter(Boolean);
+        .filter((code) => Boolean(code) && code !== "16949");
 
     const activeParams: QAParameterRecord[] = parameters
         .filter((p) => relationId(p.template_id, ["template_id", "id"]) === templateId && toBool(p.is_active, true))
@@ -918,6 +1173,7 @@ export function assembleTemplateAggregate(
         standards: activeStandards,
         sections: activeSections,
         ...(revisions !== undefined ? { revisions } : {}),
+        ...(revisionSummaries !== undefined ? { revision_summaries: revisionSummaries } : {}),
     };
 }
 
@@ -1041,13 +1297,12 @@ export function validateSavePayload(raw: unknown): QATemplateSavePayload {
         throw new QAApiError("Invalid product selection.", 400, "VALIDATION_ERROR");
     }
 
-    const rawStandards = Array.isArray(body.standards) ? body.standards.map((s) => String(s).trim()).filter(Boolean) : [];
+    const rawStandards = Array.isArray(body.standards)
+        ? body.standards.map((s) => String(s).trim()).filter((s) => Boolean(s) && s !== "16949")
+        : [];
     const standards = [...new Set(rawStandards)];
     if (standards.length === 0) {
         throw new QAApiError("Select at least one quality standard.", 400, "VALIDATION_ERROR");
-    }
-    if (standards.includes("16949") && !standards.includes("9001")) {
-        throw new QAApiError("ISO 9001:2015 must remain selected when IATF 16949:2016 is selected.", 400, "VALIDATION_ERROR");
     }
 
     const rawSampling = (body.sampling && typeof body.sampling === "object" ? body.sampling : {}) as Record<string, unknown>;

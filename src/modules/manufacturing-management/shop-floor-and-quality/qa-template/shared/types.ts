@@ -1,13 +1,15 @@
 export type InspectionCategory = "receiving" | "production" | string;
 export type InspectionTypeCode = "iqc" | "ini" | "ipqc" | "fqc" | string;
-export type StandardCode = "9001" | "16949" | "22000" | string;
+export type StandardCode = "9001" | "22000" | string;
 export type SamplingMode = "iso_2859_1" | "fixed";
 export type SamplingLevel = "I" | "II" | "III";
 export type DefectClass = "Critical" | "Major" | "Minor";
 export type CheckKind = "Measured" | "Attribute";
 export type SpecialCharacteristic = "SC" | "CC" | "";
 export type ControlTag = "CCP" | "OPRP" | "";
-export type TemplateStatusFilter = "active" | "archived" | "all";
+export type RevisionLifecycleStatus = "active" | "scheduled" | "obsolete" | "archived";
+export type TemplateLifecycleStatus = "active" | "scheduled" | "archived";
+export type TemplateStatusFilter = "active" | "scheduled" | "archived" | "all";
 export type TemplateCoverageFilter = "all" | "compliant" | "attention";
 export type TemplateSortOption = "updated" | "doc_no" | "coverage";
 
@@ -166,6 +168,12 @@ export interface QARevisionRecord {
     snapshot_json?: QARevisionSnapshot | null;
 }
 
+export interface QARevisionScheduleSummary {
+    revision_id: number;
+    revision_code: string;
+    effective_date: string | null;
+}
+
 export interface QATemplateAggregate {
     template_id: number;
     document_no: string | null;
@@ -193,6 +201,7 @@ export interface QATemplateAggregate {
     standards: StandardCode[];
     sections: QASectionRecord[];
     revisions?: QARevisionRecord[];
+    revision_summaries?: QARevisionScheduleSummary[];
 }
 
 export interface QATemplateListResponse {
@@ -211,10 +220,12 @@ export interface QAActiveScopeSummary {
     inspection_type: InspectionTypeCode;
     product_type_id: number | null;
     product_id: number | null;
+    effective_date: string | null;
 }
 
 export interface QATemplateCreationBootstrapResponse {
     template: QATemplateAggregate | null;
+    duplicate_source?: QATemplateAggregate | null;
     inspection_types: QAInspectionTypeOption[];
     standards: QAStandardOption[];
     product_types: ProductTypeOption[];

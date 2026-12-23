@@ -68,13 +68,14 @@ export interface FormRenderOptions {
 
 export function buildControlledFormHtml(form: QATemplateFormState, options: FormRenderOptions): string {
     const rec = form.record_fields;
-    const has16949 = form.standards.includes("16949");
-    const showScCol = rec.rec_special_char && has16949;
     const isReceiving = form.inspection_category === "receiving";
     const isFixed = isFixedSamplingMode(form.sampling.sampling_mode, form.inspection_type);
 
     const stdNameMap = new Map(options.standardsCatalog.map((s) => [s.standard_code, s.standard_name]));
-    const stdNames = form.standards.map((code) => stdNameMap.get(code) || code);
+    const activeStandards = form.standards.filter((code) => code !== "16949");
+    const stdNames = (activeStandards.length > 0 ? activeStandards : ["9001"]).map(
+        (code) => stdNameMap.get(code) || code
+    );
     const unitMap = new Map(options.units.map((u) => [u.unit_id, u.unit_shortcut]));
 
     const cell = (label: string, val: string) =>
@@ -90,9 +91,6 @@ export function buildControlledFormHtml(form: QATemplateFormState, options: Form
         ],
         ["Drawing / rev", form.drawing_ref.trim()],
     ];
-    if (has16949) {
-        prodCells.push(["Control plan", form.control_plan_ref.trim()]);
-    }
 
     const recLabels: string[] = [];
     if (rec.rec_lot) recLabels.push(isReceiving ? "Receiving lot / GR no." : "Production lot / batch no.");
@@ -112,7 +110,7 @@ export function buildControlledFormHtml(form: QATemplateFormState, options: Form
         return out;
     };
 
-    const cols = 8 + (showScCol ? 1 : 0) + (rec.rec_gauge ? 1 : 0);
+    const cols = 8 + (rec.rec_gauge ? 1 : 0);
     let lineNo = 0;
 
     const sectionBodyHtml = form.sections
@@ -135,7 +133,6 @@ export function buildControlledFormHtml(form: QATemplateFormState, options: Form
                         <td>${esc(p.measurement_method)}</td>
                         ${rec.rec_gauge ? "<td></td>" : ""}
                         <td>${esc(p.defect_class)}</td>
-                        ${showScCol ? `<td class="c">${esc(p.special_characteristic)}</td>` : ""}
                         <td>${p.check_kind === "Measured" ? "" : `${box("OK")}${box("NG")}`}</td>
                         <td class="rx">${esc(p.reaction_plan)}</td>
                     </tr>`;
@@ -202,7 +199,6 @@ export function buildControlledFormHtml(form: QATemplateFormState, options: Form
                 <th>Method</th>
                 ${rec.rec_gauge ? "<th>Gauge ID / cal due</th>" : ""}
                 <th>Class</th>
-                ${showScCol ? "<th>SC/CC</th>" : ""}
                 <th style="width:15%">Result / readings</th>
                 <th style="width:17%">Reaction if out of spec</th>
             </tr>
@@ -256,7 +252,6 @@ const RECORD_FIELD_LABELS: Array<{ key: keyof QARecordFields; label: string }> =
     { key: "rec_disposition", label: "Disposition: accept, reject, hold, rework" },
     { key: "rec_ncr", label: "NCR reference" },
     { key: "rec_car", label: "Corrective action (CAR) reference" },
-    { key: "rec_special_char", label: "Special characteristic column (SC / CC)" },
 ];
 
 export async function buildTemplateExcelBuffer(
@@ -271,7 +266,10 @@ export async function buildTemplateExcelBuffer(
     const stdNameMap = new Map(options.standardsCatalog.map((s) => [s.standard_code, s.standard_name]));
     const unitMap = new Map(options.units.map((u) => [u.unit_id, u.unit_shortcut]));
     const isFixed = isFixedSamplingMode(form.sampling.sampling_mode, form.inspection_type);
-    const stdNames = form.standards.map((code) => stdNameMap.get(code) || code).join(", ");
+    const activeStandards = form.standards.filter((code) => code !== "16949");
+    const stdNames = (activeStandards.length > 0 ? activeStandards : ["9001"])
+        .map((code) => stdNameMap.get(code) || code)
+        .join(", ");
     const typeLabel = options.inspectionType
         ? `${options.inspectionType.category_label} — ${options.inspectionType.type_name}`
         : `${form.inspection_category} — ${form.inspection_type.toUpperCase()}`;
@@ -336,7 +334,6 @@ export async function buildTemplateExcelBuffer(
                 (options.productTypeName ? `All ${options.productTypeName.toLowerCase()} products` : "-"),
         ],
         ["Drawing & Revision", form.drawing_ref.trim() || "-"],
-        ["Control Plan Reference", form.standards.includes("16949") ? form.control_plan_ref.trim() || "-" : "N/A"],
         ["Record Retention Period", form.retention_period.trim() || "-"],
         ["Applicable Standards", stdNames || "-"],
         ["Sampling Plan", samplingSummary],
@@ -401,14 +398,13 @@ export async function buildTemplateExcelBuffer(
         { key: "method", width: 24 },
         { key: "defect_class", width: 13 },
         { key: "check_kind", width: 13 },
-        { key: "sc_cc", width: 10 },
         { key: "tag", width: 12 },
         { key: "sample_n", width: 14 },
         { key: "ac_re", width: 12 },
         { key: "reaction", width: 44 },
     ];
 
-    wsCheck.mergeCells("A1:P1");
+    wsCheck.mergeCells("A1:O1");
     const chkBanner = wsCheck.getCell("A1");
     chkBanner.value = `${form.document_no || "Draft"} · Rev ${form.revision || "1"} — Inspection Characteristics Checklist (Preview Lot Size: ${formatCount(options.previewLotSize)})`;
     chkBanner.font = { bold: true, size: 12, color: { argb: "FFFFFFFF" } };
@@ -428,7 +424,6 @@ export async function buildTemplateExcelBuffer(
         "Method / Gauge",
         "Defect Class",
         "Check Type",
-        "SC / CC",
         "Control Tag",
         "Sample (n)",
         "Ac / Re",
@@ -442,7 +437,7 @@ export async function buildTemplateExcelBuffer(
         c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     });
 
-    wsCheck.autoFilter = { from: "A2", to: "P2" };
+    wsCheck.autoFilter = { from: "A2", to: "O2" };
 
     let lineNo = 0;
     for (const sec of form.sections) {
@@ -469,7 +464,6 @@ export async function buildTemplateExcelBuffer(
                 p.measurement_method || "-",
                 p.defect_class,
                 p.check_kind,
-                p.special_characteristic || "-",
                 p.control_tag || "-",
                 plan.isFullLot ? `All (${formatCount(plan.sampleSize)})` : plan.sampleSize,
                 `${plan.ac} / ${plan.re}`,
@@ -482,14 +476,14 @@ export async function buildTemplateExcelBuffer(
 
             row.eachCell((c, colNum) => {
                 c.border = thinBorder;
-                c.font = { size: 10, bold: isCritical && (colNum === 10 || colNum === 13) };
+                c.font = { size: 10, bold: isCritical && (colNum === 10 || colNum === 12) };
                 c.alignment = {
                     vertical: "middle",
                     wrapText: true,
                     horizontal:
-                        colNum === 1 || colNum === 7 || colNum === 10 || colNum === 11 || colNum === 12 || colNum === 13 || colNum === 15
+                        colNum === 1 || colNum === 7 || colNum === 10 || colNum === 11 || colNum === 12 || colNum === 14
                             ? "center"
-                            : colNum === 5 || colNum === 6 || colNum === 14
+                            : colNum === 5 || colNum === 6 || colNum === 13
                               ? "right"
                               : "left",
                 };

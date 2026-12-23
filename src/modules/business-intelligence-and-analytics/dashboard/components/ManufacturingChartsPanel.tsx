@@ -35,21 +35,17 @@ const HEALTH_COLORS = [
     { key: "noData", label: "No Data", color: "#cbd5e1" },
 ] as const;
 
-interface SummaryChartsProps {
+interface HealthChartsProps {
     healthSummary: KpiHealthSummary;
     departmentScores: ManufacturingDepartmentScore[];
-    pppaTrend: KpiTrendPoint[];
-    outputComparison: ManufacturingOutputComparisonPoint[];
     dataKey: string;
 }
 
-export function ManufacturingSummaryCharts({
+export function ManufacturingHealthCharts({
     healthSummary,
     departmentScores,
-    pppaTrend,
-    outputComparison,
     dataKey,
-}: SummaryChartsProps) {
+}: HealthChartsProps) {
     const donutData = useMemo(
         () =>
             HEALTH_COLORS.map((item) => ({
@@ -66,10 +62,8 @@ export function ManufacturingSummaryCharts({
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-4"
+            className="grid gap-4 lg:grid-cols-7"
         >
-            {/* Row 1: ABC-style Donut + Stacked Department Health Bar */}
-            <div className="grid gap-4 lg:grid-cols-7">
                 <Card className="lg:col-span-3 shadow-xs">
                     <CardHeader className="pb-2">
                         <CardTitle className="flex items-center gap-2 text-sm font-semibold">
@@ -142,10 +136,29 @@ export function ManufacturingSummaryCharts({
                         </ResponsiveContainer>
                     </CardContent>
                 </Card>
-            </div>
+        </motion.div>
+    );
+}
 
-            {/* Row 2: PPPA Stepped Target Trend + Planned vs Good/Rejected Output */}
-            <div className="grid gap-4 lg:grid-cols-2">
+interface TrendChartsProps {
+    pppaTrend: KpiTrendPoint[];
+    outputComparison: ManufacturingOutputComparisonPoint[];
+    dataKey: string;
+}
+
+export function ManufacturingTrendCharts({
+    pppaTrend,
+    outputComparison,
+    dataKey,
+}: TrendChartsProps) {
+    return (
+        <motion.div
+            key={dataKey}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            className="grid gap-4 lg:grid-cols-2"
+        >
                 <Card className="shadow-xs">
                     <CardHeader className="pb-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -253,7 +266,6 @@ export function ManufacturingSummaryCharts({
                         )}
                     </CardContent>
                 </Card>
-            </div>
         </motion.div>
     );
 }

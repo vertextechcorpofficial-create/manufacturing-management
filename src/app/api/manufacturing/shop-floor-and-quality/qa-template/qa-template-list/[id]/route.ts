@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import {
+    assertUniqueActiveScope,
     directusRequest,
     QAApiError,
+    relationId,
     requireUtcNow,
     resolveAuthenticatedActorId,
     toBool,
@@ -25,6 +27,24 @@ export async function PATCH(
 
         const actorId = await resolveAuthenticatedActorId();
         const nowUtc = requireUtcNow();
+
+        if (body.is_active) {
+            const targetTpl = await directusRequest<Record<string, unknown>>(
+                `/items/quality_inspection_templates/${templateId}?fields=template_id,inspection_type,product_type_id,product_id`,
+                {},
+                "Fetch template scope before restore"
+            );
+            const inspType =
+                typeof targetTpl.inspection_type === "object" && targetTpl.inspection_type !== null
+                    ? String((targetTpl.inspection_type as Record<string, unknown>).type_code || "")
+                    : String(targetTpl.inspection_type || "");
+            await assertUniqueActiveScope({
+                inspectionType: inspType,
+                productTypeId: relationId(targetTpl.product_type_id, ["id"]),
+                productId: relationId(targetTpl.product_id, ["product_id", "id"]),
+                excludeTemplateId: templateId,
+            });
+        }
 
         const updated = await directusRequest<Record<string, unknown>>(
             `/items/quality_inspection_templates/${templateId}`,
