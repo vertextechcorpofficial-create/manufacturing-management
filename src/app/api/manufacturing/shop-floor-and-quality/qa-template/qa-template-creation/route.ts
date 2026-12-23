@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import {
     assembleTemplateAggregate,
+    assertEffectiveDateValid,
+    assertUniqueActiveScope,
     buildProductDescriptionMap,
     buildRevisionSnapshot,
     computeAggregateComplianceScore,
@@ -29,10 +31,15 @@ export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         const templateIdParam = searchParams.get("templateId");
+        const duplicateFromParam = searchParams.get("duplicateFrom");
         const templateId = templateIdParam ? Number(templateIdParam) : null;
+        const duplicateFromId = !templateId && duplicateFromParam ? Number(duplicateFromParam) : null;
 
         if (templateIdParam && (!Number.isSafeInteger(templateId) || (templateId ?? 0) <= 0)) {
             throw new QAApiError("Invalid templateId query parameter.", 400, "VALIDATION_ERROR");
+        }
+        if (duplicateFromParam && !templateId && (!Number.isSafeInteger(duplicateFromId) || (duplicateFromId ?? 0) <= 0)) {
+            throw new QAApiError("Invalid duplicateFrom query parameter.", 400, "VALIDATION_ERROR");
         }
 
         const [typesRaw, standardsRaw, productTypesRaw, productsRaw, unitsRaw, activeScopesRaw, timeZone] = await Promise.all([
@@ -42,7 +49,7 @@ export async function GET(request: Request) {
             directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,product_name,description,product_code,product_type,parent_id,isActive&limit=-1", {}, "Fetch products"),
             directusRequest<Record<string, unknown>[]>("/items/units?limit=-1", {}, "Fetch units"),
             directusRequest<Record<string, unknown>[]>(
-                "/items/quality_inspection_templates?filter[is_active][_eq]=1&fields=template_id,document_no,template_name,revision,inspection_type,product_type_id,product_id,is_active&limit=-1",
+                "/items/quality_inspection_templates?filter[is_active][_eq]=1&fields=template_id,document_no,template_name,revision,inspection_type,product_type_id,product_id,effective_date,is_active&limit=-1",
                 {},
                 "Fetch active template scopes"
             ),
@@ -57,38 +64,44 @@ export async function GET(request: Request) {
         const active_scopes = normalizeActiveScopes(Array.isArray(activeScopesRaw) ? activeScopesRaw : []);
 
         let template = null;
-        if (templateId !== null) {
+        let duplicate_source = null;
+        const targetLoadId = templateId ?? duplicateFromId;
+        if (targetLoadId !== null) {
             const [tplRaw, tplStdRaw, secRaw, paramRaw, revRaw] = await Promise.all([
-                directusRequest<Record<string, unknown>>(`/items/quality_inspection_templates/${templateId}`, {}, "Fetch QA template"),
+                directusRequest<Record<string, unknown>>(`/items/quality_inspection_templates/${targetLoadId}`, {}, "Fetch QA template"),
                 directusRequest<Record<string, unknown>[]>(
-                    `/items/quality_inspection_template_standards?filter[template_id][_eq]=${templateId}&limit=-1`,
+                    `/items/quality_inspection_template_standards?filter[template_id][_eq]=${targetLoadId}&limit=-1`,
                     {},
                     "Fetch template standards"
                 ),
                 directusRequest<Record<string, unknown>[]>(
-                    `/items/quality_inspection_sections?filter[template_id][_eq]=${templateId}&limit=-1`,
+                    `/items/quality_inspection_sections?filter[template_id][_eq]=${targetLoadId}&limit=-1`,
                     {},
                     "Fetch template sections"
                 ),
                 directusRequest<Record<string, unknown>[]>(
-                    `/items/quality_inspection_parameters?filter[template_id][_eq]=${templateId}&limit=-1`,
+                    `/items/quality_inspection_parameters?filter[template_id][_eq]=${targetLoadId}&limit=-1`,
                     {},
                     "Fetch template parameters"
                 ),
-                directusRequest<Record<string, unknown>[]>(
-                    `/items/quality_inspection_template_revisions?filter[template_id][_eq]=${templateId}&sort=-revision_id&limit=-1`,
-                    {},
-                    "Fetch revision history"
-                ),
+                templateId !== null
+                    ? directusRequest<Record<string, unknown>[]>(
+                          `/items/quality_inspection_template_revisions?filter[template_id][_eq]=${targetLoadId}&sort=-revision_id&limit=-1`,
+                          {},
+                          "Fetch revision history"
+                      )
+                    : Promise.resolve([] as Record<string, unknown>[]),
             ]);
 
             const revList = Array.isArray(revRaw) ? revRaw : [];
             const savedByIds = revList.map((r) => relationId(r.saved_by, ["user_id", "id"]));
             let userNameMap = new Map<number, string>();
-            try {
-                userNameMap = await fetchUserNameMap(savedByIds);
-            } catch {
-                // Keep empty map so UI shows User ID / "-" if user lookup fails
+            if (templateId !== null) {
+                try {
+                    userNameMap = await fetchUserNameMap(savedByIds);
+                } catch {
+                    // Keep empty map so UI shows User ID / "-" if user lookup fails
+                }
             }
 
             const revisions: QARevisionRecord[] = revList.map((r) => {
@@ -111,19 +124,26 @@ export async function GET(request: Request) {
             const productTypeMap = new Map(product_types.map((pt) => [pt.id, pt.name]));
             const productMap = new Map(products.map((p) => [p.product_id, p.description || "-"]));
 
-            template = assembleTemplateAggregate(
+            const loadedAgg = assembleTemplateAggregate(
                 tplRaw,
                 Array.isArray(tplStdRaw) ? tplStdRaw : [],
                 Array.isArray(secRaw) ? secRaw : [],
                 Array.isArray(paramRaw) ? paramRaw : [],
                 productTypeMap,
                 productMap,
-                revisions
+                templateId !== null ? revisions : undefined
             );
+
+            if (templateId !== null) {
+                template = loadedAgg;
+            } else {
+                duplicate_source = loadedAgg;
+            }
         }
 
         return NextResponse.json({
             template,
+            duplicate_source,
             inspection_types,
             standards,
             product_types,
@@ -151,12 +171,15 @@ export async function POST(request: Request) {
         const actorId = await resolveAuthenticatedActorId();
         const nowUtc = requireUtcNow();
 
-        const [allTemplates, typesRaw, productTypesRaw, productsRaw] = await Promise.all([
+        const [allTemplates, typesRaw, productTypesRaw, productsRaw, timeZone] = await Promise.all([
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_templates?fields=template_id,document_no&limit=-1", {}, "Fetch document numbers"),
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
             directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description,product_type,parent_id&limit=-1", {}, "Fetch products"),
+            fetchConfiguredTimeZone(),
         ]);
+
+        assertEffectiveDateValid(payload.effective_date, null, timeZone);
 
         const productsList = Array.isArray(productsRaw) ? productsRaw : [];
         validateProductBelongsToType(payload.product_id, payload.product_type_id, productsList);
@@ -166,6 +189,12 @@ export async function POST(request: Request) {
         if (!matchedType) {
             throw new QAApiError(`Unknown inspection type "${payload.inspection_type}".`, 400, "VALIDATION_ERROR");
         }
+
+        await assertUniqueActiveScope({
+            inspectionType: matchedType.type_code,
+            productTypeId: payload.product_type_id,
+            productId: payload.product_id,
+        });
 
         // Step 1: Create header with current_revision_id = null (set last) and concurrent document_no retry
         const { createdTpl, docNo } = await createTemplateHeaderWithRetry(

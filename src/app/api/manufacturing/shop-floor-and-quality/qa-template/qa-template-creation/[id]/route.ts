@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import {
     assembleTemplateAggregate,
+    assertEffectiveDateValid,
+    assertUniqueActiveScope,
     buildProductDescriptionMap,
     buildRevisionSnapshot,
     canonicalSignatureFromAggregate,
@@ -8,6 +10,7 @@ import {
     computeAggregateComplianceScore,
     directusRequest,
     duplicateTemplateRecord,
+    fetchConfiguredTimeZone,
     fetchUserNameMap,
     nextRevisionCode,
     normalizeInspectionTypes,
@@ -42,6 +45,25 @@ export async function PATCH(
             const nextActive = rawBody.action === "restore";
             const actorId = await resolveAuthenticatedActorId();
             const nowUtc = requireUtcNow();
+
+            if (nextActive) {
+                const targetTpl = await directusRequest<Record<string, unknown>>(
+                    `/items/quality_inspection_templates/${templateId}?fields=template_id,inspection_type,product_type_id,product_id`,
+                    {},
+                    "Fetch template scope before restore"
+                );
+                const inspType =
+                    typeof targetTpl.inspection_type === "object" && targetTpl.inspection_type !== null
+                        ? String((targetTpl.inspection_type as Record<string, unknown>).type_code || "")
+                        : String(targetTpl.inspection_type || "");
+                await assertUniqueActiveScope({
+                    inspectionType: inspType,
+                    productTypeId: relationId(targetTpl.product_type_id, ["id"]),
+                    productId: relationId(targetTpl.product_id, ["product_id", "id"]),
+                    excludeTemplateId: templateId,
+                });
+            }
+
             const updated = await directusRequest<Record<string, unknown>>(
                 `/items/quality_inspection_templates/${templateId}`,
                 {
@@ -76,6 +98,7 @@ export async function PATCH(
             typesRaw,
             productTypesRaw,
             productsRaw,
+            timeZone,
         ] = await Promise.all([
             directusRequest<Record<string, unknown>>(`/items/quality_inspection_templates/${templateId}`, {}, "Fetch live QA template"),
             directusRequest<Record<string, unknown>[]>(
@@ -101,6 +124,7 @@ export async function PATCH(
             directusRequest<Record<string, unknown>[]>("/items/quality_inspection_types?limit=-1", {}, "Fetch inspection types"),
             directusRequest<Record<string, unknown>[]>("/items/product_type?limit=-1", {}, "Fetch product types"),
             directusRequest<Record<string, unknown>[]>("/items/products?fields=product_id,description,product_type,parent_id&limit=-1", {}, "Fetch products"),
+            fetchConfiguredTimeZone(),
         ]);
 
         const productsList = Array.isArray(productsRaw) ? productsRaw : [];
@@ -186,7 +210,36 @@ export async function PATCH(
             formattedLiveRevs
         );
 
-        // 2. No-Op Revision Guard — do not bump revision if nothing changed
+        // 2. Field-Level Locking & Revision Validation
+        if (
+            matchedType.type_code !== liveAggregate.inspection_type ||
+            matchedType.category_code !== liveAggregate.inspection_category
+        ) {
+            throw new QAApiError(
+                "Inspection type is locked after first save. Use Duplicate to create a new template for a different inspection stage.",
+                400,
+                "LOCKED_FIELD_MODIFIED"
+            );
+        }
+
+        if (liveAggregate.product_type_id !== null) {
+            if (payload.product_type_id !== liveAggregate.product_type_id) {
+                throw new QAApiError(
+                    "Product type is locked after first save. Use Duplicate to create a new template for a different product type.",
+                    400,
+                    "LOCKED_FIELD_MODIFIED"
+                );
+            }
+            if (payload.product_id !== liveAggregate.product_id) {
+                throw new QAApiError(
+                    "Product is locked after first save. Use Duplicate to create a new template for a different product.",
+                    400,
+                    "LOCKED_FIELD_MODIFIED"
+                );
+            }
+        }
+
+        // 3. No-Op Revision Guard — do not bump revision if nothing changed
         const normalizedPayload = {
             ...payload,
             inspection_category: matchedType.category_code,
@@ -200,8 +253,17 @@ export async function PATCH(
         }
 
         if (!normalizedPayload.change_summary) {
-            throw new QAApiError("Revision change summary is required when saving a new revision.", 400, "VALIDATION_ERROR");
+            throw new QAApiError("Reason for change is required when saving a new revision.", 400, "VALIDATION_ERROR");
         }
+
+        assertEffectiveDateValid(normalizedPayload.effective_date, liveAggregate.effective_date, timeZone);
+
+        await assertUniqueActiveScope({
+            inspectionType: matchedType.type_code,
+            productTypeId: normalizedPayload.product_type_id,
+            productId: normalizedPayload.product_id,
+            excludeTemplateId: templateId,
+        });
 
         // 3. Upsert / Soft-Deactivate Standards (never DELETE, bounded parallel)
         const existingStdByCode = new Map<string, Record<string, unknown>>();

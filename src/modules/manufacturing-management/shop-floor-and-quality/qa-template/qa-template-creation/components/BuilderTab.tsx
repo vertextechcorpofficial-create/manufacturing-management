@@ -13,6 +13,7 @@ import {
     ChevronRight,
     Copy,
     Layers,
+    Lock,
     Plus,
     Search,
     ShieldAlert,
@@ -41,7 +42,6 @@ import {
     QAStandardOption,
     QATemplateFormState,
     SamplingLevel,
-    SpecialCharacteristic,
     StandardCode,
     UnitOption,
 } from "../../shared/types";
@@ -53,6 +53,10 @@ const CREATION_ROUTE = "/mm/shop-floor-and-quality/qa-template/qa-template-creat
 interface BuilderTabProps {
     form: QATemplateFormState;
     readOnly: boolean;
+    isInspectionTypeLocked: boolean;
+    isScopeLocked: boolean;
+    minEffectiveDate: string;
+    previousEffectiveDate: string | null;
     inspectionTypes: QAInspectionTypeOption[];
     standardsCatalog: QAStandardOption[];
     productTypes: ProductTypeOption[];
@@ -90,8 +94,6 @@ interface BuilderTabProps {
 const RECORD_FIELD_ITEMS: Array<{
     key: keyof QARecordFields;
     label: string;
-    standardNote?: string;
-    onlyWhenStandard?: StandardCode;
 }> = [
     { key: "rec_lot", label: "Lot / batch number" },
     { key: "rec_qty", label: "Lot quantity" },
@@ -102,12 +104,6 @@ const RECORD_FIELD_ITEMS: Array<{
     { key: "rec_disposition", label: "Disposition: accept, reject, hold, rework" },
     { key: "rec_ncr", label: "NCR reference" },
     { key: "rec_car", label: "Corrective action (CAR) reference" },
-    {
-        key: "rec_special_char",
-        label: "Special characteristic column (SC / CC)",
-        standardNote: "IATF 16949:2016",
-        onlyWhenStandard: "16949",
-    },
 ];
 
 const SAMPLING_LEVEL_OPTIONS: ComboboxOption[] = [
@@ -127,12 +123,6 @@ const KIND_OPTIONS: ComboboxOption[] = [
     { value: "Attribute", label: "Attribute" },
 ];
 
-const SC_OPTIONS: ComboboxOption[] = [
-    { value: "", label: "None" },
-    { value: "SC", label: "SC" },
-    { value: "CC", label: "CC" },
-];
-
 const TAG_OPTIONS: ComboboxOption[] = [
     { value: "", label: "None" },
     { value: "CCP", label: "CCP" },
@@ -142,6 +132,10 @@ const TAG_OPTIONS: ComboboxOption[] = [
 export const BuilderTab: React.FC<BuilderTabProps> = ({
     form,
     readOnly,
+    isInspectionTypeLocked,
+    isScopeLocked,
+    minEffectiveDate,
+    previousEffectiveDate,
     inspectionTypes,
     standardsCatalog,
     productTypes,
@@ -224,7 +218,6 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
             param.measurement_method,
             param.defect_class,
             param.check_kind,
-            param.special_characteristic,
             param.control_tag,
             param.reaction_plan,
         ]
@@ -271,8 +264,6 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
         }
     };
 
-    const has16949 = form.standards.includes("16949");
-    const showScColumn = form.record_fields.rec_special_char && has16949;
     const isFixed = isFixedSamplingMode(form.sampling.sampling_mode, form.inspection_type);
 
     const receivingTypes = useMemo(
@@ -385,10 +376,10 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                 <div>
                     <h2 className="text-sm font-bold">1. Quality Standards Checklist</h2>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                        Select which compliance standards apply to this template. Selecting IATF 16949 keeps ISO 9001 enabled and unlocks Control Plan and SC/CC fields.
+                        Select which compliance standards apply to this template.
                     </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {standardsCatalog.map((std) => {
                         const checked = form.standards.includes(std.standard_code);
                         return (
@@ -419,9 +410,21 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
             <section className="rounded-xl border bg-card p-5 shadow-2xs space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                        <h2 className="text-sm font-bold">2. Inspection Category &amp; Type</h2>
+                        <h2 className="text-sm font-bold flex items-center gap-2">
+                            <span>2. Inspection Category &amp; Type</span>
+                            {isInspectionTypeLocked && (
+                                <span
+                                    title="Inspection type is locked after first save. Use Duplicate to create a new template for a different stage."
+                                    className="inline-flex items-center gap-1 rounded border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
+                                >
+                                    <Lock className="h-2.5 w-2.5" /> Locked
+                                </span>
+                            )}
+                        </h2>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                            Receiving templates are used on Purchase Order receipts (IQC). Production templates are used on Job Orders (Initial, In-Process, Final).
+                            {isInspectionTypeLocked
+                                ? "Locked after first save. A different inspection stage requires a new document — use Duplicate to start a new template."
+                                : "Receiving templates are used on Purchase Order receipts (IQC). Production templates are used on Job Orders (Initial, In-Process, Final)."}
                         </p>
                     </div>
                     {!readOnly && (
@@ -458,7 +461,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                     <button
                                         key={t.type_code}
                                         type="button"
-                                        disabled={readOnly}
+                                        disabled={readOnly || isInspectionTypeLocked}
                                         aria-pressed={selected}
                                         onClick={() => onSelectInspectionType(t)}
                                         className={`w-full rounded-lg border px-3 py-2 text-left text-xs font-medium transition cursor-pointer disabled:opacity-85 disabled:cursor-not-allowed ${
@@ -495,7 +498,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                     <button
                                         key={t.type_code}
                                         type="button"
-                                        disabled={readOnly}
+                                        disabled={readOnly || isInspectionTypeLocked}
                                         aria-pressed={selected}
                                         onClick={() => onSelectInspectionType(t)}
                                         className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition cursor-pointer disabled:opacity-85 disabled:cursor-not-allowed ${
@@ -542,31 +545,29 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                        <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
                             Document Number
                             <span className="rounded border px-1 py-0 text-[10px] font-medium">Auto</span>
-                        </label>
-                        <input
-                            type="text"
-                            readOnly
-                            tabIndex={-1}
-                            value={form.document_no || "Assigned on first save"}
-                            className="w-full h-9 rounded-lg border border-dashed bg-muted/40 px-3 text-xs text-muted-foreground tabular-nums"
-                        />
+                        </span>
+                        <div
+                            aria-readonly="true"
+                            className="flex items-center w-full h-9 rounded-lg border border-dashed bg-muted/40 px-3 text-xs text-muted-foreground tabular-nums cursor-default select-none"
+                        >
+                            {form.document_no || "Assigned on first save"}
+                        </div>
                     </div>
 
                     <div className="space-y-1">
-                        <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
                             Revision
                             <span className="rounded border px-1 py-0 text-[10px] font-medium">Auto</span>
-                        </label>
-                        <input
-                            type="text"
-                            readOnly
-                            tabIndex={-1}
-                            value={`Rev ${form.revision || "1"}`}
-                            className="w-full h-9 rounded-lg border border-dashed bg-muted/40 px-3 text-xs text-muted-foreground tabular-nums"
-                        />
+                        </span>
+                        <div
+                            aria-readonly="true"
+                            className="flex items-center w-full h-9 rounded-lg border border-dashed bg-muted/40 px-3 text-xs text-muted-foreground tabular-nums cursor-default select-none"
+                        >
+                            Rev {form.revision || "1"}
+                        </div>
                     </div>
 
                     <div className="space-y-1">
@@ -576,6 +577,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                         <input
                             id="qa-field-effective_date"
                             type="date"
+                            min={!readOnly ? minEffectiveDate : undefined}
                             disabled={readOnly}
                             value={form.effective_date}
                             onChange={(e) => onUpdateHeader("effective_date", e.target.value)}
@@ -584,11 +586,28 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                 "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
                             )}
                         />
+                        {!readOnly && (
+                            <p className="text-[11px] text-muted-foreground tabular-nums">
+                                {previousEffectiveDate
+                                    ? `Must be ${minEffectiveDate} or later (today or prior rev date).`
+                                    : `Must be today (${minEffectiveDate}) or later.`}
+                            </p>
+                        )}
                     </div>
 
                     <div className="space-y-1">
-                        <label htmlFor="qa-field-product_type_id" className="text-xs font-semibold text-muted-foreground">
-                            Product Type <span className="text-destructive">*</span>
+                        <label htmlFor="qa-field-product_type_id" className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                            <span>
+                                Product Type <span className="text-destructive">*</span>
+                            </span>
+                            {isScopeLocked && (
+                                <span
+                                    title="Product type is locked after first save. Use Duplicate to create a new template for another product type."
+                                    className="inline-flex items-center gap-0.5 rounded border bg-muted px-1 py-0 text-[10px] font-medium text-muted-foreground"
+                                >
+                                    <Lock className="h-2.5 w-2.5" /> Locked
+                                </span>
+                            )}
                         </label>
                         <SearchableCombobox
                             id="qa-field-product_type_id"
@@ -596,7 +615,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                             options={productTypeOptions}
                             placeholder="Choose a product type..."
                             searchPlaceholder="Search product type..."
-                            disabled={readOnly}
+                            disabled={readOnly || isScopeLocked}
                             invalid={invalidKeys.has("header:product_type_id")}
                             highlighted={highlightedKeys.has("header:product_type_id")}
                             contentClassName="w-64"
@@ -615,8 +634,17 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
 
                     <div className="space-y-1">
                         <label htmlFor="qa-field-product_id" className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                            Product
-                            <span className="rounded border px-1 py-0 text-[10px] font-medium">Optional</span>
+                            <span>Product</span>
+                            {isScopeLocked ? (
+                                <span
+                                    title="Product scope is locked after first save. Use Duplicate to create a new template for another product."
+                                    className="inline-flex items-center gap-0.5 rounded border bg-muted px-1 py-0 text-[10px] font-medium text-muted-foreground"
+                                >
+                                    <Lock className="h-2.5 w-2.5" /> Locked
+                                </span>
+                            ) : (
+                                <span className="rounded border px-1 py-0 text-[10px] font-medium">Optional</span>
+                            )}
                         </label>
                         <SearchableCombobox
                             id="qa-field-product_id"
@@ -628,7 +656,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                     : "Optional: choose specific product"
                             }
                             searchPlaceholder="Search product name or SKU..."
-                            disabled={readOnly}
+                            disabled={readOnly || isScopeLocked}
                             contentClassName="w-80"
                             onChange={(val) => {
                                 const nextProdId = val ? Number(val) : null;
@@ -676,26 +704,6 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                         />
                     </div>
 
-                    {has16949 && (
-                        <div className="space-y-1">
-                            <label htmlFor="qa-field-control_plan_ref" className="text-xs font-semibold text-muted-foreground">
-                                Control Plan Reference
-                            </label>
-                            <input
-                                id="qa-field-control_plan_ref"
-                                type="text"
-                                disabled={readOnly}
-                                value={form.control_plan_ref}
-                                onChange={(e) => onUpdateHeader("control_plan_ref", e.target.value)}
-                                placeholder="e.g. CP-2026-014 Rev B"
-                                className={fieldClass(
-                                    "header:control_plan_ref",
-                                    "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-85 disabled:bg-muted/35"
-                                )}
-                            />
-                        </div>
-                    )}
-
                     <div className="sm:col-span-2 space-y-1">
                         <label htmlFor="qa-field-description" className="text-xs font-semibold text-muted-foreground">
                             Description / Scope Notes
@@ -714,14 +722,14 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                     {form.template_id !== null && !readOnly && (
                         <div className="sm:col-span-2 lg:col-span-4 space-y-1">
                             <label htmlFor="qa-field-change_summary" className="text-xs font-semibold text-muted-foreground">
-                                Revision Change Summary <span className="text-destructive">*</span>
+                                Reason for change <span className="text-destructive">*</span>
                             </label>
                             <input
                                 id="qa-field-change_summary"
                                 type="text"
                                 value={form.change_summary}
                                 onChange={(e) => onUpdateHeader("change_summary", e.target.value)}
-                                placeholder="Explain what changed in this revision (e.g. Tightened moisture tolerance and added metal detector CCP check)"
+                                placeholder="Explain what changed and why in this revision (e.g. Tightened moisture tolerance and added metal detector CCP check)"
                                 className={fieldClass(
                                     "header:change_summary",
                                     "w-full h-9 rounded-lg border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -732,17 +740,17 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                 </div>
 
                 {conflictingTemplates.length > 0 && (
-                    <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                    <div className="flex items-start gap-2.5 rounded-lg border border-destructive/45 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
                         <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                         <div className="space-y-1 min-w-0">
                             <p className="font-semibold">
-                                Duplicate scope notice: {conflictingTemplates.length} other active template
-                                {conflictingTemplates.length === 1 ? "" : "s"} already cover
-                                {conflictingTemplates.length === 1 ? "s" : ""} this exact Inspection Type and Product Scope.
+                                Duplicate active scope blocked: {conflictingTemplates.length} active template
+                                {conflictingTemplates.length === 1 ? "" : "s"} already{" "}
+                                {conflictingTemplates.length === 1 ? "occupies" : "occupy"} this exact Inspection Type, Product Type, and Product.
                             </p>
                             <p className="text-[11px] opacity-90">
-                                You can still save this template (operators will choose among matching templates), or review existing active template
-                                {conflictingTemplates.length === 1 ? "" : "s"}:{" "}
+                                Only one active template is allowed per unique scope. Change the Inspection Type, Product Type, or Product, or archive the existing template
+                                {conflictingTemplates.length === 1 ? "" : "s"} first:{" "}
                                 {conflictingTemplates.map((t, idx) => (
                                     <React.Fragment key={t.template_id}>
                                         {idx > 0 && ", "}
@@ -771,9 +779,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                     </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    {RECORD_FIELD_ITEMS.filter(
-                        (item) => !item.onlyWhenStandard || form.standards.includes(item.onlyWhenStandard)
-                    ).map((item) => {
+                    {RECORD_FIELD_ITEMS.map((item) => {
                         const hl = highlightedKeys.has(`rec:${item.key}`);
                         return (
                             <label
@@ -790,12 +796,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                     onChange={(e) => onToggleRecordField(item.key, e.target.checked)}
                                     className="h-4 w-4 rounded border text-primary cursor-pointer shrink-0"
                                 />
-                                <span className="leading-snug">
-                                    {item.label}
-                                    {item.standardNote && (
-                                        <span className="ml-1.5 text-[10px] text-muted-foreground">({item.standardNote})</span>
-                                    )}
-                                </span>
+                                <span className="leading-snug">{item.label}</span>
                             </label>
                         );
                     })}
@@ -1245,33 +1246,6 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                                 </>
                                                             )}
 
-                                                            {showScColumn && (
-                                                                <div className="xl:col-span-1 space-y-1">
-                                                                    <label className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-                                                                        SC / CC
-                                                                    </label>
-                                                                    <SearchableCombobox
-                                                                        id={`qa-param-${param.client_id}-special_characteristic`}
-                                                                        value={param.special_characteristic}
-                                                                        options={SC_OPTIONS}
-                                                                        disabled={readOnly}
-                                                                        highlighted={highlightedKeys.has(
-                                                                            `param:${param.client_id}:special_characteristic`
-                                                                        )}
-                                                                        className="h-8"
-                                                                        contentClassName="w-28"
-                                                                        onChange={(val) =>
-                                                                            onUpdateParameter(
-                                                                                section.client_id,
-                                                                                param.client_id,
-                                                                                "special_characteristic",
-                                                                                val as SpecialCharacteristic
-                                                                            )
-                                                                        }
-                                                                    />
-                                                                </div>
-                                                            )}
-
                                                             <div className="xl:col-span-1 space-y-1">
                                                                 <label className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
                                                                     Control Tag
@@ -1296,12 +1270,8 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                                                             <div
                                                                 className={`${
                                                                     param.check_kind === "Measured"
-                                                                        ? showScColumn
-                                                                            ? "sm:col-span-2 lg:col-span-4 xl:col-span-3"
-                                                                            : "sm:col-span-2 lg:col-span-4 xl:col-span-4"
-                                                                        : showScColumn
-                                                                          ? "sm:col-span-2 lg:col-span-2 xl:col-span-8"
-                                                                          : "sm:col-span-2 lg:col-span-3 xl:col-span-9"
+                                                                        ? "sm:col-span-2 lg:col-span-4 xl:col-span-4"
+                                                                        : "sm:col-span-2 lg:col-span-3 xl:col-span-9"
                                                                 } space-y-1`}
                                                             >
                                                                 <label className="text-[11px] font-medium text-muted-foreground">
@@ -1674,7 +1644,7 @@ export const BuilderTab: React.FC<BuilderTabProps> = ({
                 </div>
 
                 {/* Clause breakdown */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
                     {compliance.byStandard.map((std) => (
                         <div key={std.standard_code} className="space-y-2">
                             <h3 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">

@@ -51,7 +51,6 @@ export interface ComplianceReport {
 
 const DEFAULT_STANDARD_NAMES: Record<string, string> = {
     "9001": "ISO 9001:2015",
-    "16949": "IATF 16949:2016",
     "22000": "ISO 22000:2018",
 };
 
@@ -63,7 +62,7 @@ export function evaluateCompliance(
     input: ComplianceTargetInput,
     standardNameMap: Record<string, string> = DEFAULT_STANDARD_NAMES
 ): ComplianceReport {
-    const selected = input.standards.length > 0 ? input.standards : [];
+    const selected = input.standards.filter((code) => code !== "16949");
     const params = input.parameters;
     const rec = input.record_fields;
     const ccpParams = params.filter((p) => p.control_tag === "CCP" || p.control_tag === "OPRP");
@@ -151,71 +150,6 @@ export function evaluateCompliance(
             text: "Link to corrective action",
             met: Boolean(rec.rec_car),
             fixAction: { kind: "record_fields", fields: ["rec_car"] },
-        },
-
-        // IATF 16949:2016 (5 clauses)
-        {
-            key: "16949-8.3.3.3",
-            standard_code: "16949",
-            clause: "8.3.3.3",
-            text: "Special characteristics marked on the form",
-            met: Boolean(rec.rec_special_char && params.some((p) => Boolean(trimmed(p.special_characteristic)))),
-            fixAction: !rec.rec_special_char
-                ? { kind: "record_fields", fields: ["rec_special_char"] }
-                : {
-                      kind: "param_field",
-                      field: "special_characteristic",
-                      paramIds: (params.some((p) => p.defect_class === "Critical")
-                          ? params.filter((p) => p.defect_class === "Critical")
-                          : params
-                      ).map((p) => p.id),
-                  },
-        },
-        {
-            key: "16949-8.5.1.1-cp",
-            standard_code: "16949",
-            clause: "8.5.1.1",
-            text: "Control plan referenced",
-            met: Boolean(trimmed(input.control_plan_ref)),
-            fixAction: { kind: "header", field: "control_plan_ref" },
-        },
-        {
-            key: "16949-8.5.1.1-rx",
-            standard_code: "16949",
-            clause: "8.5.1.1",
-            text: "Reaction plan stated for every characteristic",
-            met: params.length > 0 && params.every((p) => Boolean(trimmed(p.reaction_plan))),
-            fixAction: {
-                kind: "param_field",
-                field: "reaction_plan",
-                paramIds: params.filter((p) => !trimmed(p.reaction_plan)).map((p) => p.id),
-            },
-        },
-        {
-            key: "16949-7.1.5.1.1",
-            standard_code: "16949",
-            clause: "7.1.5.1.1",
-            text: "Measurement method named for every characteristic (MSA)",
-            met: params.length > 0 && params.every((p) => Boolean(trimmed(p.measurement_method))),
-            fixAction: {
-                kind: "param_field",
-                field: "measurement_method",
-                paramIds: params.filter((p) => !trimmed(p.measurement_method)).map((p) => p.id),
-            },
-        },
-        {
-            key: "16949-8.7.1",
-            standard_code: "16949",
-            clause: "8.7.1",
-            text: "Reject, hold and rework disposition recorded",
-            met: Boolean(rec.rec_disposition && rec.rec_ncr),
-            fixAction: {
-                kind: "record_fields",
-                fields: [
-                    ...(!rec.rec_disposition ? (["rec_disposition"] as const) : []),
-                    ...(!rec.rec_ncr ? (["rec_ncr"] as const) : []),
-                ],
-            },
         },
 
         // ISO 22000:2018 (5 clauses)

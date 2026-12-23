@@ -44,8 +44,15 @@ async function parseError(res: Response, fallback: string): Promise<Error> {
     return new Error(fallback);
 }
 
-export async function fetchCreationBootstrap(templateId: number | null): Promise<QATemplateCreationBootstrapResponse> {
-    const query = templateId ? `?templateId=${templateId}` : "";
+export async function fetchCreationBootstrap(
+    templateId: number | null,
+    duplicateFromId?: number | null
+): Promise<QATemplateCreationBootstrapResponse> {
+    const query = templateId
+        ? `?templateId=${templateId}`
+        : duplicateFromId
+          ? `?duplicateFrom=${duplicateFromId}`
+          : "";
     const res = await fetch(`${API_BASE}${query}`, { cache: "no-store" });
     if (!res.ok) throw await parseError(res, "Failed to load QA template editor data.");
     return res.json();

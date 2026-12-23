@@ -172,7 +172,12 @@ export function snapshotToFormState(
         drawing_ref: String(snap.drawing_ref || ""),
         control_plan_ref: String(snap.control_plan_ref || ""),
         retention_period: String(snap.retention_period || ""),
-        standards: Array.isArray(snap.standards) && snap.standards.length > 0 ? snap.standards : ["9001"],
+        standards: (() => {
+            const filtered = Array.isArray(snap.standards)
+                ? snap.standards.filter((s) => s !== "16949")
+                : [];
+            return filtered.length > 0 ? filtered : ["9001"];
+        })(),
         sampling: normalizeSamplingFromSnapshot(snap),
         record_fields: normalizeRecordFieldsFromSnapshot(snap),
         sections,
@@ -190,7 +195,6 @@ interface FlatParam {
     method: string;
     defectClass: string;
     checkKind: string;
-    sc: string;
     tag: string;
     reactionPlan: string;
 }
@@ -228,7 +232,6 @@ function flattenSnapshotParams(snap: QARevisionSnapshot, unitMap: Map<number, st
                 method: String(p.measurement_method || "").trim(),
                 defectClass: String(p.defect_class || (p.is_critical ? "Critical" : "Major")),
                 checkKind,
-                sc: p.special_characteristic ? String(p.special_characteristic) : "",
                 tag: p.control_tag ? String(p.control_tag) : "",
                 reactionPlan: String(p.reaction_plan || "").trim(),
             });
@@ -285,7 +288,6 @@ export function compareRevisionSnapshots(
         ["Product Type", resolvePt(base), resolvePt(target)],
         ["Product", resolveProd(base), resolveProd(target)],
         ["Drawing & Revision", String(base.drawing_ref || "-"), String(target.drawing_ref || "-")],
-        ["Control Plan Ref", String(base.control_plan_ref || "-"), String(target.control_plan_ref || "-")],
         ["Retention Period", String(base.retention_period || "-"), String(target.retention_period || "-")],
         ["Description", String(base.description || "-"), String(target.description || "-")],
     ];
@@ -294,8 +296,8 @@ export function compareRevisionSnapshots(
         .filter(([, b, a]) => b.trim() !== a.trim())
         .map(([label, before, after]) => ({ label, before, after }));
 
-    const baseStds = new Set(Array.isArray(base.standards) ? base.standards : []);
-    const targetStds = new Set(Array.isArray(target.standards) ? target.standards : []);
+    const baseStds = new Set((Array.isArray(base.standards) ? base.standards : []).filter((s) => s !== "16949"));
+    const targetStds = new Set((Array.isArray(target.standards) ? target.standards : []).filter((s) => s !== "16949"));
     const standardsAdded = [...targetStds].filter((s) => !baseStds.has(s)).map((s) => stdMap.get(s) || s);
     const standardsRemoved = [...baseStds].filter((s) => !targetStds.has(s)).map((s) => stdMap.get(s) || s);
 
@@ -354,7 +356,7 @@ export function compareRevisionSnapshots(
     const bRec = normalizeRecordFieldsFromSnapshot(base);
     const tRec = normalizeRecordFieldsFromSnapshot(target);
     const recordFieldChanges: FieldChange[] = (Object.keys(RECORD_FIELD_LABELS) as Array<keyof QARecordFields>)
-        .filter((k) => bRec[k] !== tRec[k])
+        .filter((k) => k !== "rec_special_char" && bRec[k] !== tRec[k])
         .map((k) => ({
             label: RECORD_FIELD_LABELS[k],
             before: bRec[k] ? "Included" : "Hidden",
@@ -392,7 +394,6 @@ export function compareRevisionSnapshots(
             ["Method / Gauge", bp.method || "-", tp.method || "-"],
             ["Defect Class", bp.defectClass, tp.defectClass],
             ["Check Type", bp.checkKind, tp.checkKind],
-            ["SC / CC", bp.sc || "-", tp.sc || "-"],
             ["Control Tag", bp.tag || "-", tp.tag || "-"],
             ["Reaction Plan", bp.reactionPlan || "-", tp.reactionPlan || "-"],
         ];

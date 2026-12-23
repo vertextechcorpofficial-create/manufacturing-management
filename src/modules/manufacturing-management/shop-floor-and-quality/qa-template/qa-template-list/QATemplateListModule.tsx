@@ -25,9 +25,9 @@ import { toast } from "sonner";
 import { formatInZone } from "@/lib/datetime";
 import { evaluateCompliance } from "../shared/compliance";
 import {
+    computeTemplateLifecycle,
     getCoverageBarClass,
     getCoverageTextClass,
-    isFutureEffectiveDate,
 } from "../shared/template-helpers";
 import {
     ProductTypeOption,
@@ -40,14 +40,15 @@ import {
 } from "../shared/types";
 import { ComboboxOption, SearchableCombobox } from "../shared/ui/searchable-combobox";
 import { ArchiveTemplateDialog } from "./components/ArchiveTemplateDialog";
-import { duplicateQATemplate, fetchQATemplateList, toggleQATemplateActive } from "./services/qa-template-list-api";
+import { fetchQATemplateList, toggleQATemplateActive } from "./services/qa-template-list-api";
 import { buildQATemplateRegisterExcel } from "./utils/register-export";
 
 const PAGE_SIZE = 10;
 const CREATION_ROUTE = "/mm/shop-floor-and-quality/qa-template/qa-template-creation";
 
 const STATUS_OPTIONS: ComboboxOption[] = [
-    { value: "active", label: "Active Templates" },
+    { value: "active", label: "Active & Scheduled" },
+    { value: "scheduled", label: "Scheduled Only" },
     { value: "archived", label: "Archived Templates" },
     { value: "all", label: "All Statuses" },
 ];
@@ -88,13 +89,14 @@ function computeTemplateCoverage(
         }))
     );
 
+    const activeStds = tpl.standards.filter((s) => s !== "16949");
     const report = evaluateCompliance(
         {
             template_name: tpl.template_name,
             effective_date: tpl.effective_date,
             retention_period: tpl.retention_period,
             control_plan_ref: tpl.control_plan_ref,
-            standards: tpl.standards.length > 0 ? tpl.standards : ["9001"],
+            standards: activeStds.length > 0 ? activeStds : ["9001"],
             record_fields: tpl.record_fields,
             parameters: params,
         },
@@ -124,7 +126,6 @@ export default function QATemplateListModule() {
     const [searchQuery, setSearchQuery] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
 
-    const [duplicatingId, setDuplicatingId] = useState<number | null>(null);
     const [exportingRegister, setExportingRegister] = useState(false);
     const [dialogTarget, setDialogTarget] = useState<QATemplateAggregate | null>(null);
     const [dialogMode, setDialogMode] = useState<"archive" | "restore">("archive");
@@ -183,10 +184,15 @@ export default function QATemplateListModule() {
     const statusScopedTemplates = useMemo(() => {
         return templates.filter((t) => {
             if (statusFilter === "active") return t.is_active;
+            if (statusFilter === "scheduled") {
+                if (!t.is_active) return false;
+                const lc = computeTemplateLifecycle(t, timeZone);
+                return lc.status === "scheduled" || lc.scheduledRevisionCode !== null;
+            }
             if (statusFilter === "archived") return !t.is_active;
             return true;
         });
-    }, [templates, statusFilter]);
+    }, [templates, statusFilter, timeZone]);
 
     const unscopedActiveCount = useMemo(
         () => templates.filter((t) => t.is_active && t.product_type_id === null).length,
@@ -231,7 +237,8 @@ export default function QATemplateListModule() {
                     if (String(tpl.product_type_id ?? "") !== productTypeFilter) return false;
                 }
                 if (standardFilter) {
-                    const effectiveStds = tpl.standards.length > 0 ? tpl.standards : ["9001"];
+                    const filteredStds = tpl.standards.filter((s) => s !== "16949");
+                    const effectiveStds = filteredStds.length > 0 ? filteredStds : ["9001"];
                     if (!effectiveStds.includes(standardFilter)) return false;
                 }
                 if (coverageFilter === "compliant" && coverage < 100) return false;
@@ -360,32 +367,8 @@ export default function QATemplateListModule() {
         }
     };
 
-    const handleDuplicate = async (tpl: QATemplateAggregate) => {
-        setDuplicatingId(tpl.template_id);
-        try {
-            const duplicated = await duplicateQATemplate(tpl.template_id);
-            setTemplates((prev) => [duplicated, ...prev]);
-            const switchedFromArchived = statusFilter === "archived";
-            if (switchedFromArchived) {
-                setStatusFilter("active");
-                setCurrentPage(1);
-            }
-            toast.success(
-                `Duplicated as ${duplicated.document_no || "new template"} Rev ${duplicated.revision}.${
-                    switchedFromArchived ? " Switched to Active Templates." : ""
-                }`,
-                {
-                    action: {
-                        label: "Open",
-                        onClick: () => router.push(`${CREATION_ROUTE}?templateId=${duplicated.template_id}&mode=edit`),
-                    },
-                }
-            );
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to duplicate template.");
-        } finally {
-            setDuplicatingId(null);
-        }
+    const handleDuplicate = (tpl: QATemplateAggregate) => {
+        router.push(`${CREATION_ROUTE}?duplicateFrom=${tpl.template_id}`);
     };
 
     const openArchiveDialog = (tpl: QATemplateAggregate, mode: "archive" | "restore") => {
@@ -430,7 +413,7 @@ export default function QATemplateListModule() {
                     </h1>
                     <p className="text-xs text-muted-foreground">
                         Controlled inspection template register across Receiving (IQC) and Production (Initial, In-Process, Final),
-                        with revision tracking and ISO 9001 / IATF 16949 / ISO 22000 compliance coverage.
+                        with revision tracking and ISO 9001 / ISO 22000 compliance coverage.
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -696,9 +679,8 @@ export default function QATemplateListModule() {
                                         const typeMeta = typeLabelMap[tpl.inspection_type];
                                         const isReceiving = tpl.inspection_category === "receiving";
                                         const isUnscoped = tpl.product_type_id === null;
-                                        const isScheduled = tpl.is_active && isFutureEffectiveDate(tpl.effective_date, timeZone);
+                                        const lifecycle = computeTemplateLifecycle(tpl, timeZone);
                                         const updatedDisplay = formatInZone(tpl.updated_at || tpl.created_at, timeZone);
-                                        const isDuping = duplicatingId === tpl.template_id;
 
                                         return (
                                             <motion.tr
@@ -722,15 +704,6 @@ export default function QATemplateListModule() {
                                                             >
                                                                 <ShieldAlert className="h-3 w-3" />
                                                                 Unscoped
-                                                            </span>
-                                                        )}
-                                                        {isScheduled && (
-                                                            <span
-                                                                title={`Scheduled to take effect on ${tpl.effective_date}; will not auto-match live inspections until that date.`}
-                                                                className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums"
-                                                            >
-                                                                <CalendarClock className="h-3 w-3" />
-                                                                Scheduled {tpl.effective_date}
                                                             </span>
                                                         )}
                                                     </div>
@@ -761,7 +734,7 @@ export default function QATemplateListModule() {
                                                     </div>
                                                 </td>
                                                 <td className="px-4 py-3 font-semibold tabular-nums whitespace-nowrap">
-                                                    Rev {tpl.revision || "1"}
+                                                    Rev {lifecycle.activeRevisionCode || tpl.revision || "1"}
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap">
                                                     <div
@@ -779,15 +752,35 @@ export default function QATemplateListModule() {
                                                     </div>
                                                 </td>
                                                 <td className="px-4 py-3 whitespace-nowrap">
-                                                    <span
-                                                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                                                            tpl.is_active
-                                                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                                                : "border-border bg-muted text-muted-foreground"
-                                                        }`}
-                                                    >
-                                                        {tpl.is_active ? "Active" : "Archived"}
-                                                    </span>
+                                                    {lifecycle.status === "archived" ? (
+                                                        <span className="inline-flex items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                                                            Archived
+                                                        </span>
+                                                    ) : lifecycle.status === "scheduled" ? (
+                                                        <span
+                                                            title={`Scheduled to take effect on ${lifecycle.scheduledEffectiveDate}; cannot be selected for inspections until that date.`}
+                                                            className="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums"
+                                                        >
+                                                            <CalendarClock className="h-3 w-3" />
+                                                            Scheduled · from {lifecycle.scheduledEffectiveDate}
+                                                        </span>
+                                                    ) : (
+                                                        <div className="flex flex-col items-start gap-1">
+                                                            <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                                                Active
+                                                            </span>
+                                                            {lifecycle.scheduledRevisionCode && lifecycle.scheduledEffectiveDate && (
+                                                                <span
+                                                                    title={`Rev ${lifecycle.scheduledRevisionCode} is scheduled to replace Rev ${lifecycle.activeRevisionCode} on ${lifecycle.scheduledEffectiveDate}.`}
+                                                                    className="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums"
+                                                                >
+                                                                    <CalendarClock className="h-2.5 w-2.5" />
+                                                                    Rev {lifecycle.scheduledRevisionCode} · from{" "}
+                                                                    {lifecycle.scheduledEffectiveDate}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td className="px-4 py-3 text-muted-foreground tabular-nums whitespace-nowrap">
                                                     {updatedDisplay}
@@ -807,15 +800,10 @@ export default function QATemplateListModule() {
                                                                 </Link>
                                                                 <button
                                                                     type="button"
-                                                                    disabled={isDuping}
                                                                     onClick={() => handleDuplicate(tpl)}
-                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer"
                                                                 >
-                                                                    {isDuping ? (
-                                                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                                                    ) : (
-                                                                        <Copy className="h-3 w-3" />
-                                                                    )}
+                                                                    <Copy className="h-3 w-3" />
                                                                     Duplicate
                                                                 </button>
                                                                 <button
@@ -843,15 +831,10 @@ export default function QATemplateListModule() {
                                                                 </button>
                                                                 <button
                                                                     type="button"
-                                                                    disabled={isDuping}
                                                                     onClick={() => handleDuplicate(tpl)}
-                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer disabled:opacity-50"
+                                                                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition cursor-pointer"
                                                                 >
-                                                                    {isDuping ? (
-                                                                        <Loader2 className="h-3 w-3 animate-spin" />
-                                                                    ) : (
-                                                                        <Copy className="h-3 w-3" />
-                                                                    )}
+                                                                    <Copy className="h-3 w-3" />
                                                                     Duplicate
                                                                 </button>
                                                             </>

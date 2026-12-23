@@ -25,7 +25,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ClauseEvaluation, evaluateCompliance } from "../shared/compliance";
-import { getCoverageBadgeClass, isFutureEffectiveDate } from "../shared/template-helpers";
+import {
+    computeTemplateLifecycle,
+    getCoverageBadgeClass,
+    getMinEffectiveDate,
+    isFutureEffectiveDate,
+} from "../shared/template-helpers";
 import {
     ProductOption,
     ProductTypeOption,
@@ -51,7 +56,6 @@ import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import {
     archiveQATemplateFromEditor,
     createQATemplate,
-    duplicateQATemplateFromEditor,
     fetchCreationBootstrap,
     restoreQATemplateFromEditor,
     RevisionConflictError,
@@ -112,6 +116,7 @@ function buildBlankForm(defaultTypes: QAInspectionTypeOption[]): QATemplateFormS
 }
 
 function formStateFromAggregate(agg: QATemplateAggregate): QATemplateFormState {
+    const filteredStandards = agg.standards.filter((s) => s !== "16949");
     return {
         template_id: agg.template_id,
         document_no: agg.document_no,
@@ -128,7 +133,7 @@ function formStateFromAggregate(agg: QATemplateAggregate): QATemplateFormState {
         drawing_ref: agg.drawing_ref || "",
         control_plan_ref: agg.control_plan_ref || "",
         retention_period: agg.retention_period || "",
-        standards: agg.standards.length > 0 ? [...agg.standards] : ["9001"],
+        standards: filteredStandards.length > 0 ? filteredStandards : ["9001"],
         sampling: { ...agg.sampling },
         record_fields: { ...agg.record_fields },
         sections: agg.sections.map((s) => ({
@@ -155,18 +160,48 @@ function formStateFromAggregate(agg: QATemplateAggregate): QATemplateFormState {
     };
 }
 
+function formStateFromDuplicateSource(source: QATemplateAggregate): QATemplateFormState {
+    const base = formStateFromAggregate(source);
+    return {
+        ...base,
+        template_id: null,
+        document_no: null,
+        revision: "1",
+        current_revision_id: null,
+        is_active: true,
+        template_name: `${base.template_name || "Untitled template"} (copy)`,
+        effective_date: "",
+        sections: base.sections.map((s) => ({
+            client_id: createClientId(),
+            section_id: undefined,
+            section_title: s.section_title,
+            parameters: s.parameters.map((p) => ({
+                ...p,
+                client_id: createClientId(),
+                parameter_id: undefined,
+            })),
+        })),
+        change_summary: "",
+    };
+}
+
 interface QATemplateCreationModuleProps {
     initialTemplateId: number | null;
     initialEditMode?: boolean;
+    initialDuplicateFromId?: number | null;
 }
 
 export default function QATemplateCreationModule({
     initialTemplateId,
     initialEditMode = false,
+    initialDuplicateFromId = null,
 }: QATemplateCreationModuleProps) {
     const router = useRouter();
 
     const [activeTemplateId, setActiveTemplateId] = useState<number | null>(initialTemplateId);
+    const [duplicateFromId, setDuplicateFromId] = useState<number | null>(
+        initialTemplateId === null ? initialDuplicateFromId : null
+    );
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -180,6 +215,10 @@ export default function QATemplateCreationModule({
     const [timeZone, setTimeZone] = useState<string | null>(null);
 
     const [form, setForm] = useState<QATemplateFormState>(() => buildBlankForm([]));
+    const [savedMeta, setSavedMeta] = useState<{
+        product_type_id: number | null;
+        effective_date: string | null;
+    } | null>(null);
     const [isEditing, setIsEditing] = useState<boolean>(initialTemplateId === null);
     const [dirty, setDirty] = useState(false);
     const [undoStack, setUndoStack] = useState<QATemplateFormState[]>([]);
@@ -187,7 +226,6 @@ export default function QATemplateCreationModule({
     const [restoring, setRestoring] = useState(false);
     const [archiving, setArchiving] = useState(false);
     const [archiveModalOpen, setArchiveModalOpen] = useState(false);
-    const [duplicating, setDuplicating] = useState(false);
 
     const topAnchorRef = useRef<HTMLDivElement | null>(null);
     const formRef = useRef<QATemplateFormState>(form);
@@ -195,6 +233,7 @@ export default function QATemplateCreationModule({
     const skipNextBootstrapRef = useRef<number | null>(null);
     const loadSeqRef = useRef<number>(0);
     const prevInitialIdRef = useRef<number | null>(initialTemplateId);
+    const prevDuplicateFromRef = useRef<number | null>(initialDuplicateFromId);
     const autoEditTargetRef = useRef<{ templateId: number | null; mode: boolean }>({
         templateId: initialTemplateId,
         mode: Boolean(initialEditMode && initialTemplateId !== null),
@@ -211,63 +250,86 @@ export default function QATemplateCreationModule({
 
     const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
-    const loadBootstrap = useCallback(async (tplId: number | null, autoEdit = false) => {
-        const seq = ++loadSeqRef.current;
-        setLoading(true);
-        setLoadError(null);
-        setConflictMessage(null);
-        try {
-            const data = await fetchCreationBootstrap(tplId);
-            if (seq !== loadSeqRef.current) return;
-            setInspectionTypes(data.inspection_types || []);
-            setStandardsCatalog(data.standards || []);
-            setProductTypes(data.product_types || []);
-            setProducts(data.products || []);
-            setUnits(data.units || []);
-            setActiveScopes(data.active_scopes || []);
-            setTimeZone(data.timeZone || null);
+    const loadBootstrap = useCallback(
+        async (tplId: number | null, autoEdit = false, dupFromId: number | null = null) => {
+            const seq = ++loadSeqRef.current;
+            setLoading(true);
+            setLoadError(null);
+            setConflictMessage(null);
+            try {
+                const data = await fetchCreationBootstrap(tplId, tplId === null ? dupFromId : null);
+                if (seq !== loadSeqRef.current) return;
+                setInspectionTypes(data.inspection_types || []);
+                setStandardsCatalog(data.standards || []);
+                setProductTypes(data.product_types || []);
+                setProducts(data.products || []);
+                setUnits(data.units || []);
+                setActiveScopes(data.active_scopes || []);
+                setTimeZone(data.timeZone || null);
 
-            if (data.template) {
-                const loadedForm = formStateFromAggregate(data.template);
-                savedFormRef.current = structuredClone(loadedForm);
-                formRef.current = loadedForm;
-                setForm(loadedForm);
-                setRevisions(data.template.revisions || []);
-                setIsEditing(Boolean(autoEdit && loadedForm.is_active));
-            } else {
-                const blank = buildBlankForm(data.inspection_types || []);
-                savedFormRef.current = null;
-                formRef.current = blank;
-                setForm(blank);
-                setRevisions([]);
-                setIsEditing(true);
+                if (data.template) {
+                    const loadedForm = formStateFromAggregate(data.template);
+                    savedFormRef.current = structuredClone(loadedForm);
+                    setSavedMeta({
+                        product_type_id: loadedForm.product_type_id,
+                        effective_date: loadedForm.effective_date || null,
+                    });
+                    formRef.current = loadedForm;
+                    setForm(loadedForm);
+                    setRevisions(data.template.revisions || []);
+                    setIsEditing(Boolean(autoEdit && loadedForm.is_active));
+                    setDirty(false);
+                } else if (data.duplicate_source) {
+                    const draft = formStateFromDuplicateSource(data.duplicate_source);
+                    savedFormRef.current = null;
+                    setSavedMeta(null);
+                    formRef.current = draft;
+                    setForm(draft);
+                    setRevisions([]);
+                    setIsEditing(true);
+                    setDirty(true);
+                    toast.info(
+                        `Duplicated ${data.duplicate_source.document_no || "template"} into a new draft. Choose a non-conflicting scope and effective date before saving.`
+                    );
+                } else {
+                    const blank = buildBlankForm(data.inspection_types || []);
+                    savedFormRef.current = null;
+                    setSavedMeta(null);
+                    formRef.current = blank;
+                    setForm(blank);
+                    setRevisions([]);
+                    setIsEditing(true);
+                    setDirty(false);
+                }
+                setUndoStack([]);
+                setInvalidKeys(new Set());
+                setHighlightedKeys(new Set());
+            } catch (err) {
+                if (seq !== loadSeqRef.current) return;
+                const msg = err instanceof Error ? err.message : "Failed to load QA template editor.";
+                setLoadError(msg);
+                toast.error(msg);
+            } finally {
+                if (seq === loadSeqRef.current) {
+                    setLoading(false);
+                }
             }
-            setDirty(false);
-            setUndoStack([]);
-            setInvalidKeys(new Set());
-            setHighlightedKeys(new Set());
-        } catch (err) {
-            if (seq !== loadSeqRef.current) return;
-            const msg = err instanceof Error ? err.message : "Failed to load QA template editor.";
-            setLoadError(msg);
-            toast.error(msg);
-        } finally {
-            if (seq === loadSeqRef.current) {
-                setLoading(false);
-            }
-        }
-    }, []);
+        },
+        []
+    );
 
     useEffect(() => {
-        if (prevInitialIdRef.current !== initialTemplateId) {
+        if (prevInitialIdRef.current !== initialTemplateId || prevDuplicateFromRef.current !== initialDuplicateFromId) {
             prevInitialIdRef.current = initialTemplateId;
+            prevDuplicateFromRef.current = initialDuplicateFromId;
             autoEditTargetRef.current = {
                 templateId: initialTemplateId,
                 mode: Boolean(initialEditMode && initialTemplateId !== null),
             };
             setActiveTemplateId(initialTemplateId);
+            setDuplicateFromId(initialTemplateId === null ? initialDuplicateFromId : null);
         }
-    }, [initialTemplateId, initialEditMode]);
+    }, [initialTemplateId, initialEditMode, initialDuplicateFromId]);
 
     useEffect(() => {
         if (skipNextBootstrapRef.current !== null && skipNextBootstrapRef.current === activeTemplateId) {
@@ -278,8 +340,8 @@ export default function QATemplateCreationModule({
             autoEditTargetRef.current.mode &&
             activeTemplateId !== null &&
             autoEditTargetRef.current.templateId === activeTemplateId;
-        loadBootstrap(activeTemplateId, shouldAutoEdit);
-    }, [activeTemplateId, loadBootstrap]);
+        loadBootstrap(activeTemplateId, shouldAutoEdit, duplicateFromId);
+    }, [activeTemplateId, duplicateFromId, loadBootstrap]);
 
     useEffect(() => {
         const handler = (e: BeforeUnloadEvent) => {
@@ -403,10 +465,6 @@ export default function QATemplateCreationModule({
         if (!isEditing) return;
         const currentlySelected = form.standards.includes(code);
         if (currentlySelected) {
-            if (code === "9001" && form.standards.includes("16949")) {
-                toast.error("ISO 9001:2015 must remain selected while IATF 16949:2016 is active.");
-                return;
-            }
             if (form.standards.length <= 1) {
                 toast.error("Keep at least one compliance standard selected.");
                 return;
@@ -415,9 +473,6 @@ export default function QATemplateCreationModule({
         } else {
             mutateForm((prev) => {
                 const next = [...prev.standards, code];
-                if (code === "16949" && !next.includes("9001")) {
-                    next.unshift("9001");
-                }
                 const order = standardsCatalog.map((s) => s.standard_code);
                 next.sort((a, b) => order.indexOf(a) - order.indexOf(b));
                 return { ...prev, standards: next };
@@ -426,7 +481,7 @@ export default function QATemplateCreationModule({
     };
 
     const handleSelectInspectionType = (typeOpt: QAInspectionTypeOption) => {
-        if (!isEditing || typeOpt.type_code === form.inspection_type) return;
+        if (!isEditing || form.template_id !== null || typeOpt.type_code === form.inspection_type) return;
         mutateForm(
             (prev) => ({
                 ...prev,
@@ -785,6 +840,33 @@ export default function QATemplateCreationModule({
             return { valid: false, firstElementId };
         }
 
+        const effectiveFloor = getMinEffectiveDate(
+            form.template_id !== null ? savedMeta?.effective_date ?? null : null,
+            timeZone
+        );
+        if (form.effective_date.trim() < effectiveFloor) {
+            setInvalidKeys(new Set(["header:effective_date"]));
+            setActiveTab("build");
+            scrollToElement("qa-field-effective_date");
+            toast.error(
+                form.template_id !== null && savedMeta?.effective_date && savedMeta.effective_date === effectiveFloor
+                    ? `Effective date cannot be earlier than the previous revision's effective date (${effectiveFloor}).`
+                    : `Effective date must be today (${effectiveFloor}) or later.`
+            );
+            return { valid: false, firstElementId: "qa-field-effective_date" };
+        }
+
+        if (conflictingTemplates.length > 0) {
+            setInvalidKeys(new Set(["header:product_type_id"]));
+            setActiveTab("build");
+            scrollToElement("qa-field-product_type_id");
+            const firstConflict = conflictingTemplates[0];
+            toast.error(
+                `An active template already covers this exact scope (${firstConflict.document_no || `Template #${firstConflict.template_id}`}). Choose a different scope or archive the existing template first.`
+            );
+            return { valid: false, firstElementId: "qa-field-product_type_id" };
+        }
+
         if (firstEmptySection) {
             const secKey = `sec:${firstEmptySection.sec.client_id}`;
             const secElementId = `qa-sec-${firstEmptySection.sec.client_id}`;
@@ -817,9 +899,9 @@ export default function QATemplateCreationModule({
         product_type_id: form.product_type_id as number,
         product_id: form.product_id,
         drawing_ref: form.drawing_ref.trim() || null,
-        control_plan_ref: form.standards.includes("16949") ? form.control_plan_ref.trim() || null : null,
+        control_plan_ref: null,
         retention_period: form.retention_period.trim() || null,
-        standards: form.standards,
+        standards: form.standards.filter((s) => s !== "16949"),
         sampling: form.sampling,
         record_fields: form.record_fields,
         change_summary: form.change_summary.trim() || null,
@@ -873,6 +955,10 @@ export default function QATemplateCreationModule({
 
             const savedState = formStateFromAggregate(result.template);
             savedFormRef.current = structuredClone(savedState);
+            setSavedMeta({
+                product_type_id: savedState.product_type_id,
+                effective_date: savedState.effective_date || null,
+            });
             formRef.current = savedState;
             autoEditTargetRef.current = { templateId: result.template.template_id, mode: false };
             setForm(savedState);
@@ -886,6 +972,7 @@ export default function QATemplateCreationModule({
                     inspection_type: result.template.inspection_type,
                     product_type_id: result.template.product_type_id,
                     product_id: result.template.product_id,
+                    effective_date: result.template.effective_date,
                 };
                 const filtered = prev.filter((s) => s.template_id !== entry.template_id);
                 return result.template.is_active ? [...filtered, entry] : filtered;
@@ -992,6 +1079,7 @@ export default function QATemplateCreationModule({
                     inspection_type: form.inspection_type,
                     product_type_id: form.product_type_id,
                     product_id: form.product_id,
+                    effective_date: form.effective_date || null,
                 };
                 return [...prev.filter((s) => s.template_id !== entry.template_id), entry];
             });
@@ -1026,55 +1114,64 @@ export default function QATemplateCreationModule({
         }
     };
 
-    const handleDuplicateTemplate = async () => {
-        if (form.template_id === null || duplicating) return;
-        setDuplicating(true);
-        try {
-            const { template: dup } = await duplicateQATemplateFromEditor(form.template_id);
-            const dupState = formStateFromAggregate(dup);
-            savedFormRef.current = structuredClone(dupState);
-            formRef.current = dupState;
-            prevInitialIdRef.current = dup.template_id;
-            skipNextBootstrapRef.current = dup.template_id;
-            autoEditTargetRef.current = { templateId: dup.template_id, mode: true };
-            setActiveTemplateId(dup.template_id);
-            setForm(dupState);
-            setRevisions(dup.revisions || []);
-            setActiveScopes((prev) => [
-                ...prev.filter((s) => s.template_id !== dup.template_id),
-                {
-                    template_id: dup.template_id,
-                    document_no: dup.document_no,
-                    template_name: dup.template_name,
-                    revision: dup.revision,
-                    inspection_type: dup.inspection_type,
-                    product_type_id: dup.product_type_id,
-                    product_id: dup.product_id,
-                },
-            ]);
-            setIsEditing(true);
-            setDirty(false);
-            setUndoStack([]);
-            setActiveTab("build");
-            setInvalidKeys(new Set());
-            setHighlightedKeys(new Set());
-            setConflictMessage(null);
-            router.replace(`${CREATION_ROUTE}?templateId=${dup.template_id}&mode=edit`);
-            toast.success(`Duplicated as ${dup.document_no || "new template"} Rev ${dup.revision}. Ready to edit.`);
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to duplicate QA template.");
-        } finally {
-            setDuplicating(false);
-        }
+    const handleDuplicateTemplate = () => {
+        if (form.template_id === null) return;
+        const sourceDocNo = form.document_no;
+        const draft: QATemplateFormState = {
+            ...structuredClone(form),
+            template_id: null,
+            document_no: null,
+            revision: "1",
+            current_revision_id: null,
+            is_active: true,
+            template_name: `${form.template_name.trim() || "Untitled template"} (copy)`,
+            effective_date: "",
+            sections: form.sections.map((s) => ({
+                client_id: createClientId(),
+                section_id: undefined,
+                section_title: s.section_title,
+                parameters: s.parameters.map((p) => ({
+                    ...p,
+                    client_id: createClientId(),
+                    parameter_id: undefined,
+                })),
+            })),
+            change_summary: "",
+        };
+        prevInitialIdRef.current = null;
+        prevDuplicateFromRef.current = null;
+        savedFormRef.current = null;
+        setSavedMeta(null);
+        skipNextBootstrapRef.current = null;
+        autoEditTargetRef.current = { templateId: null, mode: false };
+        setDuplicateFromId(null);
+        setActiveTemplateId(null);
+        formRef.current = draft;
+        setForm(draft);
+        setRevisions([]);
+        setIsEditing(true);
+        setDirty(true);
+        setUndoStack([]);
+        setActiveTab("build");
+        setInvalidKeys(new Set());
+        setHighlightedKeys(new Set());
+        setConflictMessage(null);
+        router.replace(CREATION_ROUTE);
+        toast.info(
+            `Duplicated ${sourceDocNo || "template"} into a new draft. Choose a non-conflicting scope and effective date before saving.`
+        );
     };
 
     const handleStartNewTemplate = () => {
         guardNavigation(() => {
             const blank = buildBlankForm(inspectionTypes);
             prevInitialIdRef.current = null;
+            prevDuplicateFromRef.current = null;
             autoEditTargetRef.current = { templateId: null, mode: false };
             savedFormRef.current = null;
+            setSavedMeta(null);
             skipNextBootstrapRef.current = null;
+            setDuplicateFromId(null);
             formRef.current = blank;
             setActiveTemplateId(null);
             setForm(blank);
@@ -1120,6 +1217,29 @@ export default function QATemplateCreationModule({
         [form.sections]
     );
 
+    const isInspectionTypeLocked = form.template_id !== null;
+    const isScopeLocked = form.template_id !== null && (savedMeta?.product_type_id ?? null) !== null;
+    const previousEffectiveDate = form.template_id !== null ? savedMeta?.effective_date ?? null : null;
+    const minEffectiveDate = useMemo(
+        () => getMinEffectiveDate(previousEffectiveDate, timeZone),
+        [previousEffectiveDate, timeZone]
+    );
+
+    const templateLifecycle = useMemo(
+        () =>
+            computeTemplateLifecycle(
+                {
+                    is_active: form.is_active,
+                    revision: form.revision,
+                    current_revision_id: form.current_revision_id,
+                    effective_date: form.effective_date || null,
+                    revisions,
+                },
+                timeZone
+            ),
+        [form.is_active, form.revision, form.current_revision_id, form.effective_date, revisions, timeZone]
+    );
+
     const handleRestoreRevision = (rev: QARevisionRecord) => {
         if (!form.is_active) {
             toast.error("Restore this archived template first before loading a past revision into the editor.");
@@ -1136,14 +1256,28 @@ export default function QATemplateCreationModule({
             toast.error("This revision does not contain a restorable snapshot.");
             return;
         }
+        // Preserve locked identity & scope fields and keep effective date >= minEffectiveDate
+        const safeRestored: QATemplateFormState = {
+            ...restored,
+            inspection_category: form.inspection_category,
+            inspection_type: form.inspection_type,
+            product_type_id: isScopeLocked ? form.product_type_id : restored.product_type_id,
+            product_id: isScopeLocked ? form.product_id : restored.product_id,
+            effective_date:
+                restored.effective_date && restored.effective_date >= minEffectiveDate
+                    ? restored.effective_date
+                    : form.effective_date >= minEffectiveDate
+                      ? form.effective_date
+                      : "",
+        };
         pushUndo(formRef.current);
-        formRef.current = restored;
-        setForm(restored);
+        formRef.current = safeRestored;
+        setForm(safeRestored);
         setIsEditing(true);
         setDirty(true);
         setActiveTab("build");
         setInvalidKeys(new Set());
-        toast.info(`Loaded Rev ${rev.revision_code} into editor. Enter a revision change summary and click Save New Revision.`);
+        toast.info(`Loaded Rev ${rev.revision_code} into editor. Enter a Reason for change and click Save New Revision.`);
     };
 
     if (loading) {
@@ -1220,20 +1354,48 @@ export default function QATemplateCreationModule({
                             >
                                 Coverage {compliance.percent}%
                             </button>
-                            {form.is_active && isFutureEffectiveDate(form.effective_date, timeZone) && (
-                                <span
-                                    title={`Scheduled to take effect on ${form.effective_date}; will not auto-match live inspections until that date.`}
-                                    className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums"
-                                >
-                                    <CalendarClock className="h-3 w-3" />
-                                    Scheduled {form.effective_date}
-                                </span>
-                            )}
-                            {!form.is_active && (
+                            {!form.is_active ? (
                                 <span className="rounded-full border bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
                                     Archived
                                 </span>
-                            )}
+                            ) : form.template_id !== null ? (
+                                templateLifecycle.status === "scheduled" ? (
+                                    <span
+                                        title={`Scheduled to take effect on ${templateLifecycle.scheduledEffectiveDate}; cannot be used for inspections until that date.`}
+                                        className="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums"
+                                    >
+                                        <CalendarClock className="h-3 w-3" />
+                                        Scheduled · from {templateLifecycle.scheduledEffectiveDate}
+                                    </span>
+                                ) : (
+                                    <>
+                                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                            Active
+                                            {templateLifecycle.scheduledRevisionCode && templateLifecycle.activeRevisionCode
+                                                ? ` (Rev ${templateLifecycle.activeRevisionCode})`
+                                                : ""}
+                                        </span>
+                                        {templateLifecycle.scheduledRevisionCode && templateLifecycle.scheduledEffectiveDate && (
+                                            <span
+                                                title={`Rev ${templateLifecycle.scheduledRevisionCode} is scheduled to take effect on ${templateLifecycle.scheduledEffectiveDate}.`}
+                                                className="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums"
+                                            >
+                                                <CalendarClock className="h-3 w-3" />
+                                                Rev {templateLifecycle.scheduledRevisionCode} scheduled · from{" "}
+                                                {templateLifecycle.scheduledEffectiveDate}
+                                            </span>
+                                        )}
+                                    </>
+                                )
+                            ) : isFutureEffectiveDate(form.effective_date, timeZone) ? (
+                                <span
+                                    title={`Will be saved as Scheduled until ${form.effective_date}.`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums"
+                                >
+                                    <CalendarClock className="h-3 w-3" />
+                                    Scheduled · from {form.effective_date}
+                                </span>
+                            ) : null}
                             {dirty && (
                                 <span className="text-[11px] font-semibold text-destructive">Unsaved changes</span>
                             )}
@@ -1255,15 +1417,10 @@ export default function QATemplateCreationModule({
                         {!isEditing && form.template_id !== null && (
                             <button
                                 type="button"
-                                disabled={duplicating}
                                 onClick={handleDuplicateTemplate}
-                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50 transition cursor-pointer"
+                                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-xs font-medium hover:bg-muted transition cursor-pointer"
                             >
-                                {duplicating ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                    <Copy className="h-3.5 w-3.5" />
-                                )}
+                                <Copy className="h-3.5 w-3.5" />
                                 Duplicate
                             </button>
                         )}
@@ -1434,6 +1591,10 @@ export default function QATemplateCreationModule({
                     <BuilderTab
                         form={form}
                         readOnly={!isEditing}
+                        isInspectionTypeLocked={isInspectionTypeLocked}
+                        isScopeLocked={isScopeLocked}
+                        minEffectiveDate={minEffectiveDate}
+                        previousEffectiveDate={previousEffectiveDate}
                         inspectionTypes={inspectionTypes}
                         standardsCatalog={standardsCatalog}
                         productTypes={productTypes}
@@ -1592,6 +1753,7 @@ export default function QATemplateCreationModule({
 
             <RevisionHistoryDrawer
                 isOpen={historyOpen}
+                isActive={form.is_active}
                 documentNo={form.document_no}
                 revisions={revisions}
                 timeZone={timeZone}
